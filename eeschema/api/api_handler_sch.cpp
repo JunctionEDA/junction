@@ -66,6 +66,7 @@
 #include <tool/tool_manager.h>
 #include <tools/sch_actions.h>
 #include <tools/sch_selection_tool.h>
+#include <tools/sch_tool_utils.h>
 #include <project.h>
 #include <wildcards_and_files_ext.h>
 #include <wx/filename.h>
@@ -3580,7 +3581,11 @@ HANDLER_RESULT<PlaceFromLibraryResponse> API_HANDLER_SCH::handlePlaceSymbolFromL
     if( SCH_EDIT_FRAME* frame = this->frame() )
     {
         if( frame->eeconfig()->m_AutoplaceFields.enable )
-            symbol->AutoplaceFields( nullptr, AUTOPLACE_AUTO );
+        {
+            // Resolve project pen widths and fonts before the symbol enters the screen.
+            symbol->SetParent( targetScreen );
+            AutoplaceFieldsForPlacement( *symbol, nullptr, AUTOPLACE_AUTO );
+        }
     }
 
     SCH_COMMIT* commit = static_cast<SCH_COMMIT*>( getCurrentCommit( aCtx.ClientName ) );

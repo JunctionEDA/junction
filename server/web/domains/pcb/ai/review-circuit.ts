@@ -1,7 +1,7 @@
 // review-circuit — what a schematic's support circuits must be, checked from the netlist.
 //
 // The schematic review (review.ts) checks how a sheet is drawn and the basics of every part.  This file adds
-// the circuit knowledge an engineer applies part by part: one bypass capacitor per supply pin, I2C pull-ups
+// the circuit knowledge an engineer applies part by part: one decoupling capacitor per supply pin, I2C pull-ups
 // once per bus and of a sane value, crystal load capacitors that match the crystal, the two CC resistors of a
 // USB-C socket, ESD protection on USB data, a regulator's capacitors, the output voltage its feedback divider
 // really sets, what a linear regulator can dissipate in its package, LED current, and net names that are one
@@ -21,7 +21,7 @@ export interface CircuitContext {
 }
 
 export const CIRCUIT_RULES: { id: string; what: string }[] = [
-  { id: "bypass.count", what: "One small bypass capacitor for each supply pin, not one for the whole chip" },
+  { id: "bypass.count", what: "One small decoupling capacitor for each supply pin, not one for the whole chip" },
   { id: "i2c.pullups", what: "Each I2C line has exactly one pull-up, of a value that suits the bus" },
   { id: "crystal.load", what: "A crystal has a load capacitor on each side, sized C = 2 x (CL - Cstray)" },
   { id: "usbc.cc", what: "A USB-C socket has its own resistor on CC1 and on CC2" },
@@ -71,7 +71,7 @@ export function reviewCircuit(c: CircuitContext): void {
   const capsToGround = (net: string) => across(net, isC).filter((x) => isGround(x.far));
   const pinNamed = (p: Part, re: RegExp) => p.pins.filter((q) => re.test(q.name.replace(/[~{}]/g, "")));
 
-  // ---- one bypass capacitor per supply pin
+  // ---- one decoupling capacitor per supply pin
   {
     const short: string[] = [];
     for (const net of supplyNets) {
@@ -262,7 +262,7 @@ export function reviewCircuit(c: CircuitContext): void {
       if (minor.length) add("passives.sizes", "note", `Most small resistors and capacitors here are ${rows[0][0]}. One size keeps assembly cheap and the board easy to rework; move these to ${rows[0][0]} unless their voltage, power or value needs the other size.`, minor.map(([s, l]) => `${s}: ${l.slice(0, 6).join(", ")}${l.length > 6 ? ` and ${l.length - 6} more` : ""}`)); }
   }
 
-  // ---- The Art of Electronics (3rd ed.), section 12.9.1A and its note 54: several ceramic bypass capacitors joined by the
+  // ---- The Art of Electronics (3rd ed.), section 12.9.1A and its note 54: several ceramic decoupling capacitors joined by the
   // inductance of the supply wiring ring at 5 to 20 MHz, and can make a circuit oscillate; the ESR of one electrolytic
   // (or tantalum, polymer) capacitor on the rail damps it
   {
@@ -272,7 +272,7 @@ export function reviewCircuit(c: CircuitContext): void {
       const lossy = caps.some((x) => LOSSY.test(x.part.lib + " " + x.part.value + " " + footprintOf(x.part)) || (farads(x.part.value) || 0) >= 47e-6);
       if (!lossy) rows.push(`${net}: ${caps.length} ceramic capacitors (${caps.slice(0, 6).map((x) => x.part.ref).join(", ")}${caps.length > 6 ? ", ..." : ""}) and no lossy one`);
     }
-    if (rows.length) add("bypass.damping", "note", "Many ceramic bypass capacitors on one rail form high-Q resonances with the wiring between them (typically 5 to 20 MHz) that can ring or make the circuit oscillate (The Art of Electronics, 12.9.1A). One electrolytic, tantalum or polymer capacitor of about 10 uF on the rail damps them with its ESR.", rows.slice(0, 12));
+    if (rows.length) add("bypass.damping", "note", "Many ceramic decoupling capacitors on one rail form high-Q resonances with the wiring between them (typically 5 to 20 MHz) that can ring or make the circuit oscillate (The Art of Electronics, 12.9.1A). One electrolytic, tantalum or polymer capacitor of about 10 uF on the rail damps them with its ESR.", rows.slice(0, 12));
   }
 
   // ---- The Art of Electronics, chapter 13: a converter's separate analog and digital ground pins keep digital return current out of

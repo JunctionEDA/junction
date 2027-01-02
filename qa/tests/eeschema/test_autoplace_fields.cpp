@@ -31,6 +31,9 @@
 #include <geometry/eda_angle.h>
 #include <font/font.h>
 #include <schematic.h>
+#include <eeschema_settings.h>
+#include <kiface_base.h>
+#include <tools/sch_tool_utils.h>
 
 
 class TEST_AUTOPLACE_FIELDS_FIXTURE : public KI_TEST::SCHEMATIC_TEST_FIXTURE
@@ -89,6 +92,117 @@ static bool measuredVertFlip( const SCH_FIELD& aField )
 
 
 BOOST_FIXTURE_TEST_SUITE( AutoplaceFields, TEST_AUTOPLACE_FIELDS_FIXTURE )
+
+struct POWER_PLACEMENT_FIXTURE : TEST_AUTOPLACE_FIELDS_FIXTURE
+{
+    POWER_PLACEMENT_FIXTURE() : m_previous( Kiface().KifaceSettings() )
+    {
+        Kiface().InitSettings( GetAppSettings<EESCHEMA_SETTINGS>( "eeschema" ) );
+    }
+
+    ~POWER_PLACEMENT_FIXTURE() { Kiface().InitSettings( m_previous ); }
+
+    SCH_SYMBOL* LoadSupply()
+    {
+        wxFileName fn( KI_TEST::GetEeschemaTestDataDir() + "hierarchy_driver_ranking/leaf_a.kicad_sch" );
+        LoadSchematic( fn );
+        return GetSymbolByRef( wxS( "#PWR02" ) );
+    }
+
+    APP_SETTINGS_BASE* m_previous;
+};
+
+
+BOOST_FIXTURE_TEST_CASE( PowerValuePlacement, POWER_PLACEMENT_FIXTURE )
+{
+    SCH_SYMBOL* symbol = LoadSupply();
+    BOOST_REQUIRE( symbol );
+    BOOST_REQUIRE_EQUAL( symbol->GetPins( nullptr ).size(), 1 );
+    SCH_FIELD*     value = symbol->GetField( FIELD_T::VALUE );
+    const VECTOR2I origin = symbol->GetPosition();
+    const SCH_PIN* pin = symbol->GetPins( nullptr ).front();
+    const VECTOR2I pinPos = pin->GetPosition();
+    const int      length = pin->GetLength();
+
+    // The saved field is left alone on load. Place standard labels exactly 150 mil from the pin.
+    BOOST_CHECK_EQUAL( ( value->GetPosition() - origin ).y, -schIUScale.mmToIU( 3.556 ) );
+    AutoplaceFieldsForPlacement( *symbol, nullptr, AUTOPLACE_AUTO );
+    BOOST_CHECK_EQUAL( ( value->GetPosition() - pinPos ).y, -schIUScale.mmToIU( 3.81 ) );
+    BOOST_CHECK_EQUAL( value->GetPosition().x, pinPos.x );
+    BOOST_CHECK( pin->GetPosition() == pinPos );
+    BOOST_CHECK_EQUAL( pin->GetLength(), length );
+    BOOST_CHECK( symbol->GetPosition() == origin );
+
+    const VECTOR2I placed = value->GetPosition();
+    SCH_SCREEN     screen( m_schematic.get() );
+    AutoplaceFieldsForPlacement( *symbol, &screen, AUTOPLACE_AUTO );
+    BOOST_CHECK( value->GetPosition() == placed );
+
+    value->SetPosition( origin + VECTOR2I( 0, -schIUScale.mmToIU( 10.0 ) ) );
+    AutoplaceFieldsForPlacement( *symbol, &screen, AUTOPLACE_MANUAL );
+    BOOST_CHECK( value->GetPosition() == placed );
+    BOOST_CHECK( symbol->GetFieldsAutoplaced() == AUTOPLACE_MANUAL );
+
+    symbol->SetOrientation( SYM_ORIENT_180 );
+    AutoplaceFieldsForPlacement( *symbol, nullptr, AUTOPLACE_AUTO );
+    BOOST_CHECK_EQUAL( ( value->GetPosition() - pin->GetPosition() ).y, schIUScale.mmToIU( 3.81 ) );
+
+    // A larger label uses the measured ink bounds and a 0.55 mm gap.
+    value->SetTextSize( VECTOR2I( schIUScale.mmToIU( 2.0 ), schIUScale.mmToIU( 2.0 ) ) );
+    symbol->SetOrientation( SYM_ORIENT_0 );
+    AutoplaceFieldsForPlacement( *symbol, nullptr, AUTOPLACE_AUTO );
+    BOOST_CHECK_SMALL( ( value->GetPosition() - pinPos ).y + schIUScale.mmToIU( 4.160 ),
+                       schIUScale.mmToIU( 0.01 ) );
+}
+
+
+BOOST_FIXTURE_TEST_CASE( GroundValuePlacement, POWER_PLACEMENT_FIXTURE )
+{
+    LoadSchematic( wxFileName( KI_TEST::GetEeschemaTestDataDir() + "incremental_test.kicad_sch" ) );
+    SCH_SYMBOL* symbol = GetSymbolByRef( wxS( "#PWR01" ) );
+    BOOST_REQUIRE( symbol );
+    SCH_FIELD* value = symbol->GetField( FIELD_T::VALUE );
+
+    AutoplaceFieldsForPlacement( *symbol, nullptr, AUTOPLACE_AUTO );
+    const auto pinPos = symbol->GetPins( nullptr ).front()->GetPosition();
+    BOOST_CHECK_EQUAL( ( value->GetPosition() - pinPos ).y, schIUScale.mmToIU( 3.81 ) );
+}
+
+
+BOOST_FIXTURE_TEST_CASE( PowerPlacementExceptions, POWER_PLACEMENT_FIXTURE )
+{
+    SCH_SYMBOL* symbol = LoadSupply();
+    BOOST_REQUIRE( symbol );
+    SCH_FIELD*     value = symbol->GetField( FIELD_T::VALUE );
+    const VECTOR2I manual = value->GetPosition();
+
+    value->SetCanAutoplace( false );
+    AutoplaceFieldsForPlacement( *symbol, nullptr, AUTOPLACE_AUTO );
+    BOOST_CHECK( value->GetPosition() == manual );
+    value->SetCanAutoplace( true );
+
+    auto checkOrdinaryPlacement =
+            [&]()
+            {
+                symbol->AutoplaceFields( nullptr, AUTOPLACE_AUTO );
+                const VECTOR2I ordinary = value->GetPosition();
+                AutoplaceFieldsForPlacement( *symbol, nullptr, AUTOPLACE_AUTO );
+                BOOST_CHECK( value->GetPosition() == ordinary );
+            };
+
+    symbol->SetOrientation( SYM_ORIENT_90 );
+    checkOrdinaryPlacement();
+    symbol->SetOrientation( SYM_ORIENT_0 );
+
+    symbol->GetField( FIELD_T::REFERENCE )->SetVisible( true );
+    checkOrdinaryPlacement();
+    symbol->GetField( FIELD_T::REFERENCE )->SetVisible( false );
+
+    // The power flag drives a net and must retain ordinary field placement.
+    symbol->GetPins( nullptr ).front()->SetType( ELECTRICAL_PINTYPE::PT_POWER_OUT );
+    value->SetText( wxS( "PWR_FLAG" ) );
+    checkOrdinaryPlacement();
+}
 
 
 /**

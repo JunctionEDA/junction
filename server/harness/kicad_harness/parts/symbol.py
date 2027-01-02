@@ -84,18 +84,10 @@ def kicad_name(name: str) -> str:
 
 def layout(pins: list) -> dict:
     """Sort pins onto the four sides.  pins: dicts with number, name, type.  Returns side -> list of stacks (lists of pins)."""
-    groups: dict = {}
-    order = []
-    for p in pins:
-        key = p["name"] if p["type"] in ("power_in", "power_out", "no_connect") and p["name"] else p["number"] + "\0"
-        if key not in groups:
-            groups[key] = []
-            order.append(key)
-        groups[key].append(p)
     sides = {"left": [], "right": [], "top": [], "bottom": []}
-    for key in order:
-        stack = groups[key]
-        p = stack[0]
+    for p in pins:
+        # Even identically named supply and NC pins have their own numbers and individual terminals.
+        stack = [p]
         n, t = p["name"], p["type"]
         if t in ("power_in", "power_out") and _GND.match(n):
             sides["bottom"].append(stack)
@@ -138,7 +130,8 @@ def symbol(name: str, pins: list, reference: str = "U", footprint: str = "", dat
     if sides is None:
         sides = layout(ps)
     else:       # the caller chose each side and its order: {side: [[pin, stacked pin, ...], ...]}, pins as dicts
-        sides = {k: [None if st is None else [{"number": str(q["number"]), "name": kicad_name(str(q.get("name", ""))), "type": q.get("type") or "passive", "hidden": bool(q.get("hidden"))} for q in st] for st in sides.get(k, [])]
+        sides = {k: [None if q is None else [{"number": str(q["number"]), "name": str(q.get("name", "")), "type": q.get("type") or "passive", "hidden": bool(q.get("hidden"))}]
+                     for st in sides.get(k, []) for q in (st or [None])]
                  for k in ("left", "right", "top", "bottom")}
     g = 2.54
     nl, nr, nt, nb = (len(sides[s]) for s in ("left", "right", "top", "bottom"))
@@ -151,9 +144,9 @@ def symbol(name: str, pins: list, reference: str = "U", footprint: str = "", dat
     out_pins, facts = [], []
 
     def emit(stack, x, y, angle):
-        for i, p in enumerate(stack):
-            hidden = i > 0 or bool(p.get("hidden"))
-            ty = "passive" if i > 0 and p["type"] != "no_connect" else p["type"]
+        for p in stack:
+            hidden = bool(p.get("hidden"))
+            ty = p["type"]
             out_pins.append(f'\t\t\t(pin {ty} line (at {_n(x)} {_n(y)} {angle}) (length {_n(plen)}){" (hide yes)" if hidden else ""} '
                             f'(name {_q(p["name"] or "~")} (effects (font (size 1.27 1.27)))) (number {_q(p["number"])} (effects (font (size 1.27 1.27)))))')
             facts.append({"number": p["number"], "name": p["name"], "type": ty, "dx": round(x, 3), "dy": round(-y, 3), **({"hidden": True} if hidden else {})})

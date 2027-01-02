@@ -141,7 +141,7 @@ def _supplies(self, table: dict, at=None, title: str = "Power supplies (min, typ
     return [_r(at[0]), _r(at[1])]
 
 
-def _power_flags(self, mode: str = "all", declared=()) -> list:
+def _power_flags(self, mode: str = "all", declared=(), *, below=None) -> list:
     """Give every supply that comes in through a connector (no pin on it is a power output, so KiCad's ERC reports
     "power pin not driven") a PWR_FLAG: the supply's symbol and the flag side by side on a short wire, in free space on the
     sheet.  `build` does this by itself.  Returns the names flagged.  A supply with power inputs and no connector,
@@ -182,13 +182,19 @@ def _power_flags(self, mode: str = "all", declared=()) -> list:
     if not names:
         return []
     step = 20.32
-    w, h = step * len(names) + 5.08, 15.24
-    spot = self._call("check_layout", limit=1, free={"w": _r(w), "h": _r(h)}).get("free")
-    if not spot:
-        return []
-    y = round((spot["y"] + 7.62) / 2.54) * 2.54
+    if below is not None:
+        # During generation the circuit is still off-page. Its flag row counts towards the measured cell.
+        x0 = max(below[0] - 12.7, (below[0] + below[2] - step * (len(names) - 1) - 10.16) / 2)
+        y0 = below[3] + 8.89
+    else:
+        w, h = step * len(names) + 5.08, 15.24
+        spot = self._call("check_layout", limit=1, free={"w": _r(w), "h": _r(h)}).get("free")
+        if not spot:
+            return []
+        x0, y0 = spot["x"] + 5.08, spot["y"] + 7.62
+    y = round(y0 / 1.27) * 1.27
     for i, name in enumerate(names):
-        x = round((spot["x"] + 5.08 + i * step) / 2.54) * 2.54
+        x = round((x0 + i * step) / 1.27) * 1.27
         self._edit(self._power_edit(name, x, y))
         self._edit({"op": "add_symbol", "lib_id": "power:PWR_FLAG", "x": x + 10.16, "y": y, "rotation": 0})
         self._edit({"op": "add_wire", "points": [[x, y], [x + 10.16, y]]})

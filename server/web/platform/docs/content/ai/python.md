@@ -7,13 +7,20 @@ new: true
 where: MCP tool run_python
 keywords: [python, script, scripting, harness, kicad_harness, automation, api, generate, run_python, board.design]
 ---
-`kicad_harness` is a Python package that describes a design in a few lines and turns it into ordinary edits. It is how AI assistants do big jobs in one step, and you can use it yourself.
+`kicad_harness` is a Python package that describes a design in a few lines and turns it into ordinary edits. For example, you can start with the schematic.
 
 ```python
 sch = project.schematic()
 u1 = sch.place("MCU_RaspberryPi:RP2040", ref="U1")
 sch.decouple(u1, "100nF", per_pin=True)
 sch.connect(u1.pin("USB_DP"), "USB_D+")
+sch.tidy()
+print(sch.check(warnings=True))
+```
+
+Finish wiring and [review every sheet](/docs/ai/mcp#review-the-schematic-before-pcb-layout) before moving to the PCB. Through MCP, submit board edits in a separate script after verification.
+
+```python
 board = project.board()
 board.design()      # cluster, place, route critical nets, pour, stitch, check
 print(board.check())

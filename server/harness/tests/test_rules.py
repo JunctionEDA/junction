@@ -3,6 +3,7 @@
 Needs the same as test_project: Node, the built engine and KiCad's libraries; skipped when one is missing.
 """
 import os
+import re
 import shutil
 import tempfile
 import unittest
@@ -29,6 +30,97 @@ class Rules(unittest.TestCase):
 
     def failed(self, rv):
         return {f.split(":", 1)[0].split(" ", 1)[1] for f in rv["findings"] if not f.startswith("note")}
+
+    def test_power_names_stay_close_to_the_mark_on_placement_and_autoplace(self):
+        sch = self.project.schematic()
+        sch.supply("VDDLOCAL")
+        sch.supply("GNDLOCAL")
+        for ref, x, supply, ground in [("R1", 76.2, "+3V3", "GND"), ("R2", 127, "VDDLOCAL", "GNDLOCAL")]:
+            sch.place("Device:R", ref=ref, at=(x, 76.2), footprint=R)
+            sch.net(supply, f"{ref}.1")
+            sch.net(ground, f"{ref}.2")
+        marks = {p["value"]: p for p in sch.geometry()["parts"] if p.get("power")}
+        self.assertEqual(set(marks), {"+3V3", "GND", "VDDLOCAL", "GNDLOCAL"})
+        wires = sch.geometry()["wires"]
+        nets = sch.nets()
+        path = os.path.join(self.dir, "rules.kicad_sch")
+        for stage in ("placed", "autoplaced"):
+            if stage == "autoplaced":
+                sch.autoplace_fields(*(p["ref"] for p in marks.values()))
+            self.project.save()
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            for name, mark in marks.items():
+                with self.subTest(stage=stage, name=name):
+                    # Read the instance field, not the library definition in lib_symbols.
+                    symbol = text.split(f'(lib_id "power:{name}")', 1)[1]
+                    at = re.search(r'\(property\s+"Value"\s+"([^"]+)"\s+\(at\s+([-\d.]+)\s+([-\d.]+)', symbol)
+                    self.assertIsNotNone(at)
+                    self.assertEqual(at[1], name)
+                    if stage == "placed":
+                        # Reopen an older layout with distant names so a no-op Autoplace cannot pass.
+                        far = mark["y"] + (5.08 if name.startswith("GND") else -5.08)
+                        text = text.replace(at[0], at[0].rsplit(at[3], 1)[0] + f"{far:g}")
+                    self.assertAlmostEqual(float(at[2]), mark["x"], places=3)
+                    # A 100 mil power mark with 50 mil text uses a 150 mil offset in both directions.
+                    offset = 3.81 if name.startswith("GND") else -3.81
+                    self.assertAlmostEqual(float(at[3]) - mark["y"], offset, places=4)
+            self.assertEqual(sch.geometry()["wires"], wires)
+            self.assertEqual(sch.nets(), nets)
+            if stage == "placed":
+                self.project.close()
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(text)
+                self.project = kh.open(self.dir)
+                sch = self.project.schematic()
+
+    def test_passive_fields_follow_the_wire_and_leave_bends_clear(self):
+        sch = self.project.schematic()
+        sch.place("Device:R", ref="R1", value="4k7", at=(76.2, 76.2), rotation=90)
+        sch.place("Device:R", ref="R2", value="4k7", at=(127, 76.2), rotation=270, mirror="x")
+        sch.place("Device:C", ref="C1", value="100n", at=(76.2, 101.6))
+        sch.place("Device:L", ref="L1", value="10u", at=(127, 101.6), rotation=180)
+        # These wires are proposed in the same batch as the resistors.
+        sch.wire((80.01, 76.2), (91.44, 76.2))
+        sch.wire((130.81, 76.2), (132.08, 76.2), (132.08, 63.5))
+        wires = sch.geometry()["wires"]
+        nets = sch.nets()
+
+        def positions():
+            self.project.save()
+            with open(os.path.join(self.dir, "rules.kicad_sch"), encoding="utf-8") as f:
+                text = f.read()
+            found = {}
+            for ref in ("R1", "R2", "C1", "L1"):
+                instance = text.split(f'(property "Reference" "{ref}"', 1)[1]
+                pairs = re.findall(r'\(at\s+([-\d.]+)\s+([-\d.]+)', instance)[:2]
+                self.assertEqual(len(pairs), 2)
+                found[ref] = [(float(x), float(y)) for x, y in pairs]
+            return found
+
+        for stage in ("placed", "autoplaced"):
+            if stage == "autoplaced":
+                sch.autoplace_fields()
+            with self.subTest(stage=stage):
+                pos = positions()
+                (rx, ry), (vx, vy) = pos["R1"]
+                self.assertLess(rx, 76.2 - 2.54)
+                self.assertGreater(vx, 76.2 + 2.54)
+                self.assertTrue(74.8 < ry < 76.2)
+                self.assertAlmostEqual(ry, vy, places=3)
+                # R2's right-hand lead turns up where its value would have gone.
+                self.assertLess(pos["R2"][0][1], 76.2)
+                self.assertGreater(pos["R2"][1][1], 76.2)
+                for ref, x in [("C1", 76.2), ("L1", 127)]:
+                    (rx, ry), (vx, vy) = pos[ref]
+                    self.assertTrue(x < rx < x + 4 and x < vx < x + 4)
+                    self.assertTrue(ry < 101.6 < vy and vy - ry < 2.2)
+                self.assertEqual(sch.overlaps(), [])
+                self.assertEqual(sch.geometry()["wires"], wires)
+                self.assertEqual(sch.nets(), nets)
+                sch._edit({"op": "clear_fields", "inline": True, "snug": True})
+                sch.flush()
+                self.assertEqual(positions(), pos)
 
     def test_a_stub_label_is_global_with_the_pins_direction_and_power_symbols_are_never_turned(self):
         sch = self.project.schematic()

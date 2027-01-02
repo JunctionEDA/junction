@@ -51,6 +51,33 @@ class Footprints(unittest.TestCase):
 
 
 class Symbols(unittest.TestCase):
+    def test_duplicate_supply_and_nc_names_keep_visible_distinct_terminals(self):
+        pins = [(1, "VIN", "power_in"), (2, "VIN", "power_in"), (3, "VOUT", "power_out"),
+                (4, "VOUT", "power_out"), (5, "NC", "no_connect"), (6, "NC", "no_connect")]
+        text, facts = symgen.symbol("POWER", pins)
+        actual = facts["units"][0]["pins"]
+        self.assertEqual(sorted((p["number"], p["name"], p["type"]) for p in actual),
+                         [(str(n), name, typ) for n, name, typ in pins])
+        self.assertEqual(len({(p["dx"], p["dy"]) for p in actual}), len(pins))
+        self.assertFalse(any(p.get("hidden") for p in actual))
+        self.assertEqual(text.count("(pin power_in "), 2)
+        self.assertEqual(text.count("(pin power_out "), 2)
+
+    def test_local_redraw_preserves_pin_identity_metadata_and_source(self):
+        from kicad_harness.sheet import arrange
+        pins = [(1, "VIN", "power_in"), (2, "VA", "power_in"), (3, "VIN", "power_in"), (4, "GND", "power_in"),
+                (5, "/EN", "input"), (6, "NC", "no_connect"), (7, "OUT", "output"), (8, "NC", "no_connect")]
+        source = parts.make("SENSE", pins, "SOIC-8", description="Sense amplifier", datasheet="sense.pdf")
+        original = source.symbol
+        local = arrange(None, "U5", {"lib": source}, lambda n, t: 2, lambda n: "VIN" if n in ("1", "3") else "VA")
+        self.assertIsNotNone(local)
+        self.assertNotEqual(local.lib_id, source.lib_id)
+        self.assertEqual(source.symbol, original)
+        self.assertEqual(local.pin_types(), source.pin_types())
+        self.assertEqual(local.fields(), source.fields())
+        self.assertEqual(local.footprint, source.footprint)
+        self.assertIn("Sense amplifier", local.symbol)
+
     def test_pins_are_sorted_to_their_sides_and_named_the_kicad_way(self):
         text, facts = symgen.symbol("MYREG", [("1", "VIN", ""), ("2", "GND", ""), ("3", "/EN", ""), ("4", "NC", ""), ("5", "VOUT", "")], "U", "Generated:SOT-23-5")
         self.assertIn('(symbol "MYREG"', text)

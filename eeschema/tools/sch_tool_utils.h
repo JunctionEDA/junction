@@ -40,6 +40,9 @@ wxString GetSchItemAsText( const SCH_ITEM& aItem );
 
 wxString GetSelectedItemsAsText( const SELECTION& aSel );
 
+/** Place a new symbol's fields or explicitly re-place fields at the user's request. */
+void AutoplaceFieldsForPlacement( SCH_ITEM& aItem, SCH_SCREEN* aScreen, AUTOPLACE_ALGO aAlgo );
+
 /**
  * Return the given items with the members of any group added, recursively.
  *

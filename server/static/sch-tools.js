@@ -8916,8 +8916,9 @@
       return;
     }
     if (item.kind !== "symbol" || !apPrefs().enable || !autoplaceAlgo({ node: n })) return;
+    const opts = { ...autoplaceAlgo({ node: n, id: item.id }), compactPower: S.carry?.node === n };
     try {
-      const a = autoplaceNode(doc, Object.assign({}, item, { node: n }), autoplaceAlgo({ node: n, id: item.id }));
+      const a = autoplaceNode(doc, Object.assign({}, item, { node: n }), opts);
       if (a) {
         n.length = 0;
         n.push(...a);
@@ -19040,7 +19041,12 @@ was dropped because the destination already has the sheet or one of its subsheet
   }
   function pickSymbol(ctx, name) {
     closePicker();
-    startCarry(ctx, "symbol", symbolNode(ctx.doc, name, S.cursor || [0, 0], 0, ""), S.cursor);
+    let node = symbolNode(ctx.doc, name, S.cursor || [0, 0], 0, "");
+    if (apPrefs().enable && isPowerSymbol(ctx.doc, name)) {
+      const item = ghost(ctx.doc, node);
+      if (item) node = autoplaceNode(ctx.doc, item, { compactPower: "only" }) || node;
+    }
+    startCarry(ctx, "symbol", node, S.cursor);
   }
   function openPicker(ctx, client, opts) {
     if (!hasDom()) return;
@@ -19661,7 +19667,7 @@ was dropped because the destination already has the sheet or one of its subsheet
       return allUnits || !(u !== 0 && u !== unit || m && s !== 0 && s !== style);
     });
   }
-  function bodyBoxIU(doc, item) {
+  function bodyBoxIU(doc, item, defaultPen = 0) {
     const n = item.node, libId = str((kid(n, "lib_name") || kid(n, "lib_id") || [])[1]);
     const lib = K.resolveLib(doc, libId) || K.resolveLib(doc, symbolLibId(n));
     const [ax, ay, rot2] = atOf(n), mN = kid(n, "mirror"), T = K.symbolTransform(rot2, mN ? str(mN[1]) : "");
@@ -19671,8 +19677,9 @@ was dropped because the destination already has the sheet or one of its subsheet
       for (const [x, y] of pts) b = merge(b, x - grow, y - grow, x + grow, y + grow);
     };
     const half = (g) => {
+      if (defaultPen === null) return 0;
       const st = kid(g, "stroke"), w = st && kid(st, "width");
-      return idiv(Math.max(0, w ? toIU2(num(w[1])) : 0), 2);
+      return idiv(Math.max(0, toIU2(w && num(w[1]) || defaultPen)), 2);
     };
     if (lib) for (const sub of drawnSubs(lib, n, false)) for (const g of sub.slice(2)) {
       if (!Array.isArray(g) || yesFlag(g, "private")) continue;
@@ -19770,6 +19777,26 @@ was dropped because the destination already has the sheet or one of its subsheet
   function apPrefs() {
     const a = S.autoplace;
     return { enable: !a || a.enable !== false, justify: !a || a.justify !== false, align: !a || a.align !== false };
+  }
+  function powerValuePosition(doc, item, side) {
+    if (!symbolIsPower(doc, item) || /(?:^|:)PWR_FLAG$/i.test(symbolLibId(item.node))) return null;
+    const pins = symbolPins(doc, item);
+    if (pins.length !== 1 || pins[0].type !== "power_in") return null;
+    const { x, y } = pins[0], outline2 = bodyBoxIU(doc, item, null);
+    if (side !== Math.sign(outline2[1] + outline2[3] - 2 * toIU2(y))) return null;
+    const drawn = { ...item };
+    if (!drawn.geom?.length) K.buildGeom(doc, drawn);
+    const g = drawn.geom.find((g2) => g2.t === "text" && g2.field === "Value");
+    if (!g || !(Number(g.size) > 0)) return null;
+    const extent = side * (outline2[side < 0 ? 1 : 3] - toIU2(y));
+    if (extent === toIU2(2.54) && toIU2(Number(g.size)) === GRID50) return [toIU2(x), toIU2(y) + side * 3 * GRID50];
+    const h = Number(g.size), pen = Number(g.w) || h / 8, line = K.strokeLine(String(g.raw || g.text), !!g.italic);
+    const [, baseline] = K.strokeOrigin(line.advance, "center", "middle", pen / (Number(g.sizeX) || h), pen / h);
+    let near = Infinity;
+    for (const stroke of line.strokes) for (let i = 1; i < stroke.length; i += 2) near = Math.min(near, side * stroke[i]);
+    if (!Number.isFinite(near)) return null;
+    const body = bodyBoxIU(doc, item, K.schPen?.() ?? 0.1524), edge = side < 0 ? body[1] : body[3];
+    return [toIU2(x), edge + toIU2(side * (0.55 + pen / 2 - near * h) - baseline * h)];
   }
   function autoplaceNode(doc, item, opts) {
     opts = opts || {};
@@ -19909,6 +19936,8 @@ was dropped because the destination already has the sheet or one of its subsheet
         }
       }
     }
+    const compact = opts.compactPower && sy && !fieldRot && !wireSpacing && fields.length === 1 && str(fields[0][1]) === "Value" ? powerValuePosition(doc, item, sy) : null;
+    if (!compact && opts.compactPower === "only") return null;
     let lastY = by;
     fields.forEach((p, i) => {
       let ef = kid(p, "effects");
@@ -19930,6 +19959,10 @@ was dropped because the destination already has the sheet or one of its subsheet
         if (sx) x = roundIU(x, GRID50, sx >= 0);
         if (sy) y = roundIU(y, GRID50, sy >= 0);
       }
+      if (compact && (prefs.justify || !cur)) {
+        [x, y] = compact;
+        hj = "center";
+      }
       const a = kid(p, "at");
       const keep = a ? a.slice(4) : [];
       replaceKid(p, ["at", mmOf(x), mmOf(y), fieldRot, ...keep]);
@@ -19949,12 +19982,20 @@ was dropped because the destination already has the sheet or one of its subsheet
     }
     return node;
   }
+  function expectedPowerValue(doc, item) {
+    if (item.kind !== "symbol" || isLockedNode(item.node) || Math.round(atOf(item.node)[2]) % 180) return null;
+    const fields = autoplaceFields(item.node).filter((p) => !yesFlag(p, "do_not_autoplace"));
+    if (fields.length !== 1 || str(fields[0][1]) !== "Value") return null;
+    const pt = powerValuePosition(doc, item, -1) || powerValuePosition(doc, item, 1);
+    return pt ? [mmOf(pt[0]), mmOf(pt[1])] : null;
+  }
   function autoplaceSelection(ctx, opts) {
     if (!editable(ctx)) return false;
+    const requested = { manual: true, ...opts, compactPower: true };
     const cr = carried(ctx);
     if (cr) {
       if (cr.item.kind !== "symbol") return false;
-      const n = autoplaceNode(ctx.doc, cr.item, opts || { manual: true });
+      const n = autoplaceNode(ctx.doc, cr.item, requested);
       if (n) cr.write(n);
       return !!n;
     }
@@ -19974,7 +20015,7 @@ was dropped because the destination already has the sheet or one of its subsheet
         continue;
       }
       if (it.kind !== "symbol") continue;
-      const n = autoplaceNode(ctx.doc, it, opts || { manual: true });
+      const n = autoplaceNode(ctx.doc, it, requested);
       if (n) changes.push(modChange(ctx.doc, it, n));
     }
     if (!changes.length) return false;
@@ -21395,6 +21436,7 @@ was dropped because the destination already has the sheet or one of its subsheet
       validNetname,
       symbolPins,
       bodyBox,
+      expectedPowerValue,
       fieldExtent,
       autoplaceNode,
       autoplaceSelection,

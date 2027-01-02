@@ -6,6 +6,19 @@ maps the repository.
 
 This repository is not KiCad. Junction's issues and pull requests belong on GitHub, not on KiCad's GitLab.
 
+## Drawing a schematic
+
+When creating, editing or cleaning up an actual schematic, follow the
+[schematic drawing rules](server/web/domains/pcb/mcp/guide.md#drawing-schematics) by default.
+Use **Decoupling** for supply capacitor sections. Reserve **Bypass** for an actual bypass path or mode.
+Make cosmetic symbol edits on project-local copies only. Verify every pin, intentional no-connect,
+part identity, value, footprint and net against the pre-cleanup drawing.
+
+Before moving to PCB design, reopen the saved sheets, run ERC, inspect each whole sheet and every
+section at higher magnification, fix issues and repeat. Review every warning. Through MCP, complete
+the [review process](server/web/domains/pcb/mcp/guide.md#working-on-a-design) on each sheet of the
+affected PCB, including every page of close-ups. Wait for `pcb_review.passed` before board edits.
+
 ## Where code goes
 
 - `server/web/`: the browser app. `shared/` and `platform/` are common to every domain. `domains/<id>/` is one

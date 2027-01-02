@@ -206,7 +206,10 @@ export const sheetAutoplaceFields = autoplaceSheetFields;
 export function afterOrient(doc: KDoc, item: Pick<KItem, "kind" | "id">, n: SNode, op: string, multi: boolean) {
   if (op === "x" || op === "y") { if (multi || item.kind === "symbol" || item.kind === "sheet") dropKid(n, "fields_autoplaced"); return; }
   if (item.kind !== "symbol" || !apPrefs().enable || !autoplaceAlgo({ node: n })) return;
-  try { const a = autoplaceNode(doc, Object.assign({}, item, { node: n }) as KItem, autoplaceAlgo({ node: n, id: item.id })); if (a) { n.length = 0; n.push(...a); } } catch (e) { console.warn(e); }
+  // Turning a symbol on the placement cursor is still part of placing it. Leave rotations of
+  // existing items (including a selection being dragged) on their previous algorithm.
+  const opts = { ...autoplaceAlgo({ node: n, id: item.id }), compactPower: S.carry?.node === n };
+  try { const a = autoplaceNode(doc, Object.assign({}, item, { node: n }) as KItem, opts); if (a) { n.length = 0; n.push(...a); } } catch (e) { console.warn(e); }
 }
 /** SCH_SHEET::GetNoConnects: the no-connect flags sitting on a sheet's pins, by pin index. */
 function sheetNoConnects(doc: KDoc, sheet: KItem): { pin: number; nc: KItem }[] {

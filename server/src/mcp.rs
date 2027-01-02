@@ -34,6 +34,7 @@ use crate::error::AppResult;
 use crate::mcp_host::{Call, HostError, HostPool, Turn, Work, TAKEN_BACK, TURN};
 use crate::oauth::{self, Caller};
 use crate::{persist, AppState};
+mod schematic_review;
 
 const ASSISTANT_TOOLS: &str = include_str!("../web/domains/pcb/ai/tools.json");
 const MCP_TOOLS: &str = include_str!("../web/domains/pcb/mcp/tools.json");
@@ -65,6 +66,9 @@ const INSTRUCTIONS: &str = "Junction: the person's online KiCad projects (schema
 Start with list_projects, then get_design_overview for the project. Every design tool takes the project (id or exact name) and usually a document (a path from get_project, or \"board\"). \
 Read the design with the tools instead of guessing: coordinates are millimetres with Y down, schematic items sit on a 1.27 mm grid, and pins connect only when a wire end or label lands exactly on the pin's connection point. \
 render_view shows a sheet or the board as a picture; scope it (area, refs, nets, layers, view_of a person) to keep it small. \
+Before drawing, read get_design_guide (schematic). Apply its formatting rules during generation and cleanup. \
+After any schematic change and before starting PCB design, run check_layout with verify true for every schematic sheet of that PCB. Request each verification_page through verification_pages. Inspect the full render and each section and dense detail, compare connectivity and part data, and resolve formatting issues and ERC errors. \
+Review every warning, correct problems and repeat until clean. Only then repeat check_layout with verify true and inspection describing the actual checks. Wait for pcb_review.passed. Any later edit invalidates review. \
 The people in the project see you as a collaborator: when you talk about a place in the design, call highlight so it is outlined on their canvas with a short note, and when they say \"this\" or \"here\", call get_selection to see what they have selected and where they are looking. When the person wants to review a change first, or you offer something they did not ask for, pass propose: true to apply_changes: they see it drawn over the design and Accept or Reject it (list_proposals gives the outcome; propose_fixes offers fixes for rule violations the same way). apply_changes edits the design at once and everyone in the project sees it live, so change only what the person asked for, use dry_run when unsure, check the result with run_checks and render_view, and take a wrong change back with undo_changes. \
 Before drawing or rearranging a schematic, laying out or routing a board, or reviewing a design, read get_design_guide once (topic \"quick\" when the job is to lay out or route a whole board: one harness call, board.design(), does it and holds the rules); its schematic drawing rules are the owner's and are not optional. Plan first, draw once: try a run_python script with dry_run: true until its result is clean, then run it once for real; never clear a sheet or board to start again, and never type coordinates for small parts.";
 /// Added to the instructions for a person who has Mechanical CAD turned on (`users.cad_enabled`), who is also
@@ -320,7 +324,7 @@ const PROMPTS: &[(&str, &str, &str, &str)] = &[
     ("tidy_schematic", "Tidy a schematic", "Rearrange a schematic sheet so it reads cleanly, without changing any connection.",
      "Tidy the schematic of the KiCad project {project} on Junction so it reads like a careful engineer drew it. Read get_design_guide (topic schematic) first. Work one functional block per change, look at the sheet with render_view before and after, and make sure every change reports connectivity unchanged; undo any that does not."),
     ("design_board", "Design a board from a description", "Take a design from a description to a placed and routed board, in stages.",
-     "Design this on Junction, in the project {project} (create it if it does not exist): {description}. Read get_design_guide first and work in its stages: requirements, parts with their datasheets, the schematic block by block, the board (update from schematic, outline, placement), rules and routing, then the checks and a short report of what to look at before ordering."),
+     "Design this on Junction in project {project} (create it if needed). {description}. Read get_design_guide first. Work through requirements, parts with their datasheets and the schematic block by block. Stop before PCB design. Verify each sheet using check_layout with verify true, inspect the returned overview and detail images, fix all issues and repeat. Submit inspection notes and wait for pcb_review.passed before starting the board. Then update from schematic, outline, place, route and check the board. Report what to look at before ordering."),
 ];
 
 /// The prompts of Mechanical CAD: listed to a person who has it turned on.
@@ -1545,6 +1549,11 @@ async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, n
         }
     }
 
+    let reviewing = name == "check_layout" && args["verify"] == true;
+    let inspection = args["inspection"].as_str().map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned);
+    if name == "check_layout" && inspection.is_some() && !reviewing {
+        return Err("Set verify to true to record an inspection.".into());
+    }
     let width_px = args["width_px"].as_u64().unwrap_or(1500).clamp(400, 2000) as u32;
     let mut request = json!({
         "base": own_address(),
@@ -1559,6 +1568,12 @@ async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, n
         "project": project.as_ref().map(ProjectCtx::to_json),
         "args": args,
     });
+    if matches!(name, "apply_changes" | "run_python" | "hdi" | "set_constraints" | "layout_reuse"
+        | "layout_candidates" | "mcad_exchange" | "run_checks" | "redo_changes" | "cad_move_board_part") {
+        if let Some(p) = project.as_ref() {
+            request["pendingSheets"] = json!(schematic_review::pending(&state.pool, p).await?);
+        }
+    }
     if let Ok(run) = RUN_ID.try_with(|r| r.clone()) {
         request["run"] = json!(run);
     }
@@ -1628,12 +1643,27 @@ async fn call_tool(state: &AppState, caller: &Caller, site: &str, tool: &Tool, n
         result["change_id"] = json!(id);
     }
 
+    if reviewing && inspection.is_some() {
+        schematic_review::record(state, caller, project.as_ref().expect("project"), &reply,
+                                 &mut result, inspection.as_deref(), 0).await?;
+    }
     if let Some(svgs) = reply["svgs"].as_array() {
         let mut content = Vec::new();
         for svg in svgs.iter().filter_map(Value::as_str).take(4) {
             let svg = svg.to_string();
-            let png = tokio::task::spawn_blocking(move || rasterize(&svg, width_px)).await.map_err(internal)??;
+            let png = match tokio::task::spawn_blocking(move || rasterize(&svg, width_px)).await.map_err(internal).and_then(|r| r) {
+                Ok(png) => png,
+                Err(error) if matches!(name, "apply_changes" | "run_python") => {
+                    result["preview_error"] = json!(format!("The edits succeeded but a preview failed. Run check_layout with verify true. {error}"));
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
             content.push(json!({ "type": "image", "data": base64::engine::general_purpose::STANDARD.encode(&png.0), "mimeType": "image/png" }));
+        }
+        if reviewing && inspection.is_none() {
+            schematic_review::record(state, caller, project.as_ref().expect("project"), &reply,
+                                     &mut result, None, content.len()).await?;
         }
         content.push(text_content(&result));
         return Ok(Value::Array(content));

@@ -4,6 +4,7 @@ import { root } from "../root";
 import { isPastDragThreshold } from "../drag-threshold";
 import { hasModifier, modifiersState } from "../../editor/selmodes";
 import { cancelCarry, placeText, startCarry } from "./carry";
+import { apPrefs, autoplaceNode } from "./autoplace";
 import { cancelPinPlace } from "./sheets";
 import { schArcUndo } from "./arcs";
 import { AUTOSTART_CURSOR, AUTOSTART_TOOL, autostartKind } from "./dangling";
@@ -19,7 +20,7 @@ import { cancelDraw } from "./shapes";
 import { mmPerPx, snapConn } from "./snap";
 import { K, S, kid, kids, str, toolOf } from "./state";
 import { breakAgain } from "./transforms";
-import { addNode, deep, r4, replaceKid, segDist, segs } from "./util";
+import { addNode, deep, ghost, r4, replaceKid, segDist, segs } from "./util";
 import { startWire } from "./wire";
 
 // ---------------------------------------------------------------- DOM: inline prompt, symbol picker, capture hooks
@@ -61,7 +62,15 @@ export function isPowerSymbol(doc: KDoc, name: string) {
 }
 export function powerSymbols(doc: KDoc) { return Array.from(doc.lib.keys()).filter((n) => isPowerSymbol(doc, n)).sort((a, b) => a.localeCompare(b)); }
 // Chosen from the picker (or by a test): the symbol rides on the cursor until the click.
-export function pickSymbol(ctx: SchCtx, name: string) { closePicker(); startCarry(ctx, "symbol", symbolNode(ctx.doc, name, S.cursor || [0, 0], 0, ""), S.cursor); }
+export function pickSymbol(ctx: SchCtx, name: string) {
+  closePicker();
+  let node = symbolNode(ctx.doc, name, S.cursor || [0, 0], 0, "");
+  if (apPrefs().enable && isPowerSymbol(ctx.doc, name)) {
+    const item = ghost(ctx.doc, node);
+    if (item) node = autoplaceNode(ctx.doc, item, { compactPower: "only" }) || node;
+  }
+  startCarry(ctx, "symbol", node, S.cursor);
+}
 /** The built-in symbol picker's options: the names to list, its title, and the text shown when there are none. */
 export interface PickerOpts { names?: string[]; title?: string; empty?: string }
 export function openPicker(ctx: SchCtx, client: Pt | null | undefined, opts?: PickerOpts) {

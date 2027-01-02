@@ -197,7 +197,7 @@ function carrySymbol(s: SymbolSession, sameReference: boolean): void {
   if (!ap || ap.enable !== false) {
     try {
       const ghost = K().addItem(doc, node);
-      if (ghost) { doc.items.delete(ghost.id); const placed = h.autoplaceNode(doc, ghost); if (placed) node = placed; }
+      if (ghost) { doc.items.delete(ghost.id); const placed = h.autoplaceNode(doc, ghost, { compactPower: true }); if (placed) node = placed; }
     } catch (e) { console.warn("autoplace failed", e); }
   }
   rideCursor(s, node);

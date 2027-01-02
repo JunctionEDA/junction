@@ -21,8 +21,8 @@ from .transport import HarnessError, Transport
 GRID = 1.27
 STUB = 2.54
 _PAD = 3.81      # between a frame and what it holds
-_HEAD = 6.35     # the strip a frame's heading takes
-_TITLE = 2.54    # heading text height
+_HEAD = 10.16    # heading centered 5.08 mm below the top border
+_TITLE = 3.5     # heading text height
 _LINE = 2.286    # pitch of note lines
 # A3 (11 x 17 in) is the smallest sheet a design is drawn on: nobody prints these, and white space is what separates blocks
 _PAPERS = [("A3", 420.0, 297.0), ("A2", 594.0, 420.0), ("A1", 841.0, 594.0), ("A0", 1189.0, 841.0)]
@@ -47,6 +47,26 @@ def _snap(v: float, g: float = GRID) -> float:
 
 def _r(v: float) -> float:
     return round(v + 0.0, 4)
+
+
+def _divider_lines(boxes):
+    """One graphical stroke along each run of adjoining section edges, including partial neighbours."""
+    edges = {}
+    for box in boxes:
+        x0, y0, x1, y1 = map(_r, box)
+        for y in (y0, y1):
+            edges.setdefault(("h", y), []).append((x0, x1))
+        for x in (x0, x1):
+            edges.setdefault(("v", x), []).append((y0, y1))
+    for (axis, fixed), spans in edges.items():
+        merged = []
+        for start, end in sorted(spans):
+            if merged and start <= merged[-1][1]:
+                merged[-1][1] = max(merged[-1][1], end)
+            elif end > start:
+                merged.append([start, end])
+        for start, end in merged:
+            yield (start, fixed, end, fixed) if axis == "h" else (fixed, start, fixed, end)
 
 
 def _on_segment(p, a, b, eps=1e-3) -> bool:
@@ -1114,7 +1134,7 @@ class Schematic(_Doc):
             g = self.geometry()
             if any(_same(p.at, (l[1], l[2])) and l[0] == name for l in g["labels"]) or (p["net"] == name and not p.get("hidden")):
                 continue
-            end = self._stub(p, g)
+            end = self._stub(p, g, length=STUB if kind == "label" else GRID)
             if end:
                 self._edit({"op": "add_wire", "points": [list(p.at), list(end)]})
             at = end or p.at
@@ -1332,16 +1352,26 @@ class Schematic(_Doc):
         self._edit({"op": "clear_fields", **({"refs": list(refs)} if refs else {})})   # a value that landed on a pin's label
         self.flush()
 
+    def optimize_symbol(self, ref: str) -> str:
+        """Trim spare space on the pin-free edges of a plain IC body, on a schematic-local copy.
+
+        Pin definitions, fields, footprint, wires and the shared library remain intact. Returns the edit summary.
+        Raises HarnessError if the selected symbol has no safe trim.
+        """
+        with self.unchanged():
+            self._edit({"op": "optimize_symbol", "ref": ref})
+            result = self.flush() or {}
+        return " ".join(result.get("edits") or [])
+
     def tidy(self) -> dict:
-        """Move any reference or value that is drawn over something to the nearest clear spot, then report what still overlaps:
-        {"overlaps": n, "by_kind": {...}, "first": [...]}.  Fields that are already clear stay where they are, so a sheet drawn
-        by build() keeps its look; autoplace_fields() is the call that puts every field back beside its part."""
+        """Clean up fields and simple wiring without changing connectivity. Report remaining overlaps
+        as {"overlaps": n, "by_kind": {...}, "first": [...]}."""
         self.flush()
         before = {frozenset(v) for v in self.nets().values()}
-        self._edit({"op": "clear_fields", "power": True})      # a supply symbol's name over a wire or another name moves too
+        self._edit({"op": "format_schematic"})
         self.flush()
         after = {frozenset(v) for v in self.nets().values()}
-        if before != after:      # moving text must never change who is joined to whom
+        if before != after:
             gone = sorted(", ".join(sorted(g)[:6]) for g in before - after)
             raise HarnessError("tidy() changed the circuit, so it is refused: nets that were " + "; ".join(f"({g})" for g in gone[:6]) + " are joined differently now.")
         r = self.layout(limit=12)
@@ -1460,24 +1490,38 @@ class Schematic(_Doc):
             self._edit({"op": "set_page", **e})
             self.flush()
 
+    def _heading(self, title, x0, y0, x1):
+        self._edit({"op": "add_text", "text": title, "x": _r((x0 + x1) / 2), "y": _r(y0 + _HEAD / 2),
+                    "size": _TITLE, "bold": True, "black": True, "centered": True})
+
+    def _dividers(self, boxes):
+        for x0, y0, x1, y1 in _divider_lines(boxes):
+            self._edit({"op": "add_divider", "x0": x0, "y0": y0, "x1": x1, "y1": y1})
+        self.flush()
+
     def frame(self, box, title: str | None = None, notes=None, style: str = "dash") -> list:
-        """Draw a frame with a heading inside its top left corner and notes along its bottom.  `box` is [x0, y0, x1, y1]
+        """Draw a frame with a centered heading above its content and notes along its bottom.  `box` is [x0, y0, x1, y1]
         around the content; the frame is drawn with room for the heading above and the notes below.  Returns the frame's box."""
         lines = self._note_lines(notes, max(box[2] - box[0], 60.0) - 2 * _PAD)
         tw = self.layout(wrap=[{"text": title, "size": _TITLE, "width": 1e6}])["wrapped"][0]["width"] if title else 0
         nw = max([w for _, w in lines] + [0])
-        x0, y0 = box[0] - _PAD, box[1] - _PAD - (_HEAD if title else 0)
-        x1 = max(box[2] + _PAD, x0 + tw * 1.08 + 2 * _PAD, x0 + nw + 2 * _PAD)
+        w = max(box[2] - box[0], tw * 1.08, nw) + 2 * _PAD
+        x0, y0 = (box[0] + box[2] - w) / 2, box[1] - _PAD - (_HEAD if title else 0)
+        x1 = x0 + w
         y1 = box[3] + _PAD + (len(lines) * _LINE + _PAD if lines else 0)
-        self._edit({"op": "add_rectangle", "x0": _r(x0), "y0": _r(y0), "x1": _r(x1), "y1": _r(y1), "style": style})
         if title:
-            self.text(title, (x0 + _PAD / 2 + 0.6, y0 + _HEAD - 1.4), size=_TITLE, bold=True)
+            self._heading(title, x0, y0, x1)
         y = box[3] + _PAD + _LINE
         for line, _ in lines:
             self.text(line, (x0 + _PAD, y), italic=True)
             y += _LINE
-        self.flush()
-        return [_r(x0), _r(y0), _r(x1), _r(y1)]
+        frame = [_r(x0), _r(y0), _r(x1), _r(y1)]
+        if style == "dash":
+            self._dividers([frame])
+        else:
+            self._edit({"op": "add_rectangle", "x0": frame[0], "y0": frame[1], "x1": frame[2], "y1": frame[3], "style": style})
+            self.flush()
+        return frame
 
     def _note_lines(self, notes, width: float) -> list:
         notes = [notes] if isinstance(notes, str) else list(notes or [])
@@ -1490,15 +1534,21 @@ class Schematic(_Doc):
                 out.append((line if i == 0 else "  " + line, w["width"] + (1.5 if i else 0)))
         return out
 
+    def _decoupling_refs(self):
+        from .sheet import supply_capacitor
+        return {p["ref"] for p in self.geometry()["parts"]
+                if supply_capacitor(p["ref"], p.get("lib_id"), [pin[6] for pin in p["pins"]])}
+
     def section(self, title: str, refs: list, notes=None) -> list:
         """Frame the parts of one functional block, with a heading and optional notes that say why something is unusual.
-        The frame goes around the parts and everything on their pins (stubs, labels, power symbols).  Returns the frame's box;
-        run overlaps() afterwards, since a frame drawn around parts that sit among others can cut through a neighbour."""
+        The frame goes around the parts and everything on their pins (stubs, labels, power symbols). A border that
+        would cross another object is refused. Returns the frame's box."""
         self.flush()
         ext = self.layout(of=refs).get("extent")
         if not ext:
             raise HarnessError("None of those parts is on the sheet: " + ", ".join(refs))
-        return self.frame(ext, title, notes)
+        from .sheet import section_title
+        return self.frame(ext, section_title(title, refs, self._decoupling_refs()), notes)
 
     def note(self, text: str, near: str | None = None, at=None, width: float = 60.0) -> list:
         """A note on the sheet, for a design choice somebody reading it would not expect.  With `near` (a reference) it is put
@@ -1610,8 +1660,9 @@ class Schematic(_Doc):
 
         parts: {ref: {"lib": "Device:R", "value": "10k", "footprint": "...", "fields": {...}}} (lib may be a
         generated part or a vendor part).  nets: {name: ["U1.3", "R1.1", ...]}.  groups: {"Block title": [refs]} is
-        the sheet's organisation: each group is drawn as a framed section with its title, ICs at the left and their
-        passives beside them.  notes: {"Block title": "why ..." or [..]} puts notes in that section; write one wherever
+        the sheet's organisation. Without groups, build infers sections from parts and their signal nets.
+        Adjoining sections share a divider. frames=False omits headings and dividers.
+        notes: {"Block title": "why ..." or [..]} puts notes in that section; write one wherever
         a choice is not the standard one (an unusual value, a part left out, a pin tied off) so a reader knows why.
         Every pin gets a power symbol or a net label on a short stub, so the result is correct by construction.
         A sheet that already holds a design is redrawn (do not call clear() first): run again, items that come out
@@ -1637,12 +1688,15 @@ class Schematic(_Doc):
         """
         if set(parts) & set(self.refs()):      # these parts are on the sheet already: it is the same design run again, so the
             self.clear()                       # sheet is redrawn, and what comes out identical is left alone when the plan is drawn
+        from .sheet import Blocks, functional_groups, section_title
+        if groups is None and frames:
+            groups = functional_groups(parts, nets, self._is_power, _GROUND)
         named = bool(groups)
         groups = dict(groups or {"main": list(parts)})
         seen = {r for rs in groups.values() for r in rs}
         rest = [r for r in parts if r not in seen]
         if rest:
-            groups["Other"] = rest
+            groups["Other"] = list(groups.get("Other", [])) + rest
         notes = dict(notes or {})
         # a crystal is a small block of its own (with its load capacitors and series resistor) inside its chip's frame,
         # under the decoupling capacitors, joined to the chip by the net names: wired to the chip its two wires loop
@@ -1677,7 +1731,6 @@ class Schematic(_Doc):
         before = self.layout(limit=1)
         # ---- 1. every block off the page, drawn the way a datasheet draws its application circuit: wires inside the
         #         block, parts hanging on and in line with the wires of the IC pins, labels only where a net leaves it
-        from .sheet import Blocks
         # a symbol of several units (an FPGA's banks, an op amp's second amplifier and power unit): unit 1 is drawn in
         # its block like any chip, every further unit becomes a section of its own after the blocks are drawn, each pin
         # on a short stub with its net's name or supply symbol; the nets they share with the blocks are named there
@@ -1749,29 +1802,55 @@ class Schematic(_Doc):
                 self.globalize(*ports, kind="hierarchical_label")
             elif global_labels:
                 self.globalize(*ports, all=True)
+        # Finish the fields and wires before measuring. An existing drawing that we added to keeps its wiring.
+        used = before.get("extent")
+        if hasattr(self, "power_flags"):
+            try:
+                self.unsourced = []
+                if power_flags:
+                    below = None
+                    if bands and frames:
+                        # Keep the ERC flags with the power entry instead of floating beyond the shared borders.
+                        target = next((b for g, b in bands if re.search(r"\b(power|supply|regulator)\b", g, re.I)), None)
+                        if target is None:
+                            target = next((b for g, b in bands if any(re.match(r"^(J|P|CN|BT|TB)\d", r) for r in groups.get(g, []))), bands[0][1])
+                        below = self.layout(within=target, limit=1).get("extent")
+                    self.power_flags("all" if power_flags == "all" else "entry", declared=list(supplies or {}), below=below)
+                for name in self.unsourced:
+                    problems.append(f"supply {name} has power inputs and nothing that drives it (no regulator output, connector or battery on it): "
+                                    "no PWR_FLAG was added, so the ERC still reports it; add its source, or a connector it comes in on")
+            except HarnessError as e:
+                problems.append(str(e))
+        if not used and bands:
+            self._edit({"op": "format_schematic"})
+            self.flush()
         # ---- 3. measure each block as drawn, and what its heading and notes need
+        decoupling = self._decoupling_refs() if frames else set()
         blocks = []
         for gname, band in bands:
             ext = self.layout(within=band, limit=1).get("extent")
             if not ext:
                 continue
             title = gname if named or gname == "Other" and len(groups) > 1 else None
+            title = section_title(title, groups.get(gname), decoupling)
             lines = self._note_lines(notes.get(gname), max(ext[2] - ext[0], 60.0) - _PAD) if frames else []
             tw = self.layout(wrap=[{"text": title, "size": _TITLE, "width": 1e6}], limit=1)["wrapped"][0]["width"] * 1.08 if title and frames else 0
             framed = frames and (title or lines)
             pad = _PAD if framed else 0
             w = max(ext[2] - ext[0] + 2 * pad, tw + 2 * pad + 1.2, max([lw for _, lw in lines] + [0]) + 2 * pad)
             h = ext[3] - ext[1] + 2 * pad + (_HEAD if title and frames else 0) + (len(lines) * _LINE + pad if lines else 0)
+            if framed:
+                w, h = (math.ceil(length / GRID) * GRID for length in (w, h))
             blocks.append({"name": gname, "band": band, "ext": ext, "title": title if frames else None, "lines": lines, "w": w, "h": h, "framed": framed})
         # ---- 4. the smallest page they fit on, packed in rows in the order given
-        used = before.get("extent")
         top = (used[3] + 7.62) if used else None
         # a sheet that was empty takes the smallest page the design fits on; one with drawing on it never shrinks
         papers = ([p for p in _PAPERS if p[1] >= (before.get("page") or [297, 210])[0] - 1] if used else list(_PAPERS)) or [_PAPERS[-1]]
         spots, paper = None, papers[-1]
         orders = [blocks, sorted(blocks, key=lambda b: -b["h"]), sorted(blocks, key=lambda b: -b["w"] * b["h"]), sorted(blocks, key=lambda b: -b["w"])]
         rng = random.Random(1)      # then a fixed set of other orders: packing is cheap, a page size too large is half an empty sheet
-        for _ in range(400):
+        framed_grid = blocks and all(b["framed"] for b in blocks)
+        for _ in range(12 if framed_grid else 400):
             o = list(blocks)
             rng.shuffle(o)
             orders.append(o)
@@ -1784,55 +1863,50 @@ class Schematic(_Doc):
             if spots:
                 break
         if not spots:
+            if framed_grid:
+                raise HarnessError(f"The sections do not fit on {paper[0]} clear of its title block. Split the design over several sheets.")
             spots = self._pack(blocks, paper, top, force=True)
             problems.append(f"The sheet does not fit on {paper[0]}; split it over several sheets.")
         if paper[0] != before.get("paper", "A4") and abs(paper[1] - (before.get("page") or [297, 210])[0]) > 1:
             self.page(paper[0])
-        # ---- 5. move each block into place, then its frame, heading and notes
+        # ---- 5. The frame sits exactly on its allotted boundaries. Only the circuit moves to the pin grid.
+        boxes = []
         for blk, (bx, by) in zip(blocks, spots):
-            pad = _PAD if blk["framed"] else 0
-            cx, cy = bx + pad, by + pad + (_HEAD if blk["title"] else 0)
-            dx, dy = _snap(cx - blk["ext"][0], 2.54), _snap(cy - blk["ext"][1], 2.54)
-            if dx < cx - blk["ext"][0]:
-                dx += 2.54
-            if dy < cy - blk["ext"][1]:
-                dy += 2.54
+            x0, y0, x1, y1 = blk["ext"]
+            if blk["framed"]:
+                title_h = _HEAD if blk["title"] else 0
+                notes_h = len(blk["lines"]) * _LINE + _PAD if blk["lines"] else 0
+                dx = _snap(bx + (blk["w"] - x1 - x0) / 2)
+                dy = _snap(by + (blk["h"] + title_h - notes_h - y0 - y1) / 2)
+            else:
+                dx, dy = (_r(math.ceil(delta / 2.54) * 2.54) for delta in (bx - x0, by - y0))
             self._edit({"op": "move_region", "x0": blk["band"][0], "y0": blk["band"][1], "x1": blk["band"][2], "y1": blk["band"][3], "dx": dx, "dy": dy})
             self.flush()
             if not blk["framed"]:
                 continue
-            x0, y0 = blk["ext"][0] + dx - pad, blk["ext"][1] + dy - pad - (_HEAD if blk["title"] else 0)
-            self._edit({"op": "add_rectangle", "x0": _r(x0), "y0": _r(y0), "x1": _r(x0 + blk["w"]), "y1": _r(y0 + blk["h"]), "style": "dash"})
+            boxes.append((bx, by, bx + blk["w"], by + blk["h"]))
             if blk["title"]:
-                self.text(blk["title"], (x0 + _PAD / 2 + 0.6, y0 + _HEAD - 1.4), size=_TITLE, bold=True)
-            ny = blk["ext"][3] + dy + pad + _LINE
+                self._heading(blk["title"], bx, by, bx + blk["w"])
+            ny = by + blk["h"] - notes_h - _PAD + _LINE
             for line, _ in blk["lines"]:
-                self.text(line, (x0 + pad, ny), italic=True)
+                self.text(line, (bx + _PAD, ny), italic=True)
                 ny += _LINE
             self.flush()
+        self._dividers(boxes)
         if supplies:
             try:
                 self.supplies(supplies)
             except HarnessError as e:
                 problems.append(str(e))
         self._remember_names(nets)
-        if hasattr(self, "power_flags"):      # a supply fed through a connector gets its PWR_FLAG, so the ERC stays quiet about it
-            try:
-                self.unsourced = []
-                if power_flags:
-                    self.power_flags("all" if power_flags == "all" else "entry", declared=list(supplies or {}))
-                for name in self.unsourced:
-                    problems.append(f"supply {name} has power inputs and nothing that drives it (no regulator output, connector or battery on it): "
-                                    "no PWR_FLAG was added, so the ERC still reports it; add its source, or a connector it comes in on")
-            except HarnessError as e:
-                problems.append(str(e))
         # ---- 6. the page fits the drawing: the smallest paper it sits on (a sheet that had something on it was packed
         #         onto the page it had), and the drawing in the middle of it instead of up in a corner
         fit = self.fit_page()
         if fit["fits"]:
             paper = next((p for p in _PAPERS if p[0] == fit["paper"]), paper)
-        # ---- 7. the last look before anyone sees it: any name still drawn over a wire, a part or another name moves to
-        #         the nearest clear spot (supply symbols' names included), so the sheet is drawn without overlaps
+        elif framed_grid:
+            raise HarnessError("The complete framed schematic does not fit clear of the page border and title block.")
+        # ---- 7. Clear any problems caused by the supply list or other annotations after packing.
         if self.layout(limit=1).get("count"):
             self._edit({"op": "clear_fields", "power": True})
             self.flush()
@@ -1955,8 +2029,12 @@ class Schematic(_Doc):
             a, b = ends
             if _same(a, b):
                 continue
+            # Replace nearby stubs, never stretch a wire across the block to reach a distant pin.
+            length = abs(a[0] - b[0]) + abs(a[1] - b[1])
+            if length > 2 * STUB + sum(math.hypot(w[2] - w[0], w[3] - w[1]) for w in gone):
+                continue
             rest = dict(g, wires=[w for w in g["wires"] if w not in gone], labels=[l for l in g["labels"] if l[0] != name])
-            path = next((p for p in self._ways(a, b) if not self._blocked(p, rest, (a, b))
+            path = next((p for p in self._ways(a, b) if not self._blocked(p, rest, (a, b)) and not self._crossings(p, rest)
                          and not any(self._through_part([u, v], rest) for u, v in zip(p, p[1:]))), None)
             if path is None:
                 continue
@@ -2023,9 +2101,67 @@ class Schematic(_Doc):
         if bad:
             self.flush()
 
+    def _pack_grid(self, blocks, paper, top):
+        """Try rows and columns in reading order. Size cells to fit their circuits, then share all outer edges."""
+        _, pw, ph = paper
+        x0, y0 = 15.24, max(top or 15.24, 15.24)
+        best = None
+        count = len(blocks)
+        # Transpose the same calculation for rows and columns. Each row gets the height of its tallest circuit.
+        # Spread spare width proportionally so a small indicator won't have as much empty space as a large IC.
+        for cols in range(1, count + 1):
+            for transpose in (False, True):
+                w, h = ("h", "w") if transpose else ("w", "h")
+                if transpose:
+                    rows = [list(range(i, count, cols)) for i in range(cols)]
+                else:
+                    rows = [list(range(i, min(count, i + cols))) for i in range(0, count, cols)]
+                widths = [sum(blocks[i][w] for i in row) for row in rows]
+                heights = [max(blocks[i][h] for i in row) for row in rows]
+                wide, high = max(widths), sum(heights)
+                aligned = None
+                if len(rows) > 1 and len(rows[-1]) == len(rows[0]):
+                    # Repeated circuits can share straight through-lines despite small differences in text width.
+                    common = [max(blocks[i][w] for i in column) for column in zip(*rows)]
+                    if sum(common) <= wide + 2 * GRID + 1e-6:
+                        aligned, wide = common, sum(common)
+                width, height = (high, wide) if transpose else (wide, high)
+                if x0 + width > pw - 15.24 or y0 + height > ph - 15.24:
+                    continue
+                if x0 + width > pw - 125.0 - 2 * GRID and y0 + height > ph - 49.0 - 2 * GRID:
+                    continue
+                # Prefer a compact grid. Penalize single long strips when a balanced grid takes similar area.
+                score = width * height * (1 + 0.12 * math.log(width / height / 1.5) ** 2)
+                if best and score >= best[0]:
+                    continue
+                cells, y = [None] * count, 0
+                for row, rw, rh in zip(rows, widths, heights):
+                    x = 0
+                    for j, i in enumerate(row):
+                        size = aligned[j] if aligned else blocks[i][w] * wide / rw
+                        cells[i] = (x0 + y, y0 + x, rh, size) if transpose else (x0 + x, y0 + y, size, rh)
+                        x += size
+                    y += rh
+                # A tall cell beside a short connector can cost more whitespace than stacking the two.
+                for b, (_, _, cw, ch) in zip(blocks, cells):
+                    a, b0, c, d = b["ext"]
+                    head = _HEAD if b["title"] else 0
+                    notes = len(b["lines"]) * _LINE + _PAD if b["lines"] else 0
+                    if cw - (c - a) > max(25.4, c - a) or ch - head - notes - (d - b0) > max(25.4, d - b0):
+                        score += 0.35 * cw * ch
+                if not best or score < best[0]:
+                    best = score, cells
+        if not best:
+            return None
+        for b, (_, _, w, h) in zip(blocks, best[1]):
+            b["w"], b["h"] = w, h
+        return [(x, y) for x, y, _, _ in best[1]]
+
     def _pack(self, blocks, paper, top=None, force: bool = False):
         """Where each block goes on a page: in the order given, each as high and then as far left as it fits, clear of
         the border and the title block (a skyline, so a short block sits under a short neighbour instead of starting a new row)."""
+        if blocks and all(b["framed"] for b in blocks):
+            return self._pack_grid(blocks, paper, top)
         _, pw, ph = paper
         left, right, bottom, gap = 15.24, pw - 15.24, ph - 15.24, 5.08
         ty0 = max(top or 15.24, 15.24)
@@ -2087,7 +2223,7 @@ def _power_symbol(name: str, ground: bool) -> str:
     if ground:
         art, vy, ry, ang = [line([(0, 0), (0, -1.27), (1.27, -1.27), (0, -2.54), (-1.27, -1.27), (0, -1.27)])], -3.81, -6.35, 270
     else:
-        art, vy, ry, ang = [line([(-0.762, 1.27), (0, 2.54)]), line([(0, 2.54), (0.762, 1.27)]), line([(0, 0), (0, 2.54)])], 3.556, -3.81, 90
+        art, vy, ry, ang = [line([(-0.762, 1.27), (0, 2.54)]), line([(0, 2.54), (0.762, 1.27)]), line([(0, 0), (0, 2.54)])], 3.81, -3.81, 90
     rows = [f"\t(symbol {q(name)}", "\t\t(power)", "\t\t(pin_numbers (hide yes))", "\t\t(pin_names (offset 0) (hide yes))", "\t\t(exclude_from_sim no)", "\t\t(in_bom yes)", "\t\t(on_board yes)",
             f'\t\t(property "Reference" "#PWR" (at 0 {ry} 0) {hide})',
             f'\t\t(property "Value" {q(name)} (at 0 {vy} 0) (effects (font (size 1.27 1.27))))',

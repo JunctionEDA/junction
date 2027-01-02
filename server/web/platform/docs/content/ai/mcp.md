@@ -78,6 +78,17 @@ For a service that cannot open a sign-in page (a model API's remote MCP tool, an
 | `get_design_guide` | Junction's design rules and the Python API reference |
 | `run_python` | Run a design script, see [Python scripting](/docs/ai/python) |
 
+## Review the schematic before PCB layout
+
+Use **Decoupling** for a section of supply capacitors. Reserve **Bypass** for an actual bypass path or operating mode. Cleanup checks the connected nets before changing a heading. It leaves net names and operating-mode labels alone.
+
+After an assistant edits a schematic, Junction requires it to check every sheet for that PCB before changing the board. Sibling boards in other project folders stay independent. You can still work in the editors while the assistant reviews the drawing.
+
+1. Use `format_schematic` or `sch.tidy()` to clean up the drawing. Check the pin numbers, no-connects, values, footprints and connections against the design before cleanup.
+2. Run `check_layout` with `verify: true` on the saved sheet. Inspect the full sheet and every close-up. Fetch any pages listed in `pcb_review.remaining_pages` using `verification_page`. Check headings, complete borders, spacing, wiring and the electrical rule check (ERC).
+3. Correct problems and repeat the check. Review warnings individually. Once the sheet is clear, call the same tool again with `verify: true` and `inspection` describing the checks and any intentional exceptions.
+4. Wait for `pcb_review.passed` on every sheet. Editing a reviewed sheet invalidates its approval.
+
 ## Long calls, and several at once
 
 A call that takes longer than about 45 seconds answers `running: true` with a `run_id` instead of keeping your app waiting. `get_run` waits for the result, or with `wait_s: 0` only looks how far it is; `cancel_run` stops it. A result can be asked for again for ten minutes, for example when the connection dropped. An update of the server ends what is running.

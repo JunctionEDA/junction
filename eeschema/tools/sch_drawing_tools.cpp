@@ -260,6 +260,12 @@ int SCH_DRAWING_TOOLS::PlaceSymbol( const TOOL_EVENT& aEvent )
         if( toolParams.m_Reannotate )
             annotate();
 
+        if( symbol->IsPower() && m_frame->eeconfig()->m_AutoplaceFields.enable
+            && symbol->GetFieldsAutoplaced() == AUTOPLACE_AUTO )
+        {
+            AutoplaceFieldsForPlacement( *symbol, nullptr, AUTOPLACE_AUTO );
+        }
+
         // Seed the placed-reference list so multi-unit stepping sees this symbol's first unit
         // as taken.  The chooser path seeds it when it builds the symbol; this path bypasses
         // that branch.
@@ -460,7 +466,7 @@ int SCH_DRAWING_TOOLS::PlaceSymbol( const TOOL_EVENT& aEvent )
                 if( m_frame->eeconfig()->m_AutoplaceFields.enable )
                 {
                     // Not placed yet, so pass a nullptr screen reference
-                    symbol->AutoplaceFields( nullptr, AUTOPLACE_AUTO );
+                    AutoplaceFieldsForPlacement( *symbol, nullptr, AUTOPLACE_AUTO );
                 }
 
                 // Update cursor now that we have a symbol
@@ -471,8 +477,12 @@ int SCH_DRAWING_TOOLS::PlaceSymbol( const TOOL_EVENT& aEvent )
                 m_view->ClearPreview();
                 m_frame->AddToScreen( symbol, screen );
 
-                if( m_frame->eeconfig()->m_AutoplaceFields.enable )
-                    symbol->AutoplaceFields( screen, AUTOPLACE_AUTO );
+                // A field moved by hand during the preview clears the auto-placement flag.
+                if( m_frame->eeconfig()->m_AutoplaceFields.enable
+                    && ( !symbol->IsPower() || symbol->GetFieldsAutoplaced() == AUTOPLACE_AUTO ) )
+                {
+                    AutoplaceFieldsForPlacement( *symbol, screen, AUTOPLACE_AUTO );
+                }
 
                 m_frame->SaveCopyForRepeatItem( symbol );
 

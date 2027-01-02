@@ -2646,7 +2646,7 @@ int SCH_EDIT_TOOL::AutoplaceFields( const TOOL_EVENT& aEvent )
         if( !moving && !sch_item->IsNew() )
             commit.Modify( sch_item, m_frame->GetScreen() );
 
-        sch_item->AutoplaceFields( m_frame->GetScreen(), AUTOPLACE_MANUAL );
+        AutoplaceFieldsForPlacement( *sch_item, m_frame->GetScreen(), AUTOPLACE_MANUAL );
 
         updateItem( sch_item, true );
     }

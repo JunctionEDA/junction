@@ -49,8 +49,13 @@
 #include <boost/range/adaptor/reversed.hpp>
 
 #include <drawing_sheet/ds_data_model.h>
+#include <callback_gal.h>
+#include <default_values.h>
+#include <font/font.h>
+#include <geometry/shape_line_chain.h>
 #include <sch_edit_frame.h>
 #include <sch_line.h>
+#include <tools/sch_tool_utils.h>
 #include <kiface_base.h>
 #include <algorithm>
 #include <tool/tool_manager.h>
@@ -121,17 +126,37 @@ public:
 
         if( SCH_SYMBOL* schSymbol = dynamic_cast<SCH_SYMBOL*>( m_symbol ) )
             m_is_power_symbol = !schSymbol->DoNetList();
-
-        if( aScreen )
-            getPossibleCollisions( m_colliders );
     }
 
     /**
      * Do the actual autoplacement.
      * @param aAlgo is the heuristics for smarter placement.
      */
-    void DoAutoplace( AUTOPLACE_ALGO aAlgo )
+    void DoAutoplace( AUTOPLACE_ALGO aAlgo, SCH_SYMBOL* aPowerSymbol = nullptr )
     {
+        SIDE     powerSide( 0, 0 );
+        VECTOR2I powerPin;
+
+        if( aPowerSymbol && m_fields.size() == 1 && m_fields.front()->GetId() == FIELD_T::VALUE
+            && m_fields.front()->CanAutoplace() )
+        {
+            const auto pins = aPowerSymbol->GetPins( nullptr );
+
+            // The cached netlist flag can lag the reference. Use the actual input pin
+            // to identify the free end of a supply or ground glyph. PWR_FLAG is an output.
+            if( pins.size() == 1 && pins.front()->IsPower() )
+            {
+                powerSide = -getPinSide( pins.front() );
+                powerPin = pins.front()->GetPosition();
+
+                if( powerSide.y )
+                    m_is_power_symbol = true;
+            }
+        }
+
+        if( m_screen )
+            getPossibleCollisions( m_colliders );
+
         bool            forceWireSpacing = false;
         SIDE_AND_NPINS  sideandpins = chooseSideForFields( aAlgo == AUTOPLACE_MANUAL );
         SIDE            field_side = sideandpins.side;
@@ -179,10 +204,92 @@ public:
             }
 
             field->SetPosition( pos );
+
+            // Keep the normal placement for stacked fields, sideways labels and wire clearances.
+            if( aPowerSymbol && field_side.x == 0 && field_side == powerSide && !forceWireSpacing )
+            {
+                placePowerValue( *aPowerSymbol, *field, field_side, powerPin );
+            }
         }
     }
 
 protected:
+    void placePowerValue( SCH_SYMBOL& aSymbol, SCH_FIELD& aValue, SIDE aSide, const VECTOR2I& aPin )
+    {
+        SCHEMATIC*        schematic = aSymbol.Schematic();
+        const LIB_SYMBOL* lib = aSymbol.GetEffectiveLibSymbol( schematic ? &schematic->CurrentSheet() : nullptr );
+        const int         pen = schematic ? schematic->Settings().m_DefaultLineWidth
+                                          : schIUScale.MilsToIU( DEFAULT_LINE_WIDTH_MILS );
+        BOX2I             body = m_symbol_bbox;
+        int               reach = 0;
+
+        // Measure the artwork from the connection point to the centerline of its outer stroke.
+        // Shape bounds include explicit stroke widths but omit zero-width (project pen) strokes.
+        for( const SCH_ITEM& item : lib->GetDrawItems() )
+        {
+            if( item.Type() != SCH_SHAPE_T || item.IsPrivate()
+                || ( aSymbol.GetUnit() && item.GetUnit() && item.GetUnit() != aSymbol.GetUnit() )
+                || ( aSymbol.GetBodyStyle() && item.GetBodyStyle()
+                     && item.GetBodyStyle() != aSymbol.GetBodyStyle() ) )
+            {
+                continue;
+            }
+
+            BOX2I shape = aSymbol.GetTransform().TransformCoordinate( item.GetBoundingBox() );
+            shape.Normalize();
+            shape.Offset( aSymbol.GetPosition() );
+
+            const int edge = aSide == SIDE_TOP ? shape.GetTop() : shape.GetBottom();
+            reach = std::max( reach, aSide.y * ( edge - aPin.y ) - std::max( 0, item.GetPenWidth() ) / 2 );
+
+            if( item.GetPenWidth() == 0 )
+            {
+                shape.Inflate( pen / 2 );
+                body.Merge( shape );
+            }
+        }
+
+        // Standard KiCad power symbols use the same 150 mil offset in both directions.
+        if( reach == schIUScale.MilsToIU( 100 ) && aValue.GetTextHeight() == schIUScale.MilsToIU( 50 ) )
+        {
+            aValue.SetPosition( aPin + aSide * schIUScale.MilsToIU( 150 ) );
+            return;
+        }
+
+        // SCH_PAINTER centers text in the field box. Measure the ink, including descenders,
+        // instead of the extra line spacing in that box.
+        TEXT_ATTRIBUTES attrs = aValue.GetAttributes();
+        attrs.m_Halign = GR_TEXT_H_ALIGN_CENTER;
+        attrs.m_Valign = GR_TEXT_V_ALIGN_CENTER;
+        attrs.m_Angle = aValue.GetDrawRotation();
+        attrs.m_StrokeWidth = aValue.GetEffectiveTextPenWidth( pen );
+
+        BOX2I                      ink;
+        KIGFX::GAL_DISPLAY_OPTIONS opts;
+        CALLBACK_GAL gal( opts,
+                [&]( const VECTOR2I& aStart, const VECTOR2I& aEnd )
+                {
+                    BOX2I stroke;
+                    stroke.Merge( aStart );
+                    stroke.Merge( aEnd );
+                    stroke.Inflate( attrs.m_StrokeWidth / 2 );
+                    ink.Merge( stroke );
+                },
+                [&]( const SHAPE_LINE_CHAIN& aOutline ) { ink.Merge( aOutline.BBox() ); } );
+
+        aValue.GetDrawFont( nullptr )->Draw( &gal, aValue.GetShownText( FOR_CANVAS ),
+                                             aValue.GetBoundingBox().Centre(), attrs, aValue.GetFontMetrics() );
+
+        if( !ink.IsValid() || !body.IsValid() )
+            return;
+
+        const int gap = schIUScale.mmToIU( 0.55 );
+        int       dy = aSide == SIDE_TOP ? body.GetTop() - gap - ink.GetBottom()
+                                         : body.GetBottom() + gap - ink.GetTop();
+
+        aValue.SetPosition( aValue.GetPosition() + VECTOR2I( 0, dy ) );
+    }
+
     /**
      * Compute and return the size of the fields' bounding box.
      * @param aDynamic - if true, use dynamic spacing
@@ -758,6 +865,21 @@ const AUTOPLACER::SIDE AUTOPLACER::SIDE_TOP( 0, -1 );
 const AUTOPLACER::SIDE AUTOPLACER::SIDE_BOTTOM( 0, 1 );
 const AUTOPLACER::SIDE AUTOPLACER::SIDE_LEFT( -1, 0 );
 const AUTOPLACER::SIDE AUTOPLACER::SIDE_RIGHT( 1, 0 );
+
+
+void AutoplaceFieldsForPlacement( SCH_ITEM& aItem, SCH_SCREEN* aScreen, AUTOPLACE_ALGO aAlgo )
+{
+    SCH_SYMBOL* symbol = dynamic_cast<SCH_SYMBOL*>( &aItem );
+
+    if( !symbol || !symbol->IsPower() )
+        return aItem.AutoplaceFields( aScreen, aAlgo );
+
+    // This is opt-in. Reusing the stored autoplace mode on an existing symbol during
+    // edits must not apply new placement defaults.
+    AUTOPLACER autoplacer( symbol, aScreen );
+    autoplacer.DoAutoplace( aAlgo, symbol );
+    symbol->SetFieldsAutoplaced( aAlgo );
+}
 
 
 void SCH_SYMBOL::AutoplaceFields( SCH_SCREEN* aScreen, AUTOPLACE_ALGO aAlgo )

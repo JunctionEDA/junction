@@ -104,7 +104,7 @@ function drawnSubs(lib: SNode, n: SNode, allUnits: boolean): SNode[] {
 }
 /** LIB_SYMBOL::GetBodyBoundingBox( unit, bodyStyle, false, false ) turned by the symbol's transform and placed: every
  *  drawing's box grown by half its stroke (EDA_SHAPE::getBoundingBox), the roots of the visible pins, no fields. In IU. */
-function bodyBoxIU(doc: KDoc, item: Pick<KItem, "node">): BoxIU {
+function bodyBoxIU(doc: KDoc, item: Pick<KItem, "node">, defaultPen: number | null = 0): BoxIU {
   const n = item.node, libId = str((kid(n, "lib_name") || kid(n, "lib_id") || [])[1]);
   const lib = K.resolveLib(doc, libId) || K.resolveLib(doc, symbolLibId(n));
   const [ax, ay, rot] = atOf(n), mN = kid(n, "mirror"), T = K.symbolTransform(rot, mN ? str(mN[1]) : "");
@@ -112,7 +112,7 @@ function bodyBoxIU(doc: KDoc, item: Pick<KItem, "node">): BoxIU {
   let b: BoxIU | null = null;
   const pt = (x: number, y: number): [number, number] => [toIU(x), -toIU(y)];
   const take = (pts: [number, number][], grow: number) => { for (const [x, y] of pts) b = merge(b, x - grow, y - grow, x + grow, y + grow); };
-  const half = (g: SNode) => { const st = kid(g, "stroke"), w = st && kid(st, "width"); return idiv(Math.max(0, w ? toIU(num(w[1])) : 0), 2); };
+  const half = (g: SNode) => { if (defaultPen === null) return 0; const st = kid(g, "stroke"), w = st && kid(st, "width"); return idiv(Math.max(0, toIU((w && num(w[1])) || defaultPen)), 2); };
   if (lib) for (const sub of drawnSubs(lib, n, false)) for (const g of sub.slice(2)) {
     if (!Array.isArray(g) || yesFlag(g, "private")) continue;
     const gk = g[0];
@@ -193,7 +193,30 @@ export function autoplaceAlgo(item: Pick<KItem, "node"> & { id?: string }): { ma
 export function apPrefs(): { enable: boolean; justify: boolean; align: boolean } {
   const a = S.autoplace; return { enable: !a || a.enable !== false, justify: !a || a.justify !== false, align: !a || a.align !== false };
 }
-export function autoplaceNode(doc: KDoc, item: KItem, opts?: { manual?: boolean } | null) {
+/** Standard power marks put their Value three 50 mil steps from the pin. For other sizes, leave
+ *  0.55 mm between the visible edges using the same glyphs, baseline and round caps as the canvas. */
+function powerValuePosition(doc: KDoc, item: KItem, side: number): Pt | null {
+  if (!symbolIsPower(doc, item) || /(?:^|:)PWR_FLAG$/i.test(symbolLibId(item.node))) return null;
+  const pins = symbolPins(doc, item);
+  if (pins.length !== 1 || pins[0].type !== "power_in") return null;
+  const { x, y } = pins[0], outline = bodyBoxIU(doc, item, null); // centreline, irrespective of stroke width
+  if (side !== Math.sign(outline[1] + outline[3] - 2 * toIU(y))) return null;
+  // A proposed addition has no geometry yet. Measure it without inserting it into the document.
+  const drawn = { ...item };
+  if (!drawn.geom?.length) K.buildGeom(doc, drawn);
+  const g = drawn.geom.find((g) => g.t === "text" && g.field === "Value");
+  if (!g || !(Number(g.size) > 0)) return null;
+  const extent = side * (outline[side < 0 ? 1 : 3] - toIU(y));
+  if (extent === toIU(2.54) && toIU(Number(g.size)) === GRID50) return [toIU(x), toIU(y) + side * 3 * GRID50];
+  const h = Number(g.size), pen = Number(g.w) || h / 8, line = K.strokeLine(String(g.raw || g.text), !!g.italic);
+  const [, baseline] = K.strokeOrigin(line.advance, "center", "middle", pen / (Number(g.sizeX) || h), pen / h);
+  let near = Infinity;
+  for (const stroke of line.strokes) for (let i = 1; i < stroke.length; i += 2) near = Math.min(near, side * stroke[i]);
+  if (!Number.isFinite(near)) return null;
+  const body = bodyBoxIU(doc, item, K.schPen?.() ?? 0.1524), edge = side < 0 ? body[1] : body[3];
+  return [toIU(x), edge + toIU(side * (0.55 + pen / 2 - near * h) - baseline * h)];
+}
+export function autoplaceNode(doc: KDoc, item: KItem, opts?: { manual?: boolean; compactPower?: boolean | "only" } | null) {
   // no algorithm given: the one the symbol's fields were last placed with (SCH_ITEM::GetFieldsAutoplaced): AUTO after a
   // load, a placement or a copy, MANUAL once Autoplace Fields (O) ran on it here; edits re-autoplace with it
   opts = opts || {};
@@ -293,6 +316,11 @@ export function autoplaceNode(doc: KDoc, item: KItem, opts?: { manual?: boolean 
     }
   }
   // move the fields
+  // Only new placements and explicit Autoplace Fields opt into compact power text. Leave a side
+  // chosen to avoid a collision, a rotated symbol and the normal multi-field layout alone.
+  const compact = opts.compactPower && sy && !fieldRot && !wireSpacing && fields.length === 1 && str(fields[0][1]) === "Value"
+    ? powerValuePosition(doc, item, sy) : null;
+  if (!compact && opts.compactPower === "only") return null; // the built-in picker otherwise keeps the library positions
   let lastY = by;
   fields.forEach((p, i) => {
     let ef = kid(p, "effects"); if (!ef) { ef = ["effects", fontNode(1.27)]; p.push(ef); }
@@ -304,6 +332,7 @@ export function autoplaceNode(doc: KDoc, item: KItem, opts?: { manual?: boolean 
     const fh = wireSpacing ? WIRE_V / 2 : ext[i].h, pad = wireSpacing ? WIRE_V / 2 : prefs.align ? roundIU(fh, GRID50, true) - fh : VPAD;
     let y = lastY + idiv(pad, 2) + idiv(fh, 2); lastY += pad + fh;
     if (prefs.align) { if (sx) x = roundIU(x, GRID50, sx >= 0); if (sy) y = roundIU(y, GRID50, sy >= 0); }
+    if (compact && (prefs.justify || !cur)) { [x, y] = compact; hj = "center"; }
     const a = kid(p, "at"); const keep = a ? a.slice(4) : [];
     replaceKid(p, ["at", mmOf(x), mmOf(y), fieldRot, ...keep]);
     if (prefs.justify) {
@@ -318,10 +347,19 @@ export function autoplaceNode(doc: KDoc, item: KItem, opts?: { manual?: boolean 
   if (item.id) { if (manual) manualAutoplaced.add(item.id); else manualAutoplaced.delete(item.id); }
   return node;
 }
+/** Read-only target for checking a placed symbol against the power defaults, in mm. */
+export function expectedPowerValue(doc: KDoc, item: KItem): Pt | null {
+  if (item.kind !== "symbol" || isLockedNode(item.node) || Math.round(atOf(item.node)[2]) % 180) return null;
+  const fields = autoplaceFields(item.node).filter((p) => !yesFlag(p, "do_not_autoplace"));
+  if (fields.length !== 1 || str(fields[0][1]) !== "Value") return null;
+  const pt = powerValuePosition(doc, item, -1) || powerValuePosition(doc, item, 1);
+  return pt ? [mmOf(pt[0]), mmOf(pt[1])] : null;
+}
 export function autoplaceSelection(ctx: SchCtx, opts?: { manual?: boolean } | null) {
   if (!editable(ctx)) return false;
+  const requested = { manual: true, ...opts, compactPower: true };
   const cr = carried(ctx);   // the symbol being placed
-  if (cr) { if (cr.item.kind !== "symbol") return false; const n = autoplaceNode(ctx.doc, cr.item, opts || { manual: true }); if (n) cr.write(n); return !!n; }
+  if (cr) { if (cr.item.kind !== "symbol") return false; const n = autoplaceNode(ctx.doc, cr.item, requested); if (n) cr.write(n); return !!n; }
   const changes: KChange[] = [];
   // SCH_EDIT_TOOL::AutoplaceFields skips the items that IsLocked()
   for (const it of selectedItems(ctx)) {
@@ -333,7 +371,7 @@ export function autoplaceSelection(ctx: SchCtx, opts?: { manual?: boolean } | nu
       continue;
     }
     if (it.kind !== "symbol") continue;
-    const n = autoplaceNode(ctx.doc, it, opts || { manual: true }); if (n) changes.push(modChange(ctx.doc, it, n));
+    const n = autoplaceNode(ctx.doc, it, requested); if (n) changes.push(modChange(ctx.doc, it, n));
   }
   if (!changes.length) return false;
   ctx.commit(changes, "autoplace fields"); return true;

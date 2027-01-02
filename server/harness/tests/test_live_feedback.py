@@ -33,7 +33,7 @@ class PinTypes(unittest.TestCase):
     def types(self, part):
         out = {}
         for _, (name, t) in sorted(part.pin_types().items(), key=lambda kv: int(kv[0]) if kv[0].isdigit() else 999):
-            out.setdefault(name, t)      # a name on several pins: the first one, drawn (the rest are hidden under it)
+            out.setdefault(name, t)      # a name on several pins: inspect the first one
         return out
 
     def test_comp_is_an_output_not_a_ground(self):
@@ -205,12 +205,24 @@ class HeaderPowerPins(unittest.TestCase):
                 self.exact(sch, nets)          # moving names never moves a connection
                 sch.clear()
 
+    def test_interleaved_rails_stay_upright_and_clear_of_neighbouring_labels(self):
+        sch = self.project.schematic()
+        for names in (("AGND", "SIG_D", "VCC", "SIG_E", "+5V", "+3V3", "GND", "SIG_C"),
+                      ("SIG_C", "SIG_E", "SIG_D", "+3V3", "AGND", "+5V", "VCC", "GND")):
+            nets = {net: [f"J1.{i}"] for i, net in enumerate(names, 1)}
+            r = sch.build({"J1": {"lib": "Connector_Generic:Conn_01x08", "value": "PROG"}}, nets,
+                          {"Connector": ["J1"]}, review=False, labels=[n for n in names if n.startswith("SIG")])
+            self.assertEqual(r["overlaps"], 0, r.get("overlap_list"))
+            self.assertTrue(all(p["rotation"] == 0 for p in sch.parts(include_power=True) if p["ref"].startswith("#PWR")))
+            self.exact(sch, nets)
+
     def test_supply_then_ground_and_both_sides(self):
         parts, nets = self.design(("+3V3", "GND", "CRESET", "CDONE", "FCS", "FCLK", "MOSI", "MISO"))
         sch = self.project.schematic()
         r = sch.build(parts, nets, {"Flash": list(parts)}, review=False)
         self.exact(sch, nets)
         self.assertEqual(r["overlaps"], 0, r.get("overlap_list"))
+        self.assertTrue(all(p["rotation"] == 0 for p in sch.parts(include_power=True) if p["ref"].startswith("#PWR")))
 
     def test_a_mismatch_fails_with_a_diff_or_is_refused_in_a_dry_run(self):
         parts, nets = self.design()

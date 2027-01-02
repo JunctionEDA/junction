@@ -1572,7 +1572,7 @@ async function targetOf(scene: Scene, v: any): Promise<Target> {
   return { geometry, label: describeAim(m.kind, geometry, part.name) };
 }
 
-async function moveBoardPart(req: McpRequest): Promise<McpReply> {
+async function moveBoardPart(req: McpRequest & { beforeBoardWrite?: (docId: string) => void }): Promise<McpReply> {
   const p = needProject(req), a = req.args || {}, dry = a.dry_run === true;
   const scene = await sceneOf(req), boards = scene.boards ? scene.boards() : [];
   let plan: ReturnType<typeof planBoardMove>;
@@ -1584,6 +1584,7 @@ async function moveBoardPart(req: McpRequest): Promise<McpReply> {
   needWrite(req, p);
   const no = board.readOnly();
   if (no) throw new McpToolError(`${plan.name} was not moved. ${no}`);
+  req.beforeBoardWrite?.(board.docId);
   const stored = await board.write([change]);
   if (!stored.ok) throw new McpToolError(`${plan.name} was not moved. ${stored.why}`);
   // the board is another domain's document: the change is recorded as one of the board's own, and undone like one

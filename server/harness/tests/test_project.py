@@ -136,10 +136,72 @@ class Blinker(unittest.TestCase):
                 return name, pin, other
         self.fail("no net of the fixture was wired inside its block")
 
+    def _check_grid(self, sch):
+        layout = sch.layout()
+        self.assertTrue(layout["section_checks"]["ready"], layout["section_checks"])
+        self.assertEqual(layout["section_checks"]["warnings"], [])
+        sections = layout["sections"]
+        boxes = [s["box"] for s in sections]
+        left, top = min(b[0] for b in boxes), min(b[1] for b in boxes)
+        right, bottom = max(b[2] for b in boxes), max(b[3] for b in boxes)
+        self.assertAlmostEqual(sum((r - x) * (b - y) for x, y, r, b in boxes), (right - left) * (bottom - top))
+        for section in sections:
+            x0, y0, x1, y1 = section["box"]
+            a, b, c, d = section["content"]
+            self.assertAlmostEqual((a + c) / 2, (x0 + x1) / 2, delta=0.65, msg=section)
+            self.assertAlmostEqual((b + d) / 2, (y0 + 10.16 + y1) / 2, delta=0.65, msg=section)
+            self.assertGreaterEqual(min(a - x0, b - y0 - 10.16, x1 - c, y1 - d), 2.54)
+
+    def test_symbol_trim_keeps_pin_alternates_assignments_and_the_other_instance_after_reload(self):
+        self.project.close()
+        path = os.path.join(self.dir, "blinky.kicad_sch")
+        drawing = '''(symbol "Test:IC" (pin_names (offset 1.016))
+            (symbol "IC_0_1" (rectangle (start -7.62 12.7) (end 7.62 -12.7)
+                (stroke (width 0.254) (type default)) (fill (type background))))
+            (symbol "IC_1_1"
+                (pin input line (at -10.16 1.27 0) (length 2.54) (name "IN") (number "1") (alternate "ALT" output line))
+                (pin output line (at 10.16 -1.27 180) (length 2.54) (name "OUT") (number "2"))))'''
+        def instance(ref, x):
+            return f'''(symbol (lib_id "Test:IC") (at {x} 50.8 0) (unit 1) (uuid "{ref}")
+                (property "Reference" "{ref}" (at {x} 34.29 0) (effects (font (size 1.27 1.27))))
+                (property "Value" "IC" (at {x} 36.83 0) (effects (font (size 1.27 1.27))))
+                (property "Footprint" "Library:Package" (at {x} 50.8 0) (hide yes))
+                (property "MPN" "Part-01" (at {x} 50.8 0) (hide yes))
+                (pin "1" (uuid "{ref}-pin-1") (alternate "ALT")) (pin "2" (uuid "{ref}-pin-2")))'''
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(f'''(kicad_sch (version 20250114) (generator "eeschema") (uuid "root") (paper "A4")
+                (lib_symbols {drawing}) {instance("U1", 50.8)} {instance("U2", 101.6)}
+                (wire (pts (xy 40.64 49.53) (xy 30.48 49.53)) (uuid "wire"))
+                (label "DATA" (at 30.48 49.53 0) (uuid "net"))
+                (no_connect (at 60.96 52.07) (uuid "nc")))''')
+        self.project = kh.open(self.dir)
+        sch = self.project.schematic()
+        pins, nets = sch.pins("U1"), sch.nets()
+        self.assertIn("U1", sch.optimize_symbol("U1"))
+        self.project.save()
+        self.project.close()
+        self.project = kh.open(self.dir)
+        sch = self.project.schematic()
+        self.assertEqual(sch.pins("U1"), pins)
+        self.assertEqual(sch.nets(), nets)
+        with open(path, encoding="utf-8") as f:
+            text = " ".join(f.read().split())
+        self.assertIn(" ".join(drawing.split()), text)
+        self.assertIn(" ".join(instance("U2", 101.6).split()), text)
+        self.assertIn('(lib_name "IC_1") (lib_id "Test:IC")', text)
+        self.assertEqual(text.count('(alternate "ALT" output line)'), 2)
+        self.assertIn('(pin "1" (uuid "U1-pin-1") (alternate "ALT"))', text)
+        self.assertIn('(no_connect (at 60.96 52.07)', text)
+        self.assertEqual(text.count('(property "MPN" "Part-01"'), 2)
+        self.assertEqual(text.count('(property "Footprint" "Library:Package"'), 2)
+        with self.assertRaisesRegex(kh.HarnessError, "No safe trim"):
+            sch.optimize_symbol("U1")
+
     def test_groups_are_framed_sections_with_titles_and_notes_and_nothing_overlaps(self):
         sch, built = self._sheet(notes={"Indicator": "R3 is 330 ohm for 10 mA: the LED is read in daylight.", "Timer": ["C1 is 10 uF, not the usual 1 uF, for a 1 Hz blink."]})
         self.assertEqual(built["problems"], [])
         self.assertEqual(built["sections"], 3)
+        self.assertTrue(all(p["rotation"] == 0 for p in sch.parts(include_power=True) if p["ref"].startswith("#PWR")))
         self.assertEqual(built["overlaps"], 0, built.get("overlap_list"))
         self.assertEqual(sch.overlaps(), [])
         self.assertEqual(sch.unconnected(), [])
@@ -151,11 +213,135 @@ class Blinker(unittest.TestCase):
         self.assertEqual(secs, {"Power input": ["C2", "J1"], "Timer": ["C1", "R1", "R2", "U1"], "Indicator": ["D1", "R3"]})
         for title in ("Power input", "Timer", "Indicator"):
             self.assertIn(f'(text "{title}"', text)
+        # The preceding LED has a visible library value even though no value was passed to build().
+        # Both fields of the resistor still fit above the wire on opposite sides of its body.
+        row = text.split('(property "Reference" "R3" ', 1)[1]
+        rx, ry = map(float, re.search(r"\(at ([\d.]+) ([\d.]+)", row).groups())
+        vx, vy = map(float, re.search(r'\(property "Value" "330" \(at ([\d.]+) ([\d.]+)', row).groups())
+        left, right = sch.pin("R3.1").at, sch.pin("R3.2").at
+        self.assertLess(rx, left[0])
+        self.assertGreater(vx, right[0])
+        self.assertAlmostEqual(ry, vy)
+        self.assertLess(ry, left[1])
+        self.assertIn([*sch.pin("D1.1").at, *left], sch.geometry()["wires"])
         self.assertIn("Note: R3 is 330 ohm", text)
         self.assertIn("for a 1 Hz blink", text)
         lay = sch.layout()
         area = lay["drawing_area"]
         self.assertTrue(area[0] <= lay["extent"][0] and lay["extent"][2] <= area[2] and lay["extent"][3] <= area[3], lay)
+
+    def test_build_groups_signal_passives_and_keeps_short_label_stubs(self):
+        sch = self.project.schematic()
+        parts = {"U1": {"lib": "Sensor_Temperature:TMP102xxDRL", "value": "TMP102"},
+                 "C1": {"lib": "Device:C", "value": "100nF"}, "J1": {"lib": "Connector_Generic:Conn_01x02", "value": "I2C"},
+                 "R1": {"lib": "Device:R", "value": "4k7"}, "R2": {"lib": "Device:R", "value": "4k7"}}
+        nets = {"+3V3": ["U1.V+", "R1.1", "R2.1", "C1.1"], "GND": ["U1.GND", "U1.ADD0", "C1.2"],
+                "SDA": ["U1.SDA", "R1.2", "J1.1"], "SCL": ["U1.SCL", "R2.2", "J1.2"]}
+        built = sch.build(parts, nets, no_connect=["U1.ALERT"], power_flags="all", review=False)
+        self.assertEqual(built["problems"], [])
+        self.assertEqual(sch.overlaps(), [])
+        self._check_grid(sch)
+        self.assertEqual({s["title"]: s["parts"] for s in sch.sections()},
+                         {"Sensor": ["C1", "R1", "R2", "U1"], "Connectors": ["J1"]})
+        for signal, pull in (("SDA", "R1"), ("SCL", "R2")):
+            self.assertAlmostEqual(sch.pin(pull + ".2")["y"], sch.pin("U1." + signal)["y"])
+            self.assertLess(sch.pin(pull + ".1")["y"], sch.pin(pull + ".2")["y"])
+        geom = sch.geometry()
+        labels = [l for l in geom["labels"] if l[0] in ("SDA", "SCL")]
+        self.assertEqual(len(labels), 4)
+        for name, x, y, kind in labels:
+            self.assertEqual(kind, "global_label")
+            wires = [w for w in geom["wires"] if [x, y] in (w[:2], w[2:4])]
+            self.assertEqual(len(wires), 1, name)
+            x0, y0, x1, y1 = wires[0][:4]
+            self.assertAlmostEqual(abs(x1 - x0) + abs(y1 - y0), 1.27)
+        unframed = sch.build(parts, nets, frames=False, no_connect=["U1.ALERT"], power_flags="all", review=False)
+        self.assertEqual(unframed["sections"], 0)
+        self.assertEqual(sch.sections(), [])
+
+    def test_decoupling_heading_depends_on_capacitor_connections_and_keeps_group_notes(self):
+        sch = self.project.schematic()
+        parts = {f"C{i}": {"lib": "Device:C", "value": "100nF"} for i in range(1, 6)}
+        parts["C4"]["value"] = "Bypass target"
+        nets = {"+3V3": ["C1.1", "C2.1", "C3.1"], "GND": [f"C{i}.2" for i in range(1, 6)],
+                "BYPASS_CTRL": ["C4.1"], "XTAL_IN": ["C5.1"]}
+        groups = {"Bypass": ["C1"], "GPS capacitors": ["C2"], "Bypass mode": ["C3"],
+                  "Bypass path": ["C4"], "Crystal load": ["C5"]}
+        notes = {"Bypass": "Bypass mode requires JP1.", "GPS capacitors": "Fit near U2."}
+        sch.build(parts, nets, groups, notes=notes, labels=["BYPASS_CTRL", "XTAL_IN"], review=False, power_flags="all")
+        self.assertEqual({s["parts"][0]: s["title"] for s in sch.sections()},
+                         {"C1": "Decoupling", "C2": "Decoupling", "C3": "Bypass mode",
+                          "C4": "Bypass path", "C5": "Crystal load"})
+        self.assertIn("BYPASS_CTRL", sch.nets())
+        self.assertEqual(next(p["value"] for p in sch.parts() if p["ref"] == "C4"), "Bypass target")
+        text = " ".join(i["sexpr"] for i in sch._call("get_items", kinds=["text"])["items"])
+        for note in notes.values():
+            self.assertIn(note, text)
+        caps, rails = {"C1": "Device:C"}, {"+5V": ["C1.1"], "GND": ["C1.2"]}
+        sch.build(caps, rails, review=False, power_flags="all")
+        self.assertEqual([s["title"] for s in sch.sections()], ["Decoupling"])
+        sch.build(caps, rails, frames=False, review=False, power_flags=False)
+        sch.section("Bypass", ["C1"])
+        self.assertEqual([s["title"] for s in sch.sections()], ["Decoupling"])
+
+    def test_only_clear_supply_and_return_pairs_identify_decoupling(self):
+        from kicad_harness.sheet import supply_capacitor, section_title
+        for supply in ("+3V3", "+3.3V", "5V", "-12V", "AVDD", "VCC", "VDDA", "DVDD", "VBUS", "VUSB", "VBAT", "VSYS", "VIN"):
+            self.assertTrue(supply_capacitor("C1", "Device:C_Polarized", ["AGND", supply]), supply)
+        for net in ("VREF", "VOUT", "VDD_EN", "VCC_SENSE", "VIN_FB", "VDD_PG", "VDD_OK", "FILTER", "BYPASS", "DGND"):
+            self.assertFalse(supply_capacitor("C1", "Device:C", ["GND", net]), net)
+        self.assertFalse(supply_capacitor("C1", "Device:R", ["GND", "+5V"]))
+        self.assertFalse(supply_capacitor("C1", "Device:C", ["+3V3", "+5V"]))
+        self.assertFalse(supply_capacitor("C1", "Device:C", ["GND_SENSE", "+5V"]))
+        self.assertEqual(section_title("Input filter", ["C1"], {"C1"}), "Input filter")
+        self.assertEqual(section_title("Bypass enable", ["C1"], {"C1"}), "Bypass enable")
+        self.assertEqual(section_title("Bypass", ["C1", "R1"], {"C1"}), "Bypass")
+
+    def test_four_adjacent_sections_share_six_clear_strokes_and_centered_headings(self):
+        sch = self.project.schematic()
+        parts = {f"C{i}": {"lib": "Device:C", "value": "100nF"} for i in range(1, 13)}
+        groups = {f"Bank {i + 1}": list(parts)[3*i:3*i + 3] for i in range(4)}
+        nets = {"+3V3": [r + ".1" for r in parts], "GND": [r + ".2" for r in parts]}
+        built = sch.build(parts, nets, groups, review=False, power_flags="all")  # supplied by the parent sheet
+        self.assertEqual(sch.check()["errors"], 0)
+        self.assertEqual(built["overlaps"], 0, built.get("overlap_list"))
+        sections = sch.sections()
+        self._check_grid(sch)
+        self.assertEqual([s["title"] for s in sections], ["Decoupling"] * 4)
+        self.assertCountEqual([s["parts"] for s in sections], list(groups.values()))
+        items = sch._call("get_items", kinds=["polyline", "text"])["items"]
+        lines = [it["sexpr"] for it in items if it["kind"] == "polyline"]
+        self.assertEqual(len(lines), 6)
+        for sx in lines:
+            self.assertIn("(stroke (width 0.13) (type dash) (color 159 58 51 1))", sx)
+            self.assertIn("(fill (type none))", sx)
+        headings = [it["sexpr"] for it in items if it["kind"] == "text"]
+        self.assertEqual(len(headings), len(sections))
+        for sx in headings:
+            self.assertTrue(sx.startswith('(text "Decoupling"'))
+            x, y = map(float, re.search(r"\(at ([\d.]+) ([\d.]+)", sx).groups())
+            section = next(s for s in sections if s["box"][0] < x < s["box"][2] and s["box"][1] < y < s["box"][3])
+            x0, y0, x1, y1 = section["box"]
+            self.assertAlmostEqual(x, (x0 + x1) / 2)
+            self.assertAlmostEqual(y - y0, 5.08)
+            self.assertIn("(size 3.5 3.5)", sx)
+            self.assertIn("(bold yes)", sx)
+            self.assertIn("(color 0 0 0 1)", sx)
+            self.assertNotIn("(justify", sx)
+        for x0, y0, x1, y1 in sch.geometry()["wires"]:
+            if x0 == x1:
+                self.assertAlmostEqual(abs(y1 - y0), 1.27)
+
+    def test_blocked_dividers_refuse_the_whole_rectangle_without_leaving_a_title(self):
+        sch = self.project.schematic()
+        sch.place("Device:R", ref="R1", at=(76.2, 76.2))
+        before = sch.nets()
+        # Right edge at 76.2 mm crosses R1, so the entire proposal must fail together.
+        with self.assertRaisesRegex(kh.HarnessError, "intersects"):
+            sch.frame([30, 65, 72.39, 85], title="Blocked")
+        self.assertEqual(sch._call("get_items", kinds=["polyline", "text"])["items"], [])
+        self.assertEqual(sch.overlaps(), [])
+        self.assertEqual(sch.nets(), before)
 
     def test_every_unit_of_a_multi_unit_symbol_is_drawn_and_wired(self):
         sch = self.project.schematic()
@@ -175,6 +361,7 @@ class Blinker(unittest.TestCase):
 
     def test_tidy_keeps_a_built_sheet_and_clear_empties_sheet_and_board(self):
         sch, built = self._sheet()
+        self._check_grid(sch)
         self.project.save()
         path = os.path.join(self.dir, "blinky.kicad_sch")
         with open(path, encoding="utf-8") as f:
@@ -187,6 +374,7 @@ class Blinker(unittest.TestCase):
         self.assertIn('(rev "V1")', before)
         self.assertEqual(sch.overlaps(), [])
         self.assertEqual(sch.tidy()["overlaps"], 0)      # nothing is drawn over anything, so tidy moves nothing
+        self._check_grid(sch)
         self.project.save()
         with open(path, encoding="utf-8") as f:
             self.assertEqual(f.read(), before)

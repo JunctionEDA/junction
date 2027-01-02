@@ -5,6 +5,9 @@
 
 /** kicad-canvas.js as the tool scripts use it: the chrome's contract plus the helpers it does not name. */
 interface ToolsCanvasApi extends KiCadCanvasApi {
+  buildGeom(doc: KDoc, item: KItem): void;
+  strokeLine(text: string, italic?: boolean): { strokes: number[][]; advance: number };
+  strokeOrigin(width: number, h: string, v: string, penX: number, penY: number): [number, number];
   geomHit(g: KGeom, x: number, y: number, tol: number): boolean;
   /** show_hidden_fields as last drawn: a hidden net label is pickable only while it shows (canvas/hit.ts) */
   hitPrefs: { hiddenLabels: boolean };

@@ -15,9 +15,12 @@ import { moveDrawOrder, pruneRanks, ranksFromProject, type DrawOrderMove } from 
 import { globalizeLabels } from "./labels";
 import { ALIGN_MODES, SmartGuides, alignOffsets, smartGuideSettings, type AlignMode } from "../tools/smart-guides";
 import { ED, K, ToolError, centreOn, fieldsOf, findByRef, openEntry, partModels, schNets } from "./design";
+import { dividerSpans, isDivider, pieces } from "./layout";
+import { formatSchematic } from "./schematic-format";
+import { optimizeSymbol } from "./optimize-symbol";
 import { projectDocs, resolveDoc } from "./design";
 import { footprintNode, kicadFootprint, kicadSymbol, vendorPart, vendorSymbol } from "./library";
-import { fieldShifts, inlineFieldShifts, snugFieldShifts, itemsWithin } from "./layout";
+import { fieldShifts, inlineFieldShifts, passiveFieldShifts, snugFieldShifts, itemsWithin } from "./layout";
 import { planSilk } from "./silkscreen";
 import { planModelFit } from "./model-fit";
 import { backdrills as viaBackdrills, setBackdrills } from "../editor/pcbdialogs/track-via-model";
@@ -50,6 +53,8 @@ export interface Proposal {
   lines: EditLine[]; changes: any[];
   /** each touched item as it was when the proposal was made: an item someone has changed since makes it stale */
   basis: Record<string, string>;
+  /** This edit also depends on the embedded source symbol and an unused cache name. */
+  optimized?: string;
   status: "pending" | "accepted" | "rejected" | "stale";
   note?: string;
   /** schematics: how pin connections differ once applied. Empty: unchanged. Absent: not checked. */
@@ -164,7 +169,25 @@ function instanceHome(doc: any): { project: string; path: string } | null {
   return project && path ? { project, path } : null;
 }
 
-function addSymbol(doc: any, e: Edit, taken: Set<string>): { change: any; ref: string } {
+// Work on the proposed nodes only. Include wires and labels drawn later in the same batch when
+// checking for bends and collisions. Each changed symbol still has a single collaboration record.
+function arrangePassives(doc: any, nodes: Map<string, any>, changes: any[]) {
+  if (!nodes.size) return;
+  const k = K(), view = { ...doc, items: new Map(doc.items), lib: new Map(doc.lib) };
+  for (const c of changes) {
+    if (nodes.has(c.id)) continue;
+    if (c.kind === "REMOVED") view.items.delete(c.id);
+    else if (c.sexpr) k.applyChange(view, c, ED().IU);
+  }
+  for (const [id, node] of nodes) k.addItem(view, node, id);
+  for (const m of passiveFieldShifts(view, { ids: new Set(nodes.keys()) })) {
+    const p = k.kids(nodes.get(m.id), "property").find((p: any) => k.str(p[1]) === m.field);
+    const at = p && k.kid(p, "at"); if (!at) continue;
+    at[1] = r4(k.num(at[1]) + m.dx); at[2] = r4(k.num(at[2]) + m.dy);
+  }
+}
+
+function addSymbol(doc: any, e: Edit, taken: Set<string>): { change: any; ref: string; node: any } {
   const s = SCH(); const k = K(); const got = e.__lib as { libId: string; node: any; fields?: Record<string, string>; value?: string } | undefined;
   const libId = got ? got.libId : text(e.lib_id, "lib_id");
   if (got && !k.resolveLib(doc, libId)) doc.lib.set(libId, got.node);   // the sheet's own copy wins when it has one; an unused definition is not written out
@@ -194,7 +217,7 @@ function addSymbol(doc: any, e: Edit, taken: Set<string>): { change: any; ref: s
   // SCH_DRAWING_TOOLS::PlaceSymbol autoplaces the fields of every symbol it places (m_AutoplaceFields.enable): the
   // library's positions are drawn for unit A, so another unit (or a turned symbol) would keep text far from its body
   let out = node;
-  if (s._.autoplaceNode) { try { const placed = s._.autoplaceNode(doc, { node, id: "__new", kind: "symbol" }, { manual: false }); if (placed) out = placed; } catch { /* keep the library's positions */ } }
+  if (s._.autoplaceNode) { try { const placed = s._.autoplaceNode(doc, { node, id: "__new", kind: "symbol" }, { manual: false, compactPower: true }); if (placed) out = placed; } catch { /* keep the library's positions */ } }
   // a power symbol turned on its side reads best with its name on its own row, beyond its tip,
   // where it cannot land on the label of the pin above or below
   const turn = ((rot % 360) + 360) % 360;
@@ -202,7 +225,8 @@ function addSymbol(doc: any, e: Edit, taken: Set<string>): { change: any; ref: s
     try {
       const box = s._.bodyBox(doc, { node: out, id: "__new", kind: "symbol" }); const [x, y] = k.atOf(out); const T = k.symbolTransform(turn, e.mirror || "");
       const left = (box[0] + box[2]) / 2 < x, v = k.kids(out, "property").find((q: any) => k.str(q[1]) === "Value");
-      if (v) {
+      const fixed = v && k.kid(v, "do_not_autoplace");
+      if (v && (!fixed || k.str(fixed[1]) === "no")) {
         const at = k.kid(v, "at"); if (at) { at[1] = r4(left ? box[0] - 0.635 : box[2] + 0.635); at[2] = r4(y); }
         const flip = (T[1] !== 0 ? T[1] : T[0]) < 0, hj = left ? "right" : "left", stored = flip ? (hj === "left" ? "right" : "left") : hj;
         let ef = k.kid(v, "effects"); if (!ef) { ef = ["effects", ["font", ["size", 1.27, 1.27]]]; v.push(ef); }
@@ -210,9 +234,8 @@ function addSymbol(doc: any, e: Edit, taken: Set<string>): { change: any; ref: s
       }
     } catch { /* keep the autoplaced position */ }
   }
-  // A two-pin part reads best with its reference and value tight against it: across the wire from each other when
-  // the part lies along a horizontal wire (reference above, value below), stacked close together beside the body
-  // when it stands on a vertical one.  Always upright text, never on the wire or the body.
+  // Initial two-pin placement. Once the whole batch is known, arrangePassives checks for a free
+  // row along the wire and a clear side for upright parts.
   if (!s._.isPowerSymbol(doc, libId) && s._.bodyBox && s._.symbolPins && k.symbolTransform) {
     try {
       const probe = { node: out, id: "__new", kind: "symbol" }; const pins = s._.symbolPins(doc, probe).filter((p: any) => !p.hidden);
@@ -221,6 +244,7 @@ function addSymbol(doc: any, e: Edit, taken: Set<string>): { change: any; ref: s
         const lying = Math.abs(pins[0].y - pins[1].y) < 0.01, standing = Math.abs(pins[0].x - pins[1].x) < 0.01;
         const put = (name: string, px: number, py: number, hj: "left" | "center") => {
           const f = k.kids(out, "property").find((q: any) => k.str(q[1]) === name); if (!f) return;
+          const fixed = k.kid(f, "do_not_autoplace"); if (fixed && k.str(fixed[1]) !== "no") return;
           const at = k.kid(f, "at"); if (!at) return; at[1] = r4(px); at[2] = r4(py); at[3] = turn === 90 || turn === 270 ? 90 : 0;   // a field turns with its symbol; this keeps it upright
           let ef = k.kid(f, "effects"); if (!ef) { ef = ["effects", ["font", ["size", 1.27, 1.27]]]; f.push(ef); }
           const j = ef.findIndex((c: any) => Array.isArray(c) && c[0] === "justify"); if (j >= 0) ef.splice(j, 1);
@@ -232,7 +256,7 @@ function addSymbol(doc: any, e: Edit, taken: Set<string>): { change: any; ref: s
       }
     } catch { /* keep what the library or the autoplacer gave */ }
   }
-  return { change: added(doc, out), ref };
+  return { change: added(doc, out), ref, node: out };
 }
 
 function points(e: Edit): number[][] {
@@ -548,6 +572,7 @@ const twinAsked = (e: Edit): boolean => { if (e.engine !== undefined && e.engine
 /** The fields each long-running op reads.  Any other field of such an edit is refused by name before anything runs:
  *  a misspelt option that is quietly ignored gives a run that looks right and is not the one asked for. */
 const OP_FIELDS: Record<string, string[]> = {
+  optimize_symbol: ["ref", "id"],
   autoroute: ["nets", "net_options", "order", "keepouts", "groups", "separate", "fence", "plan", "view", "pair_escape", "max_uncoupled", "layers", "allow_vias", "zones", "time_s", "max_vias",
     "planes", "critical_first", "fanout_lanes", "escapes", "ripup", "via_cost", "explain", "precheck", "early_stop", "retry_open", "pours", "engine"],
   auto_place: ["parts", "outline", "spacing", "fit", "max_fill", "candidates", "engine"],
@@ -993,6 +1018,9 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
   const isSch = doc.type === "sch"; const k = K();
   const changes: any[] = [], lines: EditLine[] = [], basis: Record<string, string> = {}, problems: string[] = []; const details: unknown[] = []; let rules: Record<string, number | string> | undefined; let rfPro: any;
   const touched = new Map<string, string>(); const taken = new Set<string>();
+  const placements = new Map<string, any>();
+  let optimized: string | undefined;
+  const dividers: [number, number, number, number][] = [];
   const touch = (it: any, op: string) => { const prev = touched.get(it.id); if (prev) throw new ToolError(`${nameOf(it)} is already changed by an earlier edit (${prev}); combine them or split the proposal`); touched.set(it.id, op); basis[it.id] = k.serialize(it.node); };
   const schOnly = (op: string) => { if (!isSch) throw new ToolError(`${op} is a schematic edit and the board is open`); };
   const pcbOnly = (op: string) => { if (isSch) throw new ToolError(`${op} is a board edit and a schematic sheet is open`); };
@@ -1042,7 +1070,8 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           break;
         }
         case "add_symbol": {
-          schOnly(e.op); const { change, ref } = addSymbol(doc, e, taken); changes.push(change);
+          schOnly(e.op); const { change, ref, node } = addSymbol(doc, e, taken); changes.push(change);
+          if (!/^#/.test(ref)) placements.set(change.id, node);
           const split = e.__lib && Array.isArray(e.__lib.units) ? e.__lib.units as { name: string }[] : null;
           lines.push({ kind: "add", text: `Add ${ref}${e.value ? ` ${e.value}` : ""} (${e.lib_id}) at (${fmt(e.x)}, ${fmt(e.y)})${split ? `, its symbol split into ${split.length} units (${split.map((u) => u.name).join(", ")})` : ""}`, ids: [change.id] });
           break;
@@ -1183,12 +1212,17 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
         case "add_text": {
           const t = text(e.text, "text"); const x = num(e.x, "x"), y = num(e.y, "y");
           const node = isSch ? SCH()._.labelNode("text", t, [x, y], 0) : PCB().textNode(t, x, y, typeof e.layer === "string" && e.layer ? e.layer : "Cmts.User");
-          if (isSch && (e.size !== undefined || e.bold || e.italic)) {
+          if (isSch && (e.size !== undefined || e.bold || e.italic || e.centered || e.black)) {
             // a heading or a note: its own size and weight, the way the Text Properties dialog writes them
             const size = e.size === undefined ? 1.27 : num(e.size, "size"); if (size < 0.5 || size > 20) throw new ToolError("size is the text height in millimetres, 0.5 to 20");
             const font = k.kid(k.kid(node, "effects"), "font"); const sz = k.kid(font, "size"); sz[1] = r4(size); sz[2] = r4(size);
             if (e.bold) { font.push(["thickness", r4(size / 5)]); font.push(["bold", "yes"]); }
             if (e.italic) font.push(["italic", "yes"]);
+            if (e.black) font.push(["color", 0, 0, 0, 1]);
+            if (e.centered) {
+              const effects = k.kid(node, "effects"), j = k.kid(effects, "justify");
+              if (j) effects.splice(effects.indexOf(j), 1);
+            }
           }
           const c = added(doc, node); changes.push(c);
           lines.push({ kind: "add", text: `Add text "${t.length > 40 ? t.slice(0, 40) + "…" : t}" at (${fmt(x)}, ${fmt(y)})`, ids: [c.id] });
@@ -1622,11 +1656,45 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           lines.push({ kind: "add", text: `Add ${kind.replace(/_/g, " ")}`, ids: [c.id] });
           break;
         }
+        case "optimize_symbol": {
+          schOnly(e.op);
+          if (edits.length !== 1 || !!e.ref === !!e.id) throw new ToolError("Run optimize_symbol alone with one symbol ref or id.");
+          const it = one(target(doc, e), e);
+          const result = optimizeSymbol(doc, it);
+          if (!result) throw new ToolError("No safe trim for this symbol. Only plain rectangular ICs with spare room on pin-free edges are supported.");
+          touch(it, e.op);
+          optimized = it.id;
+          changes.push({ id: it.id, kind: "MODIFIED", typeName: SCH()._.typeNameFor(it), sexpr: result.sexpr });
+          lines.push({ kind: "modify", text: result.summary, ids: [it.id] });
+          break;
+        }
+        case "format_schematic": {
+          schOnly(e.op);
+          if (edits.length !== 1) throw new ToolError("Run format_schematic separately after drawing.");
+          const formatted = formatSchematic(doc);
+          for (const [id, node] of formatted) {
+            const it = doc.items.get(id); touch(it, e.op);
+            changes.push(node ? modified(doc, it, node) : removed(doc, it));
+          }
+          if (formatted.size) lines.push({ kind: "modify", text: `Tidy ${formatted.size} items without changing connections or part data`, ids: [...formatted.keys()] });
+          break;
+        }
+        case "add_divider": {
+          schOnly(e.op);
+          const x0 = num(e.x0, "x0"), y0 = num(e.y0, "y0"), x1 = num(e.x1, "x1"), y1 = num(e.y1, "y1");
+          if ((x0 === x1) === (y0 === y1)) throw new ToolError("A divider needs distinct points on one row or column.");
+          dividers.push([x0, y0, x1, y1]);
+          break;
+        }
         case "add_rectangle": {
           schOnly(e.op); const x0 = num(e.x0, "x0"), y0 = num(e.y0, "y0"), x1 = num(e.x1, "x1"), y1 = num(e.y1, "y1");
           if (Math.abs(x1 - x0) < 1 || Math.abs(y1 - y0) < 1) throw new ToolError("a rectangle needs two opposite corners at least a millimetre apart");
           const style = e.style === undefined ? "dash" : String(e.style);
           if (!["default", "solid", "dash", "dot", "dash_dot", "dash_dot_dot"].includes(style)) throw new ToolError("style is solid, dash, dot, dash_dot or dash_dot_dot");
+          if (style === "dash" && e.width === undefined) {
+            dividers.push([x0, y0, x1, y0], [x1, y0, x1, y1], [x1, y1, x0, y1], [x0, y1, x0, y0]);
+            break;
+          }
           const node = SCH()._.rectangleNode([x0, y0], [x1, y1]); const st = k.kid(node, "stroke");
           if (st) { const ty = k.kid(st, "type"); if (ty) ty[1] = style; if (e.width !== undefined) { const wd = k.kid(st, "width"); if (wd) wd[1] = r4(num(e.width, "width")); } }
           const c = added(doc, node); changes.push(c);
@@ -1637,14 +1705,19 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           // KiCad's Autoplace Fields (O): reference and value beside the body, on the side with the fewest pins and nothing in the way
           schOnly(e.op); const s = SCH(); const want = Array.isArray(e.refs) && e.refs.length ? new Set(e.refs.map((r: unknown) => String(r).toLowerCase())) : null;
           const within = Array.isArray(e.within) && e.within.length === 4 ? e.within.map((v: unknown) => num(v, "within")) : null;
-          const ids: string[] = [];
+          const ids: string[] = [], placed = new Map<string, any>();
           for (const it of Array.from(doc.items.values()) as any[]) {
-            if (it.kind !== "symbol" || touched.has(it.id)) continue;
+            if (it.kind !== "symbol" || touched.has(it.id) || s._.isLockedNode(it.node)) continue;
             if (want && !want.has(String(it.ref || "").toLowerCase())) continue;
             if (!want && !e.power && /^#/.test(it.ref || "")) continue;
             if (within && !(it.x >= within[0] && it.x <= within[2] && it.y >= within[1] && it.y <= within[3])) continue;
-            let node: any = null; try { node = s._.autoplaceNode(doc, it, { manual: true }); } catch { node = null; }
-            if (!node || k.serialize(node) === k.serialize(it.node)) continue;
+            let node: any = null; try { node = s._.autoplaceNode(doc, it, { manual: true, compactPower: true }); } catch { node = null; }
+            if (node) placed.set(it.id, node);
+          }
+          arrangePassives(doc, placed, changes);
+          for (const [id, node] of placed) {
+            const it = doc.items.get(id);
+            if (k.serialize(node) === k.serialize(it.node)) continue;
             touch(it, e.op); changes.push(modified(doc, it, node)); ids.push(it.id);
           }
           if (want && !ids.length && e.refs.some((r: unknown) => !findByRef(doc, String(r)).length)) throw new ToolError(`no component ${e.refs.find((r: unknown) => !findByRef(doc, String(r)).length)} on the open document`);
@@ -1655,7 +1728,11 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
           // the look a person takes after Autoplace Fields: a reference or value still drawn over a label, a wire or a part moves to the nearest clear spot
           schOnly(e.op); const within = Array.isArray(e.within) && e.within.length === 4 ? e.within.map((v: unknown) => num(v, "within")) : undefined;
           const by = new Map<string, { field: string; dx: number; dy: number }[]>();
-          for (const f of e.snug ? snugFieldShifts(doc, { refs: Array.isArray(e.refs) ? e.refs.map(String) : undefined, within }) : e.inline ? inlineFieldShifts(doc, Array.isArray(e.refs) ? e.refs.map(String) : []) : fieldShifts(doc, { refs: Array.isArray(e.refs) ? e.refs.map(String) : undefined, within, power: e.power === true })) { if (!by.has(f.id)) by.set(f.id, []); by.get(f.id)!.push(f); }
+          const scope = { refs: Array.isArray(e.refs) ? e.refs.map(String) : undefined, within };
+          const shifts = e.snug && e.inline ? passiveFieldShifts(doc, scope)
+            : e.snug ? snugFieldShifts(doc, scope) : e.inline ? inlineFieldShifts(doc, scope.refs || [], within)
+            : fieldShifts(doc, { ...scope, power: e.power === true });
+          for (const f of shifts) { if (!by.has(f.id)) by.set(f.id, []); by.get(f.id)!.push(f); }
           const ids: string[] = [];
           for (const [id, moves] of by) {
             const it = doc.items.get(id); if (!it || touched.has(it.id)) continue; const node = k.cloneNode(it.node); let any = false;
@@ -2244,8 +2321,40 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
     }
   });
   if (problems.length) throw new ToolError(`No proposal was shown, because ${problems.length === 1 ? "an edit is" : "some edits are"} invalid:\n- ${problems.join("\n- ")}`);
+  if (placements.size) {
+    arrangePassives(doc, placements, changes);
+    for (const c of changes) if (placements.has(c.id)) c.sexpr = SCH()._.itemSexpr(doc, "symbol", placements.get(c.id));
+  }
+  if (dividers.length) {
+    // Include every change in the batch, even labels or notes supplied after the divider.
+    const scratch = { ...doc, items: new Map(doc.items), lib: new Map(doc.lib) };
+    for (const c of changes) {
+      if (c.kind === "REMOVED") scratch.items.delete(c.id);
+      else if (c.sexpr) k.applyChange(scratch, c, ED().IU);
+    }
+    const { full, list } = pieces(scratch);
+    const obstacles = [...full].filter(([id]) => {
+      const it = scratch.items.get(id);
+      return it.kind !== "rectangle" && !isDivider(it);
+    }).map(([, box]) => box);
+    const edges = list.filter(p => p.kind === "frame").map(p => p.box);
+    const ids: string[] = [];
+    for (const line of dividers) {
+      const vertical = line[0] === line[2];
+      const parallel = edges.filter(b => vertical ? b[0] === b[2] && b[0] === line[0] : b[1] === b[3] && b[1] === line[1]);
+      for (const span of dividerSpans(line, obstacles, parallel)) {
+        const [x0, y0, x1, y1] = span, node = SCH()._.polylineNode([[x0, y0], [x1, y1]]);
+        const stroke = k.kid(node, "stroke");
+        k.kid(stroke, "type")[1] = "dash"; k.kid(stroke, "width")[1] = 0.13;
+        stroke.push(["color", 159, 58, 51, 1]);
+        const change = added(doc, node);
+        changes.push(change); edges.push(span); ids.push(change.id);
+      }
+    }
+    lines.push({ kind: "add", text: `Draw ${ids.length} clear section dividers`, ids });
+  }
   return { id: "p" + Math.random().toString(36).slice(2, 9), title: String(input.title || "Proposed change").slice(0, 120), rationale: String(input.rationale || "").slice(0, 600),
-    docId: open.docId, docPath: open.path, lines, changes, basis, status: "pending", rules, details: details.length ? details : undefined, connectivity: isSch ? connectivityDiff(doc, changes) : undefined };
+    docId: open.docId, docPath: open.path, lines, changes, basis, optimized, status: "pending", rules, details: details.length ? details : undefined, connectivity: isSch ? connectivityDiff(doc, changes) : undefined };
 }
 
 /**
@@ -2257,7 +2366,7 @@ function build(input: { title?: string; rationale?: string; edits?: Edit[] }): P
 function connectivityDiff(doc: any, changes: any[]): string[] | undefined {
   try {
     const k = K(); const ed = ED();
-    const scratch = Object.assign({}, doc, { items: new Map(doc.items) });
+    const scratch = Object.assign({}, doc, { items: new Map(doc.items), lib: new Map(doc.lib) });
     for (const c of changes) { if (c.kind === "REMOVED") scratch.items.delete(c.id); else k.applyChange(scratch, c, ed.IU); }
     const groups = (d: any) => {
       const of = new Map<string, string[]>();
@@ -2286,6 +2395,12 @@ export function staleReason(p: Proposal): string | null {
     if (k.serialize(it.node) !== was) return `${nameOf(it)} has been edited since this was proposed.`;
   }
   for (const c of p.changes) if (c.kind === "ADDED" && doc.items.has(c.id)) return "This has already been applied.";
+  if (p.optimized) {
+    const stale = "The symbol or its surroundings have changed. Propose the symbol trim again.";
+    try {
+      if (optimizeSymbol(doc, doc.items.get(p.optimized))?.sexpr !== p.changes[0].sexpr) return stale;
+    } catch { return stale; }
+  }
   return null;
 }
 
@@ -2373,7 +2488,7 @@ export function showPreview(p: Proposal, quiet = false): void {
   clearPreview();
   const ed = ED(); const doc = ed?.kdoc; const g = layer(); const k = K(); if (!doc || !g || openEntry()?.docId !== p.docId) return;
   previewOf = p.id; previewed = p; lastZoom = ed.zoom;
-  const scratch = Object.assign({}, doc, { items: new Map() });
+  const scratch = Object.assign({}, doc, { items: new Map(), lib: new Map(doc.lib) });
   for (const c of p.changes) if (c.kind !== "REMOVED") { try { k.applyChange(scratch, c, ed.IU); } catch (e) { console.warn("assistant: preview item skipped", e); } }
   const boxes: { b: number[]; kind: keyof typeof COLOR }[] = [];
   const grow = (b: number[] | null, m: number) => (b ? [b[0] - m, b[1] - m, b[2] + m, b[3] + m] : null);

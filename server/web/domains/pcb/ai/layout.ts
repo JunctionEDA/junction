@@ -7,7 +7,7 @@
 // any assistant can ask for it as the check_layout tool.
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { K, ToolError, resolveDoc } from "./design";
+import { K, ToolError, resolveDoc, schNets } from "./design";
 
 const W = window as any;
 const SCH = (): any => (W.CollabTools && W.CollabTools.sch) || null;
@@ -51,10 +51,14 @@ function fieldHidden(k: any, p: any): boolean {
   const ef = k.kid(p, "effects"); if (!ef) return false;
   if (ef.includes("hide")) return true; const eh = k.kid(ef, "hide"); return !!eh && k.str(eh[1]) !== "no";
 }
+function fieldFixed(k: any, p: any): boolean {
+  const fixed = k.kid(p, "do_not_autoplace");
+  return p.includes("do_not_autoplace") || (!!fixed && k.str(fixed[1]) !== "no");
+}
 const short = (t: string) => (t.length > 28 ? t.slice(0, 27) + "…" : t).replace(/\n/g, " ");
 
 /** Everything on the sheet that can be in something else's way, as boxes and segments. */
-function pieces(doc: any): { list: Piece[]; full: Map<string, Box> } {
+export function pieces(doc: any): { list: Piece[]; full: Map<string, Box> } {
   const s = SCH(), k = K(); const list: Piece[] = []; const full = new Map<string, Box>();
   for (const it of doc.items.values() as Iterable<any>) {
     const add = (p: Omit<Piece, "id">) => { list.push(Object.assign({ id: it.id }, p)); full.set(it.id, grow(full.get(it.id) || null, p.box)); };
@@ -70,7 +74,7 @@ function pieces(doc: any): { list: Piece[]; full: Map<string, Box> } {
       for (const p of k.kids(it.node, "property")) { if (fieldHidden(k, p)) continue; const v = k.str(p[2]); if (v) shown.set(v, k.str(p[1])); }
       for (const g of it.geom || []) {
         if (g.t !== "text" || g.noBox) continue;
-        const field = shown.get(g.raw || g.text) || shown.get(g.text) || (it.ref && String(g.text).startsWith(it.ref) && String(g.text).length <= it.ref.length + 1 ? "Reference" : "");
+        const field = g.field || shown.get(g.raw || g.text) || shown.get(g.text) || (it.ref && String(g.text).startsWith(it.ref) && String(g.text).length <= it.ref.length + 1 ? "Reference" : "");
         if (!field) continue;
         add({ owner: it.id, name: `${who} ${field === "Reference" ? "reference" : field === "Value" ? "value" : field}`, kind: "text", box: textBox(g), field });
       }
@@ -91,6 +95,13 @@ function pieces(doc: any): { list: Piece[]; full: Map<string, Box> } {
         add({ owner: it.id, name: "frame", kind: "frame", seg: sg, box: [Math.min(sg[0], sg[2]), Math.min(sg[1], sg[3]), Math.max(sg[0], sg[2]), Math.max(sg[1], sg[3])] });
     } else if (it.kind === "sheet") {
       if (it.bbox) add({ owner: it.id, name: `sheet ${it.name || ""}`.trim(), kind: "body", box: it.bbox.slice() as Box, part: true });
+    } else if (isDivider(it)) {
+      const pts = k.ptsOf(it.node);
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1], b = pts[i];
+        add({ owner: it.id, name: "section divider", kind: "frame", seg: [a[0], a[1], b[0], b[1]],
+          box: [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])] });
+      }
     } else if (it.kind === "polyline" || it.kind === "circle" || it.kind === "arc" || it.kind === "bezier") {
       if (it.bbox) full.set(it.id, grow(full.get(it.id) || null, it.bbox.slice() as Box));
     } else if (it.bbox && (it.kind === "junction" || it.kind === "no_connect" || it.kind === "bus_entry")) full.set(it.id, grow(full.get(it.id) || null, it.bbox.slice() as Box));
@@ -98,7 +109,203 @@ function pieces(doc: any): { list: Piece[]; full: Map<string, Box> } {
   return { list, full };
 }
 
-/** The part of the page a drawing may use: inside the sheet border, clear of the title block (KiCad's default drawing sheet). */
+export function isDivider(it: any): boolean {
+  if (it.kind !== "polyline") return false;
+  const k = K(), pts = k.ptsOf(it.node), stroke = k.kid(it.node, "stroke");
+  return pts.length >= 2 && !!stroke && k.str(k.kid(stroke, "type")?.[1]) === "dash" &&
+    pts.every(([x,y]: [number, number], i: number) => i === 0 || pts[i - 1][0] === x || pts[i - 1][1] === y);
+}
+
+// Sharing a straight edge is fine. Cutting a hole through a border to fit a part is not.
+export function dividerSpans(line: Seg, obstacles: Box[], shared: Box[] = []): Seg[] {
+  const vertical = line[0] === line[2], axis = vertical ? 1 : 0, cross = 1 - axis;
+  const at = line[cross], start = Math.min(line[axis], line[axis + 2]), end = Math.max(line[axis], line[axis + 2]);
+  const blocked = obstacles.find(b => at >= b[cross] - 0.2 && at <= b[cross + 2] + 0.2 &&
+    start <= b[axis + 2] + 0.2 && end >= b[axis] - 0.2);
+  if (blocked) throw new ToolError(`Divider ${line} intersects visible content at ${blocked.map(r2)}. Resize the rectangular section or move its circuit, leaving 2.54 mm clear.`);
+  const holes = shared.map(b => [b[axis], b[axis + 2]]).sort((a, b) => a[0] - b[0]);
+  const result: Seg[] = [];
+  let pos = start;
+  function emit(stop: number) {
+    if (stop - pos > 1e-6) result.push(vertical ? [at, pos, at, stop] : [pos, at, stop, at]);
+  }
+  for (const [a, b] of holes) {
+    if (a >= end) break;
+    if (b <= pos) continue;
+    emit(a); pos = b;
+  }
+  emit(end);
+  return result;
+}
+
+/** Measure the complete drawing, including pin tips and fields. Frame, heading and notes
+ * occupy their own space and must not pull the center of the circuit away from its cell. */
+export function cellContents(doc: any, full: Map<string, Box>, cell: Box) {
+  const members: string[] = [], texts: any[] = [];
+  let content: Box | null = null;
+  for (const [id, b] of full) {
+    const it = doc.items.get(id);
+    if (it.kind === "rectangle" || isDivider(it)) continue;
+    const x = (b[0] + b[2]) / 2, y = (b[1] + b[3]) / 2;
+    if (x < cell[0] || x > cell[2] || y < cell[1] || y > cell[3]) continue;
+    if (it.kind === "text" || it.kind === "text_box") texts.push(it);
+    else { members.push(id); content = grow(content, b); }
+  }
+  texts.sort((a, b) => full.get(a.id)![1] - full.get(b.id)![1]);
+  const notes = texts.slice(1).reduce((n, it) => n + K().str(it.node[1]).split("\n").length, 0);
+  const available: Box = [cell[0], cell[1] + (texts.length ? 10.16 : 0), cell[2], cell[3] - (notes ? 3.81 + 2.286 * notes : 0)];
+  const parts = members.map(id => doc.items.get(id))
+    .filter(o => o.kind === "symbol" && !/^#/.test(o.ref)).map(o => o.ref as string);
+  return { content, members, parts, texts, available };
+}
+
+// Recognize a supply capacitor from its *two connected pins*. A capacitor in a
+// signal path, an unconnected capacitor, or a control net such as VDD_EN is not enough.
+export function decouplingCaps(doc: any): Set<string> {
+  const caps = new Set<string>(), connections = new Map<string, string[]>();
+  const k = K();
+  for (const it of doc.items.values()) {
+    if (it.kind === "symbol" && /^C\d+$/i.test(it.ref) &&
+        /(?:^|:)(?:CP?|Capacitor)(?:_|$)/i.test(k.str(k.kid(it.node, "lib_id")?.[1]))) connections.set(it.ref, []);
+  }
+  if (!connections.size) return caps;
+  const ground = /^(?:[ADP]?GND|VSS|0V)(?:_\w+)?$/i;
+  const supply = /^(?:[+-]?(?:\d+(?:\.\d+)?V|\d+V\d+)|[AD]?V(?:CC|DD)[AD]?|V(?:BUS|USB|BAT|SYS|IN))(?:_\w+)?$/i;
+  const control = /_(?:EN|PG|OK|SENSE|FB|MODE|BYPASS|MON|DET|ADC|DIV)(?:_|$)/i;
+  for (const net of schNets(doc)) {
+    for (const { ref } of net.pins) connections.get(ref)?.push(net.name.replace(/^\/+/, ""));
+  }
+  for (const [ref, names] of connections) {
+    if (names.length === 2 && !names.some(n => control.test(n)) && names.some(n => ground.test(n)) &&
+        names.some(n => supply.test(n) && !ground.test(n))) caps.add(ref);
+  }
+  return caps;
+}
+
+export function isDecouplingCell(title: string, parts: string[], caps: Set<string>) {
+  if (/\b(?:filter|load|timing|snubber)\b/i.test(title)) return false;
+  if (/\bbypass\b/i.test(title) && /\b(?:mode|path|signal|switch|routing|enable|operation)\b/i.test(title)) return false;
+  return parts.length > 0 && parts.every(ref => caps.has(ref));
+}
+
+/** Recover adjoining frames without counting their combined outline as a third section.
+ *  A heading identifies its cell by the nearest boundary in each direction. */
+export function sectionBoxes(doc: any, list: Piece[]): Box[] {
+  const k = K(), boxes: Box[] = [], edges = list.filter(p => p.kind === "frame");
+  for (const it of doc.items.values() as Iterable<any>) {
+    if (it.kind === "rectangle") {
+      const a = k.kid(it.node, "start"), b = k.kid(it.node, "end");
+      if (a && b) boxes.push([Math.min(+a[1], +b[1]), Math.min(+a[2], +b[2]), Math.max(+a[1], +b[1]), Math.max(+a[2], +b[2])]);
+    }
+  }
+  if (!edges.some(p => isDivider(doc.items.get(p.owner)))) return boxes;
+  const { area } = pageAreas(doc.page || [297, 210]);
+  const reached = area.map((v, i) => edges.some(p => Math.abs(p.box[i] - v) < 1e-5));
+  for (const it of doc.items.values() as Iterable<any>) {
+    if (it.kind !== "text") continue;
+    const [x, y] = k.atOf(it.node);
+    let l = -Infinity, r = Infinity, t = -Infinity, b = Infinity;
+    for (const { box: [x0, y0, x1, y1] } of edges) {
+      if (y >= y0 && y <= y1 && x0 === x1) {
+        if (x0 < x) l = Math.max(l, x0); else r = Math.min(r, x0);
+      }
+      if (x >= x0 && x <= x1 && y0 === y1) {
+        if (y0 < y) t = Math.max(t, y0); else b = Math.min(b, y0);
+      }
+    }
+    // The inner sheet frame is a valid shared outside edge only when a divider
+    // actually runs to it. Do not silently close a line that stops short.
+    const box = [l, t, r, b].map((v, i) => !Number.isFinite(v) && reached[i] ? area[i] : v) as Box;
+    if (box.every(Number.isFinite) && !boxes.some(existing => inside(box, existing))) boxes.push(box);
+  }
+  return boxes;
+}
+
+/** A nearest ray in each direction identifies a candidate, but cannot prove it has
+ * four continuous edges. Check the union of collinear spans all the way to each
+ * corner, including the portions shared with smaller neighbors. */
+export function closedCell(b: Box, edges: Box[], area: Box): boolean {
+  if (!inside(b, area) || b[0] >= b[2] || b[1] >= b[3]) return false;
+  const eps = 1e-5;
+  if (edges.some(edge => hit(edge, shrink(b, eps)))) return false;
+  return b.every((at, i) => {
+    if (Math.abs(at - area[i]) < eps) return true;
+    const cross = i % 2, along = 1 - cross;
+    const spans = edges.filter(e => Math.abs(e[cross] - at) < eps && Math.abs(e[cross + 2] - at) < eps)
+      .sort((a, c) => a[along] - c[along]);
+    let end = b[along];
+    for (const span of spans) {
+      if (span[along] > end + eps) break;
+      end = Math.max(end, span[along + 2]);
+    }
+    return end >= b[along + 2] - eps;
+  });
+}
+
+function checkSections(doc: any, list: Piece[], full: Map<string, Box>, cells: Box[], area: Box, titleBlock: Box) {
+  const k = K(), frames = list.filter(p => p.kind === "frame"), edges = frames.map(p => p.box);
+  const assigned = new Set<string>();
+  type Finding = { title: string; box: Box; issue: string };
+  const errors: Finding[] = [], warnings: Finding[] = [];
+  const sizes = new Set<number>();
+  const caps = cells.length ? decouplingCaps(doc) : new Set<string>();
+  for (const box of cells) {
+    const { members, parts, texts, content, available } = cellContents(doc, full, box);
+    const head = texts[0], title = head ? k.str(head.node[1]) : "";
+    const problem = (issue: string, warn = false) => (warn ? warnings : errors).push({ title, box, issue });
+    if (!content && !head) continue;
+    if (title !== "Decoupling" && isDecouplingCell(title, parts, caps))
+      problem('Use "Decoupling" for a supply capacitor section. Reserve "Bypass" for an actual bypass path or operating mode.');
+    if (!closedCell(box, edges, area)) problem("Complete all four straight sides to their corners. Remove stepped or broken borders.");
+    if (hit(box, titleBlock)) problem("Resize the section to leave the title block clear.");
+    for (const it of texts) {
+      assigned.add(it.id);
+      if (!inside(full.get(it.id)!, box)) problem("Keep the heading and all notes completely inside their section.");
+    }
+    if (!head || !title || head.kind !== "text") problem("Give this circuit a short, centered heading.");
+    else {
+      const [x, y] = k.atOf(head.node);
+      const font = k.kid(k.kid(head.node, "effects") || [], "font") || [];
+      const size = k.num(k.kid(font, "size")?.[2]);
+      sizes.add(size);
+      if (size < 3 || size > 4 || Math.abs(x - (box[0] + box[2]) / 2) > 0.1 || y - box[1] > 7.62)
+        problem("Center a 3 to 4 mm heading above this circuit in the top of its own section.");
+    }
+    if (!content) { problem("A section should contain its circuit. Check the heading and remove unused space.", true); continue; }
+    for (const id of members) assigned.add(id);
+    const margin = available.map((v, i) => (content[i] - v) * (i < 2 ? 1 : -1));
+    if (!inside(content, box) || margin.some(n => n < -0.01))
+      problem("Move the circuit clear of the borders, heading strip and notes.");
+    else if (margin.some(n => n < 2.53))
+      problem("Leave two grid steps (2.54 mm) of padding where practical.", true);
+    const dx = (margin[2] - margin[0]) / 2, dy = (margin[3] - margin[1]) / 2;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) > 0.65)
+      problem(`Center the whole circuit including fields and wires. Target shift (${r2(dx)}, ${r2(dy)}) mm, snapped to 1.27 mm.`);
+    if (Math.min(margin[0], margin[2]) > Math.max(12.7, (content[2] - content[0]) / 2) ||
+        Math.min(margin[1], margin[3]) > Math.max(12.7, (content[3] - content[1]) / 2))
+      problem("Consider a smaller cell to use the page more efficiently.", true);
+  }
+  if (sizes.size > 1) warnings.push({ title: "", box: area, issue: "Use a consistent heading size across equivalent sections." });
+  for (const [id, box] of full) {
+    const it = doc.items.get(id);
+    if (isDivider(it)) continue;
+    if (it.kind === "rectangle") {
+      if (!cells.some(b => inside(b, box) && inside(box, b))) continue;
+      const stroke = k.kid(it.node, "stroke") || [], color = k.kid(stroke, "color") || [];
+      if (k.kid(stroke, "type")?.[1] !== "dash" || k.num(k.kid(stroke, "width")?.[1]) !== 0.13 ||
+          color.slice(1, 4).join(",") !== "159,58,51")
+        errors.push({ title: "", box, issue: "Use a 0.13 mm dashed #9F3A33 section border." });
+      continue;
+    }
+    if (!assigned.has(id) && ((it.kind === "symbol" && !/^#/.test(it.ref)) ||
+        (it.kind === "text" && it.geom?.some((g: any) => g.t === "text" && g.size >= 3))))
+      errors.push({ title: it.ref || k.str(it.node[1]), box, issue: "Place this item inside a complete rectangular section with a heading." });
+    if (frames.some(p => hit(p.box, [box[0] - 0.1, box[1] - 0.1, box[2] + 0.1, box[3] + 0.1])))
+      errors.push({ title: it.ref || it.kind, box, issue: "A divider touches visible content. Resize the section or move the circuit." });
+  }
+  return { ready: !errors.length, errors, warnings };
+}
+
 /**
  * Where a part's reference, value or other shown field is drawn over something, the nearest shift that puts it in
  * the clear.  KiCad's Autoplace Fields looks at the wires and parts around a symbol, not at the labels on its
@@ -126,6 +333,8 @@ export function fieldShifts(doc: any, input: { refs?: string[]; within?: number[
     if (want ? !want.has(String(it.ref || "").toLowerCase()) : !input.power && /^#/.test(it.ref || "")) continue;
     if (within && !(it.x >= within[0] && it.x <= within[2] && it.y >= within[1] && it.y <= within[3])) continue;
     if (!blocked(p, p.box)) continue;
+    const k = K(), prop = k.kids(it.node, "property").find((q: any) => k.str(q[1]) === p.field);
+    if (!prop || fieldFixed(k, prop) || SCH()._.isLockedNode(it.node)) continue;
     for (const [dx, dy] of steps) {
       const b: Box = [p.box[0] + dx, p.box[1] + dy, p.box[2] + dx, p.box[3] + dy];
       if (blocked(p, b)) continue;
@@ -134,49 +343,75 @@ export function fieldShifts(doc: any, input: { refs?: string[]; within?: number[
   }
   return out;
 }
-/**
- * Fields of a two pin part drawn in line with a wire, the way a person sets them: the reference just before the
- * body and the value just after it, both sitting on the wire, so parts on neighbouring rows can stack.
- */
-/**
- * Reference and value of an upright two pin part pulled in beside its body: Autoplace Fields leaves them a pin length
- * away, a person slides them up against the part.
- */
-export function snugFieldShifts(doc: any, input: { refs?: string[]; within?: number[] } = {}): { id: string; field: string; dx: number; dy: number }[] {
-  const s = SCH(); const { list } = pieces(doc); const out: { id: string; field: string; dx: number; dy: number }[] = [];
-  const want = input.refs && input.refs.length ? new Set(input.refs.map((r) => r.toLowerCase())) : null; const within = input.within && input.within.length === 4 ? input.within : null;
-  const GAP = 0.6;
+type FieldShift = { id: string; field: string; dx: number; dy: number };
+type PassiveScope = { refs?: string[]; within?: number[]; ids?: ReadonlySet<string> };
+
+/** Place both fields together. Test the boxes that the renderer will actually move, accounting for
+ *  text size, justification and rotation, and reserve the accepted positions before the next part. */
+export function passiveFieldShifts(doc: any, input: PassiveScope = {}, mode?: "inline" | "snug"): FieldShift[] {
+  const s = SCH(), k = K(), { list } = pieces(doc), out: FieldShift[] = [];
+  const want = input.refs?.length ? new Set(input.refs.map((r) => r.toLowerCase())) : null;
+  const within = input.within?.length === 4 ? input.within : null;
+  const { area, title } = pageAreas(doc.page || [297, 210]);
+  // Suppress a half-IU rounding residue so repeated formatting leaves saved coordinates alone.
+  const round = (n: number) => Math.abs(n) < 0.000051 ? 0 : Math.round(n * 1e4) / 1e4;
   for (const it of doc.items.values() as Iterable<any>) {
-    if (it.kind !== "symbol" || /^#/.test(it.ref || "")) continue;
-    if (want && !want.has(String(it.ref || "").toLowerCase())) continue;
+    if (it.kind !== "symbol" || (input.ids && !input.ids.has(it.id)) || !it.ref || /^#/.test(it.ref) || s._.isLockedNode(it.node)) continue;
+    if (want && !want.has(it.ref.toLowerCase())) continue;
     if (within && !(it.x >= within[0] && it.x <= within[2] && it.y >= within[1] && it.y <= within[3])) continue;
-    const pins = s._.symbolPins(doc, it); if (pins.length !== 2 || Math.abs(pins[0].x - pins[1].x) > 1e-3) continue;
-    const body = list.find((p) => p.id === it.id && p.kind === "body"); if (!body) continue;
-    for (const p of list) {
-      if (p.id !== it.id || !p.field) continue;
-      let dx = 0;
-      if (p.box[0] >= body.box[2] - 0.05) dx = body.box[2] + GAP - p.box[0]; else if (p.box[2] <= body.box[0] + 0.05) dx = body.box[0] - GAP - p.box[2];
-      if (Math.abs(dx) > 0.05) out.push({ id: it.id, field: p.field, dx: r2(dx), dy: 0 });
+    const pins = s._.symbolPins(doc, it);
+    if (pins.length !== 2 || pins.some((p: any) => p.hidden || p.type !== "passive")) continue;
+    const horizontal = Math.abs(pins[0].y - pins[1].y) < 1e-3, vertical = Math.abs(pins[0].x - pins[1].x) < 1e-3;
+    if (horizontal === vertical || (horizontal ? mode === "snug" : mode === "inline")) continue;
+    // Upright decoupling parts use a short stack. Inline requests also cover e.g. a diode in a series chain.
+    if (vertical ? !/^[RCL](?:\d|\?)/i.test(it.ref) : /^(?:J|P|CN|CON)(?:\d|\?)/i.test(it.ref)) continue;
+    const props = k.kids(it.node, "property").filter((p: any) => ["Reference", "Value"].includes(k.str(p[1])));
+    if (props.length !== 2 || props.some((p: any) => fieldHidden(k, p) || fieldFixed(k, p))) continue;
+    const own = list.filter((p) => p.id === it.id);
+    const body = own.find((p) => p.kind === "body")?.box, ref = own.find((p) => p.field === "Reference"), val = own.find((p) => p.field === "Value");
+    if (!body || !ref || !val) continue;
+    const rw = ref.box[2] - ref.box[0], rh = ref.box[3] - ref.box[1], vw = val.box[2] - val.box[0], vh = val.box[3] - val.box[1];
+    const x = (body[0] + body[2]) / 2, y = (body[1] + body[3]) / 2;
+    // Sheet generation stages its blocks off the page until they have been measured and packed.
+    const onPage = inside(body, area);
+    const clear = (b: Box) => {
+      if (onPage && (!inside(b, area) || hit(b, title))) return false;
+      const pad: Box = [b[0] - 0.1, b[1] - 0.1, b[2] + 0.1, b[3] + 0.1];
+      return !list.some((p) => p !== ref && p !== val && (p.seg ? segHits(p.seg, pad) : hit(p.box, pad)));
+    };
+    const tryPair = (rx: number, ry: number, vx: number, vy: number) => {
+      const r: Box = [rx, ry, rx + rw, ry + rh], v: Box = [vx, vy, vx + vw, vy + vh];
+      if (hit(r, v) || !clear(r) || !clear(v)) return false;
+      for (const [piece, box] of [[ref, r], [val, v]] as const) {
+        const dx = round(box[0] - piece.box[0]), dy = round(box[1] - piece.box[1]);
+        if (dx || dy) out.push({ id: it.id, field: piece.field!, dx, dy });
+        piece.box = box;
+      }
+      return true;
+    };
+    if (horizontal) {
+      // A bend turning up through either field, a nearby label or another part rules out that row.
+      const bottom = pins[0].y - 0.35;
+      if (tryPair(body[0] - 0.4 - rw, bottom - rh, body[2] + 0.4, bottom - vh)) continue;
+      if (tryPair(x - rw / 2, body[1] - 0.4 - rh, x - vw / 2, body[3] + 0.4)) continue;
+      const top = body[1] - 0.4 - rh - 0.35 - vh;
+      tryPair(x - rw / 2, top, x - vw / 2, top + rh + 0.35);
+    } else {
+      const top = y - (rh + 0.35 + vh) / 2;
+      for (const offset of [0, -1.27, 1.27]) {
+        const ry = top + offset, vy = ry + rh + 0.35;
+        if (tryPair(body[2] + 0.6, ry, body[2] + 0.6, vy) || tryPair(body[0] - 0.6 - rw, ry, body[0] - 0.6 - vw, vy)) break;
+      }
     }
   }
   return out;
 }
-export function inlineFieldShifts(doc: any, refs: string[]): { id: string; field: string; dx: number; dy: number }[] {
-  const s = SCH(); const { list } = pieces(doc); const out: { id: string; field: string; dx: number; dy: number }[] = [];
-  const want = new Set(refs.map((r) => r.toLowerCase()));
-  for (const it of doc.items.values() as Iterable<any>) {
-    if (it.kind !== "symbol" || !want.has(String(it.ref || "").toLowerCase())) continue;
-    const pins = s._.symbolPins(doc, it); if (pins.length !== 2 || Math.abs(pins[0].y - pins[1].y) > 1e-3) continue;
-    const y = pins[0].y, xl = Math.min(pins[0].x, pins[1].x), xr = Math.max(pins[0].x, pins[1].x);
-    const body = list.find((p) => p.id === it.id && p.kind === "body"); if (!body) continue;
-    const bl = Math.max(body.box[0], xl), br = Math.min(body.box[2], xr);
-    for (const p of list) {
-      if (p.id !== it.id || !p.field) continue;
-      if (p.field === "Reference") out.push({ id: it.id, field: p.field, dx: r2(bl - 0.4 - p.box[2]), dy: r2(y - 0.35 - p.box[3]) });
-      else if (p.field === "Value") out.push({ id: it.id, field: p.field, dx: r2(br + 0.4 - p.box[0]), dy: r2(y - 0.35 - p.box[3]) });
-    }
-  }
-  return out;
+
+export function snugFieldShifts(doc: any, input: PassiveScope = {}): FieldShift[] {
+  return passiveFieldShifts(doc, input, "snug");
+}
+export function inlineFieldShifts(doc: any, refs: string[], within?: number[]): FieldShift[] {
+  return passiveFieldShifts(doc, { refs, within }, "inline");
 }
 export function pageAreas(page: number[]): { area: Box; title: Box } {
   const w = page[0] || 297, h = page[1] || 210;
@@ -218,7 +453,12 @@ function overlapsOf(doc: any, list: Piece[], full: Map<string, Box>): Overlap[] 
         if (x.kind === "body" && y.kind === "wire") { if (segHits(y.seg as Seg, shrink(x.box, B)) && !leavesPin(x, y.seg as Seg)) say("wire through a symbol", x, y, mid(x.box, y.box)); return true; }
         if (x.kind === "body" && y.kind === "frame") { if (segHits(y.seg as Seg, shrink(x.box, B))) say("frame through a symbol", x, y, mid(x.box, y.box)); return true; }
         if (x.kind === "wire" && y.kind === "frame") { if (segsCross(x.seg as Seg, y.seg as Seg)) say("wire crosses a frame", x, y, mid(x.box, y.box)); return true; }
-        if (x.kind === "frame" && y.kind === "frame") { if (segsCross(x.seg as Seg, y.seg as Seg)) say("frames cross", x, y, mid(x.box, y.box)); return true; }
+        if (x.kind === "frame" && y.kind === "frame") {
+          // Continuous horizontal and vertical dividers meet at a four-section corner.
+          if (segsCross(x.seg as Seg, y.seg as Seg) && !(isDivider(doc.items.get(x.owner)) && isDivider(doc.items.get(y.owner))))
+            say("frames cross", x, y, mid(x.box, y.box));
+          return true;
+        }
         return false;
       };
       if (!pair(a, b)) pair(b, a);
@@ -326,19 +566,21 @@ export async function checkLayout(input: LayoutInput): Promise<unknown> {
   }
   const { area, title } = pageAreas(doc.page || [297, 210]); const cap = Math.max(1, Math.min(200, input.limit || 40));
   // the framed sections: each frame with its heading (the topmost text inside it) and the parts it holds
-  const k = K(); const sections: { title: string; box: number[]; parts: string[] }[] = [];
-  for (const it of doc.items.values() as Iterable<any>) {
-    if (it.kind !== "rectangle") continue; const sa = k.kid(it.node, "start"), se = k.kid(it.node, "end"); if (!sa || !se) continue;
-    const b: Box = [Math.min(k.num(sa[1]), k.num(se[1])), Math.min(k.num(sa[2]), k.num(se[2])), Math.max(k.num(sa[1]), k.num(se[1])), Math.max(k.num(sa[2]), k.num(se[2]))];
+  const k = K(); const sections = [];
+  const cells = sectionBoxes(doc, list);
+  for (const b of cells) {
     let head = "", top = Infinity; const parts: string[] = [];
     for (const o of doc.items.values() as Iterable<any>) {
       if (o.kind === "text") { const [x, y] = k.atOf(o.node); if (x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3] && y < top) { top = y; head = k.str(o.node[1]); } }
       else if (o.kind === "symbol" && o.ref && !/^#/.test(o.ref) && o.x >= b[0] && o.x <= b[2] && o.y >= b[1] && o.y <= b[3] && !parts.includes(o.ref)) parts.push(o.ref);
     }
-    sections.push({ title: head, box: b.map(r2), parts: parts.sort((x, y) => x.localeCompare(y, undefined, { numeric: true })) });
+    const { content } = cellContents(doc, full, b);
+    sections.push({ title: head, box: b.map(r2), content: content?.map(r2) ?? null,
+      parts: parts.sort((x, y) => x.localeCompare(y, undefined, { numeric: true })) });
   }
   sections.sort((x, y) => x.box[1] - y.box[1] || x.box[0] - y.box[0]);
-  return { sections, document: path, page: (doc.page || []).map(r2), paper: doc.paper || "A4", drawing_area: area.map(r2), title_block: title.map(r2),
+  return { sections, section_checks: checkSections(doc, list, full, cells, area, title),
+    document: path, page: (doc.page || []).map(r2), paper: doc.paper || "A4", drawing_area: area.map(r2), title_block: title.map(r2),
     extent: extent ? extent.map(r2) : null, items: counted,
     count: all.length, by_kind: by, overlaps: all.slice(0, cap).map((o) => ({ what: o.what, a: o.a, b: o.b, x: o.at[0], y: o.at[1] })),
     truncated: all.length > cap ? `showing ${cap} of ${all.length}` : undefined,

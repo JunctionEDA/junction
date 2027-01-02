@@ -27,9 +27,9 @@ var __export = (target2, all2) => {
 };
 var __copyProps = (to, from, except, desc) => {
   if (from && typeof from === "object" || typeof from === "function") {
-    for (let key4 of __getOwnPropNames(from))
-      if (!__hasOwnProp.call(to, key4) && key4 !== except)
-        __defProp(to, key4, { get: () => from[key4], enumerable: !(desc = __getOwnPropDesc(from, key4)) || desc.enumerable });
+    for (let key5 of __getOwnPropNames(from))
+      if (!__hasOwnProp.call(to, key5) && key5 !== except)
+        __defProp(to, key5, { get: () => from[key5], enumerable: !(desc = __getOwnPropDesc(from, key5)) || desc.enumerable });
   }
   return to;
 };
@@ -293,18 +293,18 @@ function parseAll(text7) {
   }
   return out2;
 }
-function kid(node2, key4) {
+function kid(node2, key5) {
   for (let j = 1; j < node2.length; j++) {
     const c = node2[j];
-    if (isList(c) && c[0] === key4) return c;
+    if (isList(c) && c[0] === key5) return c;
   }
   return null;
 }
-function kids(node2, key4) {
+function kids(node2, key5) {
   const out2 = [];
   for (let j = 1; j < node2.length; j++) {
     const c = node2[j];
-    if (isList(c) && c[0] === key4) out2.push(c);
+    if (isList(c) && c[0] === key5) out2.push(c);
   }
   return out2;
 }
@@ -321,10 +321,10 @@ function has(node2, tok) {
   for (let j = 1; j < node2.length; j++) if (node2[j] === tok) return true;
   return false;
 }
-function yesNo(node2, key4) {
-  const k = kid(node2, key4);
+function yesNo(node2, key5) {
+  const k = kid(node2, key5);
   if (k) return str(k[1]) !== "no";
-  return has(node2, key4);
+  return has(node2, key5);
 }
 function uuidOf(node2) {
   const u = kid(node2, "uuid") || kid(node2, "tstamp");
@@ -421,10 +421,10 @@ function dashOf(node2) {
   const t = strokeOf(node2, 0).type;
   return t ? { dash: true, dashType: t } : NO_DASH;
 }
-function boolOf(node2, key4, def) {
-  const k = node2 && kid(node2, key4);
+function boolOf(node2, key5, def) {
+  const k = node2 && kid(node2, key5);
   if (k) return str(k[1]) !== "no";
-  return node2 && has(node2, key4) ? true : def;
+  return node2 && has(node2, key5) ? true : def;
 }
 function boxOf(node2) {
   const s0 = kid(node2, "start"), e0 = kid(node2, "end");
@@ -1143,12 +1143,12 @@ function withSchTheme(id, fn) {
   }
 }
 function darkened(c, f5) {
-  const key4 = f5 + c;
-  let v = DARK_CACHE.get(key4);
+  const key5 = f5 + c;
+  let v = DARK_CACHE.get(key5);
   if (v) return v;
   const [r, g2, b, a] = parseColor(c);
   v = rgba(Math.round(r * (1 - f5)), Math.round(g2 * (1 - f5)), Math.round(b * (1 - f5)), a);
-  if (DARK_CACHE.size < 4096) DARK_CACHE.set(key4, v);
+  if (DARK_CACHE.size < 4096) DARK_CACHE.set(key5, v);
   return v;
 }
 function pcbColor(layer4) {
@@ -1158,10 +1158,10 @@ function pcbColor(layer4) {
   if (/\.Cu$/.test(layer4)) return "#7FC87F";
   return "#C2C2C2";
 }
-function boardDefaultColor(key4) {
-  if (key4 === "select_overlay") return "#C2C2C2";
-  if (Object.prototype.hasOwnProperty.call(BOARD_GAL_DEFAULT, key4)) return BOARD_GAL_DEFAULT[key4];
-  return pcbColor(key4);
+function boardDefaultColor(key5) {
+  if (key5 === "select_overlay") return "#C2C2C2";
+  if (Object.prototype.hasOwnProperty.call(BOARD_GAL_DEFAULT, key5)) return BOARD_GAL_DEFAULT[key5];
+  return pcbColor(key5);
 }
 function classicBoardColors() {
   if (!classicBoard) {
@@ -1188,9 +1188,9 @@ function boardThemeStamp() {
 }
 function setBoardColors(colors) {
   const full3 = { ...boardThemeColors("default"), ...colors || {} };
-  const key4 = JSON.stringify(full3);
-  if (key4 === boardKey) return false;
-  boardKey = key4;
+  const key5 = JSON.stringify(full3);
+  if (key5 === boardKey) return false;
+  boardKey = key5;
   boardStamp++;
   for (const k of Object.keys(BOARD_GAL_DEFAULT)) BOARD[k] = full3[k] || BOARD_GAL_DEFAULT[k];
   liveOverrides = null;
@@ -1219,8 +1219,8 @@ function livePcbColor(layer4) {
 function boardLayerOverrides() {
   return liveOverrides;
 }
-function boardColor(key4) {
-  return BOARD[key4] || BOARD_GAL_DEFAULT[key4] || "#000000";
+function boardColor(key5) {
+  return BOARD[key5] || BOARD_GAL_DEFAULT[key5] || "#000000";
 }
 function invertedColor(c) {
   const [r, g2, b, a] = parseColor(c);
@@ -1875,12 +1875,12 @@ function layout(text7, italic) {
   return { strokes, width: Math.max(0, cursor - INTER_CHAR), advance: cursor, path: null };
 }
 function strokeLine(text7, italic) {
-  const key4 = (italic ? "i" : "n") + (fontMetrics.overbarHeight === OVERBAR_HEIGHT ? "" : fontMetrics.overbarHeight + "|") + text7;
-  let l = LINES.get(key4);
+  const key5 = (italic ? "i" : "n") + (fontMetrics.overbarHeight === OVERBAR_HEIGHT ? "" : fontMetrics.overbarHeight + "|") + text7;
+  let l = LINES.get(key5);
   if (!l) {
     if (LINES.size >= LINE_CACHE_MAX) LINES.clear();
     l = layout(text7, !!italic);
-    LINES.set(key4, l);
+    LINES.set(key5, l);
   }
   return l;
 }
@@ -3743,7 +3743,7 @@ function buildDrawingSheet(page, vars, wks, firstPage, project5, erc) {
 }
 function documentDrawingSheet(doc2) {
   const wks = doc2.drawingSheet || null;
-  const key4 = [
+  const key5 = [
     doc2.page[0],
     doc2.page[1],
     doc2.isFirstPage,
@@ -3761,9 +3761,9 @@ function documentDrawingSheet(doc2) {
     doc2.vcsShortHash
   ].join("\0") + "\0" + JSON.stringify(doc2.titleBlock || null) + "\0" + JSON.stringify(doc2.sheetVars || null) + "\0" + JSON.stringify(doc2.projectVars || null);
   const hit5 = SHEET_CACHE.get(doc2);
-  if (hit5 && hit5.key === key4 && hit5.wks === wks) return hit5.items;
+  if (hit5 && hit5.key === key5 && hit5.wks === wks) return hit5.items;
   const items = buildDrawingSheet(doc2.page, sheetTextVars(doc2), wks, doc2.isFirstPage !== false, doc2.projectVars || null);
-  SHEET_CACHE.set(doc2, { key: key4, wks, items });
+  SHEET_CACHE.set(doc2, { key: key5, wks, items });
   return items;
 }
 function textAssertions(text7, kind = "ERC") {
@@ -4042,8 +4042,8 @@ function strNumCmp(a, b) {
 }
 function symbolFlags(sym) {
   const out2 = {};
-  for (const [key4, f5, inv] of SYM_KEYS) {
-    const k = kid2(sym, key4);
+  for (const [key5, f5, inv] of SYM_KEYS) {
+    const k = kid2(sym, key5);
     out2[f5] = inv ? !boolOf2(k, true) : boolOf2(k, false);
   }
   return out2;
@@ -4062,8 +4062,8 @@ function symbolVariant(sym, name, path2, ver) {
   const v = symVariantIn(symbolInstance(sym, path2), name);
   if (!v) return null;
   const base4 = symbolFlags(sym), flags = { ...base4 };
-  for (const [key4, f5, inv] of variantKeys(ver)) {
-    const k = kid2(v, key4);
+  for (const [key5, f5, inv] of variantKeys(ver)) {
+    const k = kid2(v, key5);
     if (k) flags[f5] = inv ? !boolOf2(k, true) : boolOf2(k, false);
   }
   const fields = /* @__PURE__ */ new Map();
@@ -4094,7 +4094,7 @@ function setSymbolVariant(sym, name, patch, path2, ver, keepEmpty = false) {
   }
   const old = symVariantIn(inst2, name);
   const node2 = ["variant", ["name", name]];
-  for (const [key4, f5, inv] of keys) if (st.flags[f5] !== base4[f5]) node2.push([key4, (inv ? !st.flags[f5] : st.flags[f5]) ? "yes" : "no"]);
+  for (const [key5, f5, inv] of keys) if (st.flags[f5] !== base4[f5]) node2.push([key5, (inv ? !st.flags[f5] : st.flags[f5]) ? "yes" : "no"]);
   for (const k of [...st.fields.keys()].sort(cmpCode)) node2.push(["field", ["name", k], ["value", st.fields.get(k)]]);
   const rest = old ? old.slice(1).filter((c) => isList2(c) && !["name", "dnp", "exclude_from_sim", "in_bom", "on_board", "in_pos_files", "field"].includes(str2(c[0]))) : out2[0] === "symbol" && kid2(out2, "pin_map_override") ? [clone(kid2(out2, "pin_map_override"))] : [];
   const rank2 = (c) => c[0] === "symbol_override" ? 0 : c[0] === "pin_map_override" ? 1 : 2;
@@ -4135,12 +4135,12 @@ function symbolViewForVariant(sym, variant, path2, ver, alt) {
     return !!p && str2(p[2]) !== v;
   })) return sym;
   const out2 = clone(sym);
-  for (const [key4, f5, inv] of SYM_KEYS) {
+  for (const [key5, f5, inv] of SYM_KEYS) {
     if (st.flags[f5] === base4[f5]) continue;
     const val = (inv ? !st.flags[f5] : st.flags[f5]) ? "yes" : "no";
-    const k = kid2(out2, key4);
+    const k = kid2(out2, key5);
     if (k) k[1] = val;
-    else out2.splice(2, 0, [key4, val]);
+    else out2.splice(2, 0, [key5, val]);
   }
   for (const [k, v] of st.fields) {
     const p = kids2(out2, "property").find((q6) => str2(q6[1]) === k);
@@ -4487,13 +4487,13 @@ function setChannelFlags(sym, variant, path2, flags, ver) {
   if (isDefaultVariant(variant)) {
     if (insts.length > 1) return { error: "the part is in more than one channel: give a design variant to change one channel only (the default variant's flags cover every channel)" };
     const out2 = clone(sym);
-    for (const [key4, fk, inv] of SYM_KEYS) {
+    for (const [key5, fk, inv] of SYM_KEYS) {
       const want2 = flags[fk];
       if (want2 === void 0) continue;
       const on2 = inv ? !want2 : want2;
-      const n3 = kid2(out2, key4);
+      const n3 = kid2(out2, key5);
       if (n3) n3[1] = on2 ? "yes" : "no";
-      else out2.push([key4, on2 ? "yes" : "no"]);
+      else out2.push([key5, on2 ? "yes" : "no"]);
     }
     return { node: out2 };
   }
@@ -4506,15 +4506,15 @@ var init_variant_model = __esm({
     init_stacked_pins();
     isList2 = Array.isArray;
     str2 = (v) => v === void 0 || v === null ? "" : String(v);
-    kid2 = (n3, key4) => {
+    kid2 = (n3, key5) => {
       if (!n3) return null;
       for (let i = 1; i < n3.length; i++) {
         const c = n3[i];
-        if (isList2(c) && c[0] === key4) return c;
+        if (isList2(c) && c[0] === key5) return c;
       }
       return null;
     };
-    kids2 = (n3, key4) => n3 ? n3.filter((c) => isList2(c) && c[0] === key4) : [];
+    kids2 = (n3, key5) => n3 ? n3.filter((c) => isList2(c) && c[0] === key5) : [];
     clone = (n3) => JSON.parse(JSON.stringify(n3));
     boolOf2 = (k, dflt) => k ? k.length < 2 || /^(yes|true)$/.test(str2(k[1])) : dflt;
     cmpCode = (a, b) => a < b ? -1 : a > b ? 1 : 0;
@@ -4625,10 +4625,10 @@ var init_units = __esm({
 });
 
 // web/domains/pcb/canvas/board-setup.ts
-function idxOf(node2, key4) {
+function idxOf(node2, key5) {
   for (let j = 1; j < node2.length; j++) {
     const c = node2[j];
-    if (isList3(c) && c[0] === key4) return j;
+    if (isList3(c) && c[0] === key5) return j;
   }
   return -1;
 }
@@ -4644,7 +4644,7 @@ function boardHeader(text7) {
     if (c === "(") {
       let j = i + 1;
       while (j < n3 && /[A-Za-z_0-9]/.test(text7[j])) j++;
-      const key4 = text7.slice(i + 1, j);
+      const key5 = text7.slice(i + 1, j);
       let depth2 = 0, k = i;
       for (; k < n3; k++) {
         const ch = text7[k];
@@ -4660,17 +4660,17 @@ function boardHeader(text7) {
           if (!depth2) break;
         }
       }
-      if (HEADER_KEYS.has(key4)) {
+      if (HEADER_KEYS.has(key5)) {
         const node2 = parse(text7.slice(i, k + 1));
         if (node2) {
-          if (key4 === "version") out2.version = num(node2[1], 0);
-          else if (key4 === "general") out2.general = node2;
-          else if (key4 === "layers") out2.layers = node2;
-          else if (key4 === "variants") out2.variants = node2;
+          if (key5 === "version") out2.version = num(node2[1], 0);
+          else if (key5 === "general") out2.general = node2;
+          else if (key5 === "layers") out2.layers = node2;
+          else if (key5 === "variants") out2.variants = node2;
           else out2.setup = node2;
           found++;
         }
-      } else if (key4 === "footprint" || key4 === "segment" || key4 === "via" || key4 === "zone" || key4 === "gr_line") break;
+      } else if (key5 === "footprint" || key5 === "segment" || key5 === "via" || key5 === "zone" || key5 === "gr_line") break;
       i = k + 1;
     } else if (c === ")") break;
     else i++;
@@ -4803,7 +4803,7 @@ function maskPaste(setup) {
 }
 function viaProtection(setup) {
   const m = maskPaste(setup);
-  const side = (key4) => setup ? kid(setup, key4) : null;
+  const side = (key5) => setup ? kid(setup, key5) : null;
   return {
     fill: yes2(setup, "filling", false),
     cap: yes2(setup, "capping", false),
@@ -4864,8 +4864,8 @@ function ser(node2, quotedSlot = false) {
   const q6 = quotedMask(node2);
   return "(" + node2.map((c, j) => ser(c, j > 0 && j < 30 && (q6 >> j & 1) === 1)).join(" ") + ")";
 }
-function replaceOrInsert(setup, key4, text7, before) {
-  const i = idxOf(setup, key4);
+function replaceOrInsert(setup, key5, text7, before) {
+  const i = idxOf(setup, key5);
   if (text7 === null) {
     if (i > 0) setup.splice(i, 1);
     return;
@@ -4906,7 +4906,7 @@ function editSetup(setup, e) {
   }
   if (e.zoneDefaults !== void 0) replaceOrInsert(out2, "zone_defaults", e.zoneDefaults, AFTER_MASK.slice(10));
   if (e.origins) {
-    const o = e.origins, at7 = (key4, p) => p[0] || p[1] ? `(${key4} ${fmt(p[0])} ${fmt(p[1])})` : null;
+    const o = e.origins, at7 = (key5, p) => p[0] || p[1] ? `(${key5} ${fmt(p[0])} ${fmt(p[1])})` : null;
     if (o.aux) replaceOrInsert(out2, "aux_axis_origin", at7("aux_axis_origin", o.aux), ["grid_origin", "drill_symbol_profile", "pcbplotparams"]);
     if (o.grid) replaceOrInsert(out2, "grid_origin", at7("grid_origin", o.grid), ["drill_symbol_profile", "pcbplotparams"]);
   }
@@ -5027,7 +5027,7 @@ function boardFileProperties(text7) {
     if (c === "(") {
       let j = i + 1;
       while (j < n3 && /[A-Za-z_0-9]/.test(text7[j])) j++;
-      const key4 = text7.slice(i + 1, j);
+      const key5 = text7.slice(i + 1, j);
       let depth2 = 0, k = i;
       for (; k < n3; k++) {
         const ch = text7[k];
@@ -5043,7 +5043,7 @@ function boardFileProperties(text7) {
           if (!depth2) break;
         }
       }
-      if (key4 === "property") {
+      if (key5 === "property") {
         const node2 = parse(text7.slice(i, k + 1));
         if (node2 && node2.length >= 3) {
           const name = str(node2[1]);
@@ -5151,8 +5151,8 @@ function applyBoardSetup(doc2, change) {
     if (p.name === "setup" && d.boardSetup.setup) {
       d.setupNode = d.boardSetup.setup;
       d.stackup = kid(d.boardSetup.setup, "stackup") || null;
-      const o = d, xy2 = (key4) => {
-        const n3 = kid(d.setupNode, key4);
+      const o = d, xy2 = (key5) => {
+        const n3 = kid(d.setupNode, key5);
         return n3 ? [num(n3[1], 0), num(n3[2], 0)] : [0, 0];
       };
       o.auxOrigin = xy2("aux_axis_origin");
@@ -5344,16 +5344,16 @@ var init_board_setup = __esm({
     init_units();
     isList3 = Array.isArray;
     quote2 = (s2) => '"' + s2.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
-    kidStr = (node2, key4) => {
-      const k = node2 ? kid(node2, key4) : null;
+    kidStr = (node2, key5) => {
+      const k = node2 ? kid(node2, key5) : null;
       return k ? str(k[1]) : "";
     };
-    kidNum = (node2, key4, def = 0) => {
-      const k = node2 ? kid(node2, key4) : null;
+    kidNum = (node2, key5, def = 0) => {
+      const k = node2 ? kid(node2, key5) : null;
       return k ? num(k[1], def) : def;
     };
-    yes2 = (node2, key4, def) => {
-      const k = node2 ? kid(node2, key4) : null;
+    yes2 = (node2, key5, def) => {
+      const k = node2 ? kid(node2, key5) : null;
       return k ? str(k[1]) !== "no" : def;
     };
     fmt = (v) => String(+(+v).toFixed(6));
@@ -5967,8 +5967,8 @@ function pasteCells(target0, isPcb, sel, src, uuid) {
     const s2 = S8.cells[sr * S8.cols + sc], t = T.cells[dr * T.cols + dc];
     if (!s2 || !t) continue;
     setText(t, cellText(s2));
-    for (const key4 of CELL_ATTRS) {
-      const sv = kid(s2, key4), ti = t.findIndex((c) => Array.isArray(c) && c[0] === key4);
+    for (const key5 of CELL_ATTRS) {
+      const sv = kid(s2, key5), ti = t.findIndex((c) => Array.isArray(c) && c[0] === key5);
       if (sv && ti > 0) t[ti] = cloneNode(sv);
       else if (sv) {
         const u = t.findIndex((c) => Array.isArray(c) && (c[0] === "uuid" || c[0] === "effects"));
@@ -6328,8 +6328,8 @@ function viaPair(n3) {
   const a = ls ? str(ls[1]) : "F.Cu", b = ls ? str(ls[2]) : "B.Cu";
   return copperLowerThan(a, b) ? [b, a] : [a, b];
 }
-function extraDrill(n3, key4) {
-  const d = kid(n3, key4);
+function extraDrill(n3, key5) {
+  const d = kid(n3, key5);
   if (!d) return null;
   const ls = kid(d, "layers"), s2 = kid(d, "size");
   const size2 = s2 ? NM(num(s2[1], 0)) : 0;
@@ -6349,16 +6349,16 @@ function enumerateDrillSpans(doc2) {
   for (const v of vias(doc2)) {
     const [top2, bottom] = viaPair(v);
     if (!(top2 === "F.Cu" && bottom === "B.Cu")) add5({ start: top2, end: bottom, backdrill: false, npth: false });
-    for (const key4 of ["backdrill", "tertiary_drill"]) {
-      const d = extraDrill(v, key4);
+    for (const key5 of ["backdrill", "tertiary_drill"]) {
+      const d = extraDrill(v, key5);
       if (d) add5({ start: d.start, end: d.end, backdrill: true, npth: false });
     }
   }
   uniq.sort(spanLess);
   return [{ start: "F.Cu", end: "B.Cu", backdrill: false, npth: false }, ...uniq.filter((s2) => s2.backdrill || !isFB(s2))];
 }
-function postMachining(n3, key4) {
-  const pm = kid(n3, key4);
+function postMachining(n3, key5) {
+  const pm = kid(n3, key5);
   if (!pm) return NO_PM;
   const m = str(pm[1]);
   const mode = m === "counterbore" ? 2 : m === "countersink" ? 3 : m === "none" || m === "" ? 0 : 1;
@@ -6386,8 +6386,8 @@ function enumerateDrillOperations(doc2, q6) {
       const v = it.node;
       const [x, y] = atOf(v);
       if (span.backdrill) {
-        [["backdrill", 1], ["tertiary_drill", 2]].forEach(([key4, kind]) => {
-          const d = extraDrill(v, key4);
+        [["backdrill", 1], ["tertiary_drill", 2]].forEach(([key5, kind]) => {
+          const d = extraDrill(v, key5);
           if (!d || d.start !== span.start || d.end !== span.end) return;
           out2.push({
             ...opBase(),
@@ -6412,8 +6412,8 @@ function enumerateDrillOperations(doc2, q6) {
       if (!hole) continue;
       const [vt, vb] = viaPair(v);
       if (!(vt === top2 && vb === bottom || vt === bottom && vb === top2)) continue;
-      const own = (key4) => {
-        const k = kid(v, key4);
+      const own = (key5) => {
+        const k = kid(v, key5);
         return k && k.length > 1 && str(k[1]) !== "none" ? str(k[1]) !== "no" : void 0;
       };
       let [tf2, tb] = frontBack(kid(v, "tenting"));
@@ -6503,19 +6503,19 @@ function enumerateDrillOperations(doc2, q6) {
 }
 function groupKeyString(p, op) {
   const by = (k) => p.groupBy.includes(k);
-  let key4 = "v1";
-  if (by("size")) key4 += `|d${op.diameter}`;
-  if (by("slot")) key4 += op.isSlot ? `|s${op.sizeXY[0]}x${op.sizeXY[1]}` : "|s-";
-  if (by("plating")) key4 += op.notPlated ? "|p0" : "|p1";
-  if (by("span")) key4 += `|L${copperOrdinal(op.top)}-${copperOrdinal(op.bottom)}`;
-  if (by("operation")) key4 += `|k${op.kind}`;
-  if (by("hole_function")) key4 += `|a${op.attr}`;
-  if (by("protection")) key4 += "|r" + [op.filled, op.capped, op.topCovered, op.bottomCovered, op.topPlugged, op.bottomPlugged, op.topTented, op.bottomTented].map((b) => b ? 1 : 0).join("");
+  let key5 = "v1";
+  if (by("size")) key5 += `|d${op.diameter}`;
+  if (by("slot")) key5 += op.isSlot ? `|s${op.sizeXY[0]}x${op.sizeXY[1]}` : "|s-";
+  if (by("plating")) key5 += op.notPlated ? "|p0" : "|p1";
+  if (by("span")) key5 += `|L${copperOrdinal(op.top)}-${copperOrdinal(op.bottom)}`;
+  if (by("operation")) key5 += `|k${op.kind}`;
+  if (by("hole_function")) key5 += `|a${op.attr}`;
+  if (by("protection")) key5 += "|r" + [op.filled, op.capped, op.topCovered, op.bottomCovered, op.topPlugged, op.bottomPlugged, op.topTented, op.bottomTented].map((b) => b ? 1 : 0).join("");
   if (by("post_machining")) {
     const f5 = op.front, b = op.back;
-    key4 += `|m${f5.mode}:${f5.size}:${f5.depth}:${f5.angle}/${b.mode}:${b.size}:${b.depth}:${b.angle}`;
+    key5 += `|m${f5.mode}:${f5.size}:${f5.depth}:${f5.angle}/${b.mode}:${b.size}:${b.depth}:${b.angle}`;
   }
-  return key4;
+  return key5;
 }
 function matchesFilter(op, f5) {
   if (op.notPlated && !f5.npth) return false;
@@ -6531,18 +6531,18 @@ function buildChartModel(doc2, p, spans2, filter = FILTER_ALL) {
   const collect2 = (q6) => {
     for (const op of enumerateDrillOperations(doc2, q6)) {
       if (!matchesFilter(op, filter)) continue;
-      const key4 = groupKeyString(p, op);
-      let g2 = byKey.get(key4);
+      const key5 = groupKeyString(p, op);
+      let g2 = byKey.get(key5);
       if (!g2) {
         const { sourceId: _s, pos: _p, orient: _o, ...rest } = op;
-        g2 = { ...rest, key: key4, ops: 0, slots: 0, members: [], sites: [], symbol: null };
-        byKey.set(key4, g2);
-        sites.set(key4, /* @__PURE__ */ new Map());
+        g2 = { ...rest, key: key5, ops: 0, slots: 0, members: [], sites: [], symbol: null };
+        byKey.set(key5, g2);
+        sites.set(key5, /* @__PURE__ */ new Map());
       }
       g2.ops++;
       if (op.isSlot) g2.slots++;
       g2.members.push(op.sourceId);
-      sites.get(key4).set(op.pos[0] + "," + op.pos[1], op.pos);
+      sites.get(key5).set(op.pos[0] + "," + op.pos[1], op.pos);
     }
   };
   for (const span of spans2) {
@@ -6552,9 +6552,9 @@ function buildChartModel(doc2, p, spans2, filter = FILTER_ALL) {
   const all2 = /* @__PURE__ */ new Set();
   let operations = 0;
   const groups = [];
-  for (const key4 of [...byKey.keys()].sort()) {
-    const g2 = byKey.get(key4);
-    const s2 = [...sites.get(key4).values()].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  for (const key5 of [...byKey.keys()].sort()) {
+    const g2 = byKey.get(key5);
+    const s2 = [...sites.get(key5).values()].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
     g2.sites = s2;
     for (const q6 of s2) all2.add(q6[0] + "," + q6[1]);
     operations += g2.ops;
@@ -6639,8 +6639,8 @@ function drillState(doc2) {
 function drillSymbolCache(doc2) {
   const s2 = drillState(doc2);
   const profile = boardProfile(doc2);
-  const key4 = s2.gen + "|" + JSON.stringify(profile);
-  if (s2.cache && s2.cacheKey === key4) return s2.cache;
+  const key5 = s2.gen + "|" + JSON.stringify(profile);
+  if (s2.cache && s2.cacheKey === key5) return s2.cache;
   const byGroup = resolveDrillSymbols(doc2);
   const byItem = /* @__PURE__ */ new Map();
   let extent = null;
@@ -6657,7 +6657,7 @@ function drillSymbolCache(doc2) {
   }
   const totals = buildChartModel(doc2, profile, enumerateDrillSpans(doc2)).totals;
   s2.cache = { byGroup, byItem, totals, extent, profile };
-  s2.cacheKey = key4;
+  s2.cacheKey = key5;
   return s2.cache;
 }
 function drillTextVar(doc2, token2) {
@@ -6729,8 +6729,8 @@ function drillMapNode(m, uuid) {
 function boardOutlines(doc2) {
   const chains = [];
   const take2 = (kind, g2, tf2) => {
-    const P5 = (key4) => {
-      const p = kid(g2, key4);
+    const P5 = (key5) => {
+      const p = kid(g2, key5);
       return p ? tf2(num(p[1]), num(p[2])) : null;
     };
     if (kind === "line") {
@@ -7043,10 +7043,10 @@ function stackupContent(doc2, h3, visible) {
   for (const it of boardStackup(doc2)) {
     if (it.kind === "copper") above = it.layer;
     it.subs.forEach((s2, si) => {
-      const key4 = it.kind === "dielectric" ? `D:${above}:${si}` : `L:${it.layer}`;
+      const key5 = it.kind === "dielectric" ? `D:${above}:${si}` : `L:${it.layer}`;
       const name = it.kind === "dielectric" ? it.subs.length < 2 ? `Dielectric ${it.dielIndex}` : `Dielectric ${it.dielIndex} (${si + 1}/${it.subs.length})` : layerName2(doc2, it.layer);
       const editable = it.kind === "copper" || it.kind === "dielectric" || it.kind === "soldermask";
-      c.rows.push({ key: key4, cells: visible.map((col) => {
+      c.rows.push({ key: key5, cells: visible.map((col) => {
         switch (col.id) {
           case "layer":
             return name;
@@ -7090,8 +7090,8 @@ function newCell(layer4) {
     ["knockout", "no"]
   ];
 }
-function replaceKid(cell, key4, value, before) {
-  const i = cell.findIndex((c, j) => j > 0 && isList(c) && c[0] === key4);
+function replaceKid(cell, key5, value, before) {
+  const i = cell.findIndex((c, j) => j > 0 && isList(c) && c[0] === key5);
   if (i > 0) {
     if (value) cell[i] = value;
     else cell.splice(i, 1);
@@ -8229,8 +8229,8 @@ function buildTableGeom(doc2, item, n3) {
 function shiftTable(node2, dx, dy) {
   const cellsN = kid(node2, "cells");
   if (!cellsN) return;
-  for (const c of kids(cellsN, "table_cell")) for (const key4 of ["at", "start", "end"]) {
-    const p = kid(c, key4);
+  for (const c of kids(cellsN, "table_cell")) for (const key5 of ["at", "start", "end"]) {
+    const p = kid(c, key5);
     if (p) {
       p[1] = +(num(p[1]) + dx).toFixed(4);
       p[2] = +(num(p[2]) + dy).toFixed(4);
@@ -8348,13 +8348,13 @@ function notifyAsset(id, ok2) {
   }
 }
 function imageEntry(id, b643, hash) {
-  const key4 = id + ":" + (hash || strHash(b643));
-  let e = IMAGE_CACHE.get(key4);
+  const key5 = id + ":" + (hash || strHash(b643));
+  let e = IMAGE_CACHE.get(key5);
   if (e) return e;
   const info = imageInfo(base64Bytes(b643, 1 << 17));
-  e = { key: key4, id, url: b643 ? "data:" + info.mime + ";base64," + b643 : "", mime: info.mime, w: info.w, h: info.h, ppi: info.ppi, legacyPpi: info.legacyPpi, img: null, loaded: false, failed: false };
+  e = { key: key5, id, url: b643 ? "data:" + info.mime + ";base64," + b643 : "", mime: info.mime, w: info.w, h: info.h, ppi: info.ppi, legacyPpi: info.legacyPpi, img: null, loaded: false, failed: false };
   if (IMAGE_CACHE.size >= IMAGE_CACHE_MAX) IMAGE_CACHE.delete(IMAGE_CACHE.keys().next().value);
-  IMAGE_CACHE.set(key4, e);
+  IMAGE_CACHE.set(key5, e);
   const Img = root.Image;
   if (b643 && typeof Img === "function") {
     const img = new Img();
@@ -8436,8 +8436,8 @@ var init_tables_images = __esm({
 });
 
 // web/domains/pcb/canvas/line-ending.ts
-function readEnding(n3, key4) {
-  const e = n3 && kid(n3, key4);
+function readEnding(n3, key5) {
+  const e = n3 && kid(n3, key5);
   if (!e) return null;
   const style = str(e[1]);
   if (!STYLES.has(style)) return null;
@@ -9396,8 +9396,8 @@ function symbolResolver(doc2, item, path2) {
       return f5 ? str(f5[2]) : "";
     };
     const libIdFull = str((kid(n3, "lib_id") || [])[1]), colon = libIdFull.indexOf(":");
-    const flagOn = (key4, on2) => {
-      const k = kid(n3, key4);
+    const flagOn = (key5, on2) => {
+      const k = kid(n3, key5);
       return !!k && str(k[1]) === on2;
     };
     switch (tok) {
@@ -16291,8 +16291,8 @@ function boardMaskSetup(doc2) {
   SETUP_CACHE.set(s2, v);
   return v;
 }
-function frontBackOpt(node2, key4) {
-  const n3 = kid(node2, key4);
+function frontBackOpt(node2, key5) {
+  const n3 = kid(node2, key5);
   if (!n3) return [void 0, void 0];
   let front, back;
   for (let j = 1; j < n3.length; j++) {
@@ -16358,8 +16358,8 @@ function stackupLayerDistance(doc2, a, b) {
 }
 function postMachiningKnockout(doc2, n3, layer4) {
   let best = 0;
-  for (const [key4, surface] of [["front_post_machining", "F.Cu"], ["back_post_machining", "B.Cu"]]) {
-    const pm = kid(n3, key4);
+  for (const [key5, surface] of [["front_post_machining", "F.Cu"], ["back_post_machining", "B.Cu"]]) {
+    const pm = kid(n3, key5);
     if (!pm) continue;
     const mode = str(pm[1]);
     if (mode !== "counterbore" && mode !== "countersink") continue;
@@ -16382,8 +16382,8 @@ function machiningKnockout(doc2, n3, layer4) {
   let k = /\.Cu$/.test(layer4) ? postMachiningKnockout(doc2, n3, layer4) : 0;
   const copper = doc2.copper || [];
   const pos2 = (l) => l === "F.Cu" ? 0 : l === "B.Cu" ? 1e3 : /^In\d+\.Cu$/.test(l) ? parseInt(l.slice(2), 10) : -1;
-  for (const key4 of ["backdrill", "tertiary_drill"]) {
-    const d = kid(n3, key4);
+  for (const key5 of ["backdrill", "tertiary_drill"]) {
+    const d = kid(n3, key5);
     if (!d) continue;
     const ls = kid(d, "layers");
     const size2 = num((kid(d, "size") || [])[1], 0);
@@ -16400,8 +16400,8 @@ function dashedCircle(item, x, y, diameter, color2, layer4, z2, offset, step, ex
   const R4 = diameter / 2, w = R4 / 16, r = R4 - w / 2, da = Math.PI * 2 / 24;
   for (let i = offset; i < 12; i += step) G(item, Object.assign({ t: "arc", x, y, r, a0: da * i * 2, a1: da * (i * 2 + 1), anticlockwise: false, w, color: color2, layer: layer4, z: z2, cap: "butt", indicator: true }, extra));
 }
-function extraDrill2(n3, key4) {
-  const d = kid(n3, key4);
+function extraDrill2(n3, key5) {
+  const d = kid(n3, key5);
   if (!d) return null;
   const s2 = kid(d, "size"), ls = kid(d, "layers");
   const size2 = s2 ? num(s2[1], 0) : 0;
@@ -16978,11 +16978,11 @@ function buildDimensionShapes(item, n3) {
     if (text7 && frame2 === "1") {
       const hw = tw / 2 + ef.size / 2, hh = th / 2 + 2 * ef.thick;
       const R4 = rotator(tr);
-      const box3 = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(([px, py]) => {
+      const box4 = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]].map(([px, py]) => {
         const [rx, ry] = R4(px, py);
         return [tx2 + rx, ty + ry];
       });
-      G(item, { t: "poly", pts: box3, close: true, w: thick, color: color2, layer: layer4, z: z2 });
+      G(item, { t: "poly", pts: box4, close: true, w: thick, color: color2, layer: layer4, z: z2 });
     } else if (text7 && frame2 === "2") G(item, { t: "circle", x: tx2, y: ty, r: tw / 2 + ef.size / 2 - ef.thick / 2, w: thick, color: color2, layer: layer4, z: z2 });
   } else if (type === "radial") {
     line3([s2[0], s2[1] - arrowLen], [s2[0], s2[1] + arrowLen]);
@@ -17002,8 +17002,8 @@ function buildDimensionShapes(item, n3) {
   }
   if (gt) pcbTextGeom(item, gt, tx2, ty, text7, tr, layer4);
 }
-function fpScopedKid(fp, key4) {
-  if (fp !== FP_SCOPE) return kid(fp, key4);
+function fpScopedKid(fp, key5) {
+  if (fp !== FP_SCOPE) return kid(fp, key5);
   if (!FP_SCOPE_KIDS || FP_KIDS_OF !== fp || FP_KIDS_GEN !== FP_GEN) {
     FP_SCOPE_KIDS = /* @__PURE__ */ new Map();
     FP_KIDS_OF = fp;
@@ -17013,7 +17013,7 @@ function fpScopedKid(fp, key4) {
       if (isList(c) && typeof c[0] === "string" && !FP_SCOPE_KIDS.has(c[0])) FP_SCOPE_KIDS.set(c[0], c);
     }
   }
-  return FP_SCOPE_KIDS.get(key4) || null;
+  return FP_SCOPE_KIDS.get(key5) || null;
 }
 function buildFootprintGeom(doc2, item) {
   const n3 = item.node;
@@ -17751,8 +17751,8 @@ function heldFile(face, bold, italic) {
 }
 function faceMetrics(face, bold, italic) {
   if (!face || /^kicad font$/i.test(face)) return null;
-  const key4 = fontKey(face, bold, italic);
-  if (METRICS.has(key4)) return METRICS.get(key4);
+  const key5 = fontKey(face, bold, italic);
+  if (METRICS.has(key5)) return METRICS.get(key5);
   const file = heldFile(face, bold, italic), info = file ? readSfnt(file.data) : null;
   const onPage = faceAvailable(face);
   let m = null;
@@ -17788,7 +17788,7 @@ function faceMetrics(face, bold, italic) {
     };
     m = { asc, desc, advance, css: css3, slant: italic && !fileItalic, fakeBold: bold && !fileBold };
   }
-  METRICS.set(key4, m);
+  METRICS.set(key5, m);
   return m;
 }
 function kicadAscDesc(m) {
@@ -17822,7 +17822,7 @@ function outlineLayout(g2) {
   const by0 = ay + (g2.v === "top" ? -fudge : g2.v === "bottom" ? -boxH + fudge : -boxH / 2);
   const lineTop = by0 + (i ? firstH + (i - 1) * interline + (interline - lineH) : 0);
   const lx0 = field5 ? bx0 + (boxW - width) / 2 : bx0;
-  const box3 = [lx0, lineTop, lx0 + width, lineTop + (i ? lineH : firstH)];
+  const box4 = [lx0, lineTop, lx0 + width, lineTop + (i ? lineH : firstH)];
   const blockH = size2 * FIRST_LINE + (n3 - 1) * interline;
   const firstBase = (v) => size2 - (v === "top" ? 0 : v === "bottom" ? blockH : blockH / 2);
   let x, baseline;
@@ -17835,7 +17835,7 @@ function outlineLayout(g2) {
     baseline = firstBase(g2.v) + i * interline;
     if (blk && blk.kind === "text") baseline -= Math.round(0.4 * (firstH - size2) * 1e4) / 1e4;
   }
-  return { ox, oy, rot: rot3, mirror, size: size2, sizeX, em, emX, metrics: m, text: text7, x, baseline, width, box: box3 };
+  return { ox, oy, rot: rot3, mirror, size: size2, sizeX, em, emX, metrics: m, text: text7, x, baseline, width, box: box4 };
 }
 function toLocal(dx, dy, rot3, mirror) {
   const a = rot3 * Math.PI / 180, c = Math.cos(a), s2 = Math.sin(a);
@@ -18772,7 +18772,7 @@ function hitTest(doc2, x, y, slopMm, opts2) {
 function layerList(doc2) {
   const counts = /* @__PURE__ */ new Map();
   for (const it of doc2.items.values()) for (const g2 of it.geom) counts.set(g2.layer, (counts.get(g2.layer) || 0) + 1);
-  if (doc2.type === "sch") return SCH_LAYERS.map(([name, key4]) => ({ key: name, name, color: SCH[key4], count: counts.get(name) || 0 })).filter((l) => l.count);
+  if (doc2.type === "sch") return SCH_LAYERS.map(([name, key5]) => ({ key: name, name, color: SCH[key5], count: counts.get(name) || 0 })).filter((l) => l.count);
   const out2 = [];
   for (const [layer4, count3] of counts) if (layer4 !== "holes") out2.push({ key: layer4, name: layer4, color: pcbColor(layer4), count: count3, z: pcbZ(layer4) });
   out2.sort((a, b) => b.z - a.z);
@@ -19480,12 +19480,12 @@ function tracePad(ctx, g2) {
   ctx.closePath();
 }
 function mixColor(c, other, f5) {
-  const key4 = f5 + c + "|" + other;
-  let v = MIX_CACHE.get(key4);
+  const key5 = f5 + c + "|" + other;
+  let v = MIX_CACHE.get(key5);
   if (v) return v;
   const [r, g2, b, a] = parseColor(c), [R4, G5, B] = parseColor(other), m = (x, y) => Math.round(y * (1 - f5) + x * f5);
   v = rgba(m(r, R4), m(g2, G5), m(b, B), a);
-  if (MIX_CACHE.size < 4096) MIX_CACHE.set(key4, v);
+  if (MIX_CACHE.size < 4096) MIX_CACHE.set(key5, v);
   return v;
 }
 function brightenedItemColor(c) {
@@ -19531,11 +19531,11 @@ function highlightFill(g2) {
   return g2.z !== void 0 && g2.z < 0 ? "rgba(255,0,255,0.2)" : SCH.brightened;
 }
 function trackNameColor(copper) {
-  const light = boardColor("track_net_names"), key4 = light + "|" + copper;
-  let v = NETNAME_COLOR_CACHE.get(key4);
+  const light = boardColor("track_net_names"), key5 = light + "|" + copper;
+  let v = NETNAME_COLOR_CACHE.get(key5);
   if (!v) {
     v = colorBrightness(copper) > 0.5 ? invertedColor(light) : light;
-    if (NETNAME_COLOR_CACHE.size < 4096) NETNAME_COLOR_CACHE.set(key4, v);
+    if (NETNAME_COLOR_CACHE.size < 4096) NETNAME_COLOR_CACHE.set(key5, v);
   }
   return v;
 }
@@ -19667,43 +19667,43 @@ function shapeSamples(g2) {
 }
 function unflashedGeoms(doc2) {
   if (doc2.type !== "pcb") return null;
-  const key4 = [];
+  const key5 = [];
   let any = false;
   for (const it of doc2.items.values()) {
     const k = it.kind;
     if (k === "segment" || k === "arc" || k === "via" || k === "footprint") {
-      key4.push(it.geom);
+      key5.push(it.geom);
       if (it.unusedFlash) any = true;
     }
   }
   if (!any) return null;
   const hit5 = UNFLASHED.get(doc2);
-  if (hit5 && hit5.key.length === key4.length && hit5.key.every((k, i) => k === key4[i])) return hit5.set;
+  if (hit5 && hit5.key.length === key5.length && hit5.key.every((k, i) => k === key5[i])) return hit5.set;
   const CELL = 2.5, grids = /* @__PURE__ */ new Map();
   const cellKey = (cx, cy) => cx * 1048576 + cy;
   const netOf3 = (g2) => g2.net === void 0 ? 0 : g2.net;
   const add5 = (layer4, c) => {
     const gk = layer4 + "\0" + netOf3(c.g);
-    let grid2 = grids.get(gk);
-    if (!grid2) grids.set(gk, grid2 = /* @__PURE__ */ new Map());
+    let grid3 = grids.get(gk);
+    if (!grid3) grids.set(gk, grid3 = /* @__PURE__ */ new Map());
     const b = c.b;
     if (!b) {
-      let a = grid2.get(NaN);
-      if (!a) grid2.set(NaN, a = []);
+      let a = grid3.get(NaN);
+      if (!a) grid3.set(NaN, a = []);
       a.push(c);
       return;
     }
     const x0 = Math.floor(b[0] / CELL), x1 = Math.floor(b[2] / CELL), y0 = Math.floor(b[1] / CELL), y1 = Math.floor(b[3] / CELL);
     if ((x1 - x0 + 1) * (y1 - y0 + 1) > 4096) {
-      let a = grid2.get(NaN);
-      if (!a) grid2.set(NaN, a = []);
+      let a = grid3.get(NaN);
+      if (!a) grid3.set(NaN, a = []);
       a.push(c);
       return;
     }
     for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) {
       const k = cellKey(cx, cy);
-      let a = grid2.get(k);
-      if (!a) grid2.set(k, a = []);
+      let a = grid3.get(k);
+      if (!a) grid3.set(k, a = []);
       a.push(c);
     }
   };
@@ -19721,8 +19721,8 @@ function unflashedGeoms(doc2) {
   }
   let stamp2 = 0;
   const near2 = (layer4, net, b) => {
-    const grid2 = grids.get(layer4 + "\0" + net);
-    if (!grid2) return [];
+    const grid3 = grids.get(layer4 + "\0" + net);
+    if (!grid3) return [];
     const out3 = [], s2 = ++stamp2, E3 = 1e-3;
     const push = (a) => {
       if (a) {
@@ -19732,17 +19732,17 @@ function unflashedGeoms(doc2) {
         }
       }
     };
-    push(grid2.get(NaN));
+    push(grid3.get(NaN));
     if (!b) {
-      for (const [k, a] of grid2) if (k === k) push(a);
+      for (const [k, a] of grid3) if (k === k) push(a);
       return out3;
     }
     const x0 = Math.floor((b[0] - E3) / CELL), x1 = Math.floor((b[2] + E3) / CELL), y0 = Math.floor((b[1] - E3) / CELL), y1 = Math.floor((b[3] + E3) / CELL);
     if ((x1 - x0 + 1) * (y1 - y0 + 1) > 4096) {
-      for (const [k, a] of grid2) if (k === k) push(a);
+      for (const [k, a] of grid3) if (k === k) push(a);
       return out3;
     }
-    for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) push(grid2.get(cellKey(cx, cy)));
+    for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) push(grid3.get(cellKey(cx, cy)));
     return out3;
   };
   const ends = (g2) => g2.t === "line" ? [[g2.x1, g2.y1], [g2.x2, g2.y2]] : g2.t === "arc" ? [[g2.x + g2.r * Math.cos(g2.a0), g2.y + g2.r * Math.sin(g2.a0)], [g2.x + g2.r * Math.cos(g2.a1), g2.y + g2.r * Math.sin(g2.a1)]] : [];
@@ -19787,7 +19787,7 @@ function unflashedGeoms(doc2) {
     }
   }
   const out2 = set2.size ? set2 : null;
-  UNFLASHED.set(doc2, { key: key4, set: out2 });
+  UNFLASHED.set(doc2, { key: key5, set: out2 });
   return out2;
 }
 function viaFlashesOn(doc2, it, layer4) {
@@ -20804,17 +20804,17 @@ function busConnectedLabels(doc2) {
   const labels = [];
   for (const it of doc2.items.values()) if (it.kind === "label" || it.kind === "global_label" || it.kind === "hierarchical_label" || it.kind === "sheet") labels.push(it);
   if (!labels.length) return null;
-  const key4 = [];
-  for (const it of labels) key4.push(it.geom);
+  const key5 = [];
+  for (const it of labels) key5.push(it.geom);
   const hit5 = BUS_LABELS.get(doc2);
-  if (hit5 && hit5.key.length === key4.length && hit5.key.every((k, i) => k === key4[i])) return hit5.ids;
+  if (hit5 && hit5.key.length === key5.length && hit5.key.every((k, i) => k === key5[i])) return hit5.ids;
   const ids = /* @__PURE__ */ new Set();
   for (const lb of labels) {
     if (lb.kind === "sheet") {
       if (kids(lb.node, "pin").some((pin) => isBusLabel(str(pin[1])))) ids.add(lb.id);
     } else if (isBusLabel(str(lb.node[1]))) ids.add(lb.id);
   }
-  BUS_LABELS.set(doc2, { key: key4, ids });
+  BUS_LABELS.set(doc2, { key: key5, ids });
   return ids;
 }
 function busJunctions(doc2) {
@@ -20822,11 +20822,11 @@ function busJunctions(doc2) {
   for (const it of doc2.items.values()) if (it.kind === "bus") buses.push(it);
   else if (it.kind === "junction") jcts.push(it);
   if (!buses.length || !jcts.length) return null;
-  const key4 = [];
-  for (const it of buses) key4.push(it.geom);
-  for (const it of jcts) key4.push(it.geom);
+  const key5 = [];
+  for (const it of buses) key5.push(it.geom);
+  for (const it of jcts) key5.push(it.geom);
   const hit5 = BUS_JCTS.get(doc2);
-  if (hit5 && hit5.key.length === key4.length && hit5.key.every((k, i) => k === key4[i])) return hit5.ids;
+  if (hit5 && hit5.key.length === key5.length && hit5.key.every((k, i) => k === key5[i])) return hit5.ids;
   const segs = [];
   for (const b of buses) {
     const p = ptsOf(b.node);
@@ -20838,7 +20838,7 @@ function busJunctions(doc2) {
     if (segs.some((q6) => onSegment2(x, y, q6))) ids.add(j.id);
   }
   const out2 = ids.size ? ids : null;
-  BUS_JCTS.set(doc2, { key: key4, ids: out2 });
+  BUS_JCTS.set(doc2, { key: key5, ids: out2 });
   return out2;
 }
 function onSegment2(x, y, q6) {
@@ -20902,9 +20902,9 @@ function netStyled(it, g2, ns2, highlight) {
     } else if (g2.layer === "Labels" && !effectsOf(n3).color) color2 = cls2;
   }
   if (color2 === null && w === void 0 && dashType === null && r === void 0 && ncColor === null) return g2;
-  const key4 = `${color2}|${w}|${dashType}|${r}|${ncColor}`;
+  const key5 = `${color2}|${w}|${dashType}|${r}|${ncColor}`;
   const hit5 = NET_STYLED.get(g2);
-  if (hit5 && hit5.key === key4) return hit5.g;
+  if (hit5 && hit5.key === key5) return hit5.g;
   const c = Object.assign({}, g2);
   c._bb = void 0;
   if (color2 !== null) {
@@ -20918,7 +20918,7 @@ function netStyled(it, g2, ns2, highlight) {
   }
   if (r !== void 0) c.r = r;
   if (ncColor) c.ncColor = ncColor;
-  NET_STYLED.set(g2, { key: key4, g: c });
+  NET_STYLED.set(g2, { key: key5, g: c });
   return c;
 }
 function drawSchGroupBoxes(ctx, doc2, selWhole, entered, s2, dpr, base4) {
@@ -21935,7 +21935,7 @@ function drawLineEndShadows(ctx, doc2, keys, s2, dpr, thickness = SEL_STYLE.thic
 }
 function shadowBoxes(it) {
   const kidOf4 = (n3, k) => n3.find((c) => Array.isArray(c) && c[0] === k);
-  const box3 = (n3) => {
+  const box4 = (n3) => {
     const a = kidOf4(n3, "at") || kidOf4(n3, "start"), sz = kidOf4(n3, "size"), e = kidOf4(n3, "end");
     if (!a) return null;
     const x = +a[1], y = +a[2];
@@ -21943,7 +21943,7 @@ function shadowBoxes(it) {
     return [Math.min(x, x2), Math.min(y, y2), Math.max(x, x2), Math.max(y, y2)];
   };
   if (it.kind === "text_box") {
-    const b = box3(it.node);
+    const b = box4(it.node);
     return b ? [b] : null;
   }
   if (it.kind !== "table") return null;
@@ -21954,19 +21954,19 @@ function shadowBoxes(it) {
     if (!Array.isArray(c) || c[0] !== "table_cell") continue;
     const sp = kidOf4(c, "span");
     if (sp && (+sp[1] <= 0 || +sp[2] <= 0)) continue;
-    const b = box3(c);
+    const b = box4(c);
     if (b) out2.push(b);
   }
   return out2.length ? out2 : null;
 }
 function fieldAnchors(doc2, keys, hidden2, dangling2, moving) {
   const out2 = [];
-  for (const key4 of keys) {
-    const cut2 = typeof key4 === "string" ? key4.indexOf("#") : -1, id = cut2 > 0 ? key4.slice(0, cut2) : key4, sub6 = cut2 > 0 ? key4.slice(cut2 + 1) : null;
+  for (const key5 of keys) {
+    const cut2 = typeof key5 === "string" ? key5.indexOf("#") : -1, id = cut2 > 0 ? key5.slice(0, cut2) : key5, sub6 = cut2 > 0 ? key5.slice(cut2 + 1) : null;
     const it = doc2.items.get(id);
     if (!it) continue;
     if (moving && moving.has(id)) continue;
-    if (moving && moving.has(key4)) continue;
+    if (moving && moving.has(key5)) continue;
     const only = sub6 && sub6.startsWith("field:") ? sub6.slice(6) : null;
     if (sub6 && !only) continue;
     if (!only && (it.kind === "text" || it.kind === "label" && !(dangling2 && dangling2.has(id)))) {
@@ -22014,8 +22014,8 @@ function drawHalo(ctx, doc2, ids, s2, dpr, hidden2, style) {
   ctx.lineCap = "round";
   ctx.setLineDash([]);
   const hops = doc2.type === "sch" ? hopShapes(doc2) : null;
-  for (const key4 of ids) {
-    const cut2 = typeof key4 === "string" ? key4.indexOf("#") : -1, id = cut2 > 0 ? key4.slice(0, cut2) : key4, sub6 = cut2 > 0 ? key4.slice(cut2 + 1) : null;
+  for (const key5 of ids) {
+    const cut2 = typeof key5 === "string" ? key5.indexOf("#") : -1, id = cut2 > 0 ? key5.slice(0, cut2) : key5, sub6 = cut2 > 0 ? key5.slice(cut2 + 1) : null;
     const it = doc2.items.get(id);
     if (!it || sub6 !== null && doc2.type === "pcb") continue;
     if (strokesOnly && sub6 === null && doc2.type === "sch") {
@@ -22261,11 +22261,11 @@ function drawText(ctx, g2, s2, docType, minW, colorOverride, base4, flip, bgColo
     if (a) ctx.rotate(a);
     if (mx < 0) ctx.scale(-1, 1);
   }
-  const key4 = outline ? `${g2.size}|${g2.bold ? "b" : ""}${g2.italic ? "i" : ""}|${g2.face}` : g2.bold || g2.italic ? `${g2.size}|${g2.bold ? "b" : ""}${g2.italic ? "i" : ""}` : g2.size;
-  let font = FONT_CACHE.get(key4);
+  const key5 = outline ? `${g2.size}|${g2.bold ? "b" : ""}${g2.italic ? "i" : ""}|${g2.face}` : g2.bold || g2.italic ? `${g2.size}|${g2.bold ? "b" : ""}${g2.italic ? "i" : ""}` : g2.size;
+  let font = FONT_CACHE.get(key5);
   if (!font) {
     font = `${g2.italic ? "italic " : ""}${g2.bold ? outline ? "bold " : "600 " : ""}${g2.size * FONT_EM}px ${outline ? cssFamily(g2.face) + ", " : ""}${FONT_FAMILY}`;
-    if (FONT_CACHE.size < 512) FONT_CACHE.set(key4, font);
+    if (FONT_CACHE.size < 512) FONT_CACHE.set(key5, font);
   }
   ctx.font = font;
   ctx.textAlign = h3;
@@ -22747,9 +22747,9 @@ function svgStrokeText(g2, hairline, bg, op) {
 function exportBox(doc2, opts2) {
   const isPcb = doc2.type === "pcb";
   const ids = opts2.ids ? opts2.ids instanceof Set ? opts2.ids : new Set(opts2.ids) : null;
-  let box3 = opts2.bbox || (ids ? bboxOf(doc2, ids) : null) || (isPcb ? doc2.bbox : [0, 0, doc2.page[0], doc2.page[1]]) || [0, 0, 10, 10];
+  let box4 = opts2.bbox || (ids ? bboxOf(doc2, ids) : null) || (isPcb ? doc2.bbox : [0, 0, doc2.page[0], doc2.page[1]]) || [0, 0, 10, 10];
   const margin = opts2.margin !== void 0 ? opts2.margin : opts2.bbox ? 0 : ids || isPcb ? 1 : 0;
-  return { ids, x0: box3[0] - margin, y0: box3[1] - margin, w: Math.max(box3[2] - box3[0] + 2 * margin, 1e-3), h: Math.max(box3[3] - box3[1] + 2 * margin, 1e-3) };
+  return { ids, x0: box4[0] - margin, y0: box4[1] - margin, w: Math.max(box4[2] - box4[0] + 2 * margin, 1e-3), h: Math.max(box4[3] - box4[1] + 2 * margin, 1e-3) };
 }
 function svgDrawingSheet(doc2, hairline) {
   const isPcb = doc2.type === "pcb";
@@ -23278,8 +23278,8 @@ function legacySpokeAngle(pad2) {
   }
   pad2.splice(at7, 0, ["thermal_bridge_angle", 90]);
 }
-function mapKidText(node2, key4, fn, slot3 = 1) {
-  const c = kid(node2, key4);
+function mapKidText(node2, key5, fn, slot3 = 1) {
+  const c = kid(node2, key5);
   if (c && typeof c[slot3] === "string") c[slot3] = fn(c[slot3]);
 }
 function migrateBoardNode(node2, v) {
@@ -23338,8 +23338,8 @@ function migrateSchNode(node2, v) {
     else if (ck === "pin") {
       if (k === "sheet") {
         if (old && kid(c, "effects") && typeof c[1] === "string") c[1] = overbar(c[1]);
-      } else for (const key4 of ["name", "number"]) {
-        const t = kid(c, key4);
+      } else for (const key5 of ["name", "number"]) {
+        const t = kid(c, key5);
         if (!t || typeof t[1] !== "string") continue;
         if (tilde && t[1] === "~") t[1] = "";
         else if (old) t[1] = overbar(t[1]);
@@ -23378,7 +23378,7 @@ function migrateLegacyTree(tree, pcb, v) {
       } else if (k === "lib_symbols") {
         for (const s2 of kids(c, "symbol")) migrateSchNode(s2, v);
       } else if (k === "symbol_instances" && v < 20250318) {
-        for (const p of kids(c, "path")) for (const key4 of ["value", "footprint"]) mapKidText(p, key4, tildeEmpty);
+        for (const p of kids(c, "path")) for (const key5 of ["value", "footprint"]) mapKidText(p, key5, tildeEmpty);
       } else migrateSchNode(c, v);
     }
   }
@@ -23580,23 +23580,23 @@ function footprintToLibFrame(fp) {
   return changed2;
 }
 function viaProtectionExplicit(via) {
-  const side = (key4, s2) => {
-    const n3 = kid(via, key4);
+  const side = (key5, s2) => {
+    const n3 = kid(via, key5);
     if (!n3) return "no";
     const v = kid(n3, s2);
     if (!v) return "no";
     const t = str(v[1]);
     return t === "yes" ? "yes" : t === "none" ? "none" : "no";
   };
-  const one2 = (key4) => {
-    const n3 = kid(via, key4);
+  const one2 = (key5) => {
+    const n3 = kid(via, key5);
     if (!n3) return "no";
     const t = str(n3[1]);
     return t === "yes" ? "yes" : t === "none" ? "none" : "no";
   };
-  const pair = (key4) => {
-    const f5 = side(key4, "front"), b = side(key4, "back");
-    return f5 === "none" && b === "none" ? null : [key4, ["front", f5], ["back", b]];
+  const pair = (key5) => {
+    const f5 = side(key5, "front"), b = side(key5, "back");
+    return f5 === "none" && b === "none" ? null : [key5, ["front", f5], ["back", b]];
   };
   const want2 = [
     ["capping", one2("capping") === "none" ? null : ["capping", one2("capping")]],
@@ -23631,8 +23631,8 @@ function viaProtectionExplicit(via) {
     "tstamp"
   ];
   let changed2 = false;
-  for (const [key4, node2] of want2) {
-    const at7 = via.findIndex((c, j) => j > 0 && isList(c) && c[0] === key4);
+  for (const [key5, node2] of want2) {
+    const at7 = via.findIndex((c, j) => j > 0 && isList(c) && c[0] === key5);
     if (at7 > 0) {
       if (node2 === null) continue;
       via[at7] = node2;
@@ -23640,7 +23640,7 @@ function viaProtectionExplicit(via) {
       continue;
     }
     if (node2 === null) continue;
-    const rank2 = ORDER.indexOf(key4);
+    const rank2 = ORDER.indexOf(key5);
     let ins = via.length;
     for (let j = 1; j < via.length; j++) {
       const c = via[j];
@@ -23705,10 +23705,10 @@ var init_legacy = __esm({
       const n3 = fc ? str(fc[1]) : "";
       return !n3 || n3 === "KiCad Font" || n3 === "Default Font";
     };
-    flag = (n3, key4) => {
-      const k = kid(n3, key4);
+    flag = (n3, key5) => {
+      const k = kid(n3, key5);
       if (k) return k.length < 2 || str(k[1]) === "yes" || str(k[1]) === "true";
-      return has(n3, key4);
+      return has(n3, key5);
     };
   }
 });
@@ -23928,18 +23928,18 @@ function presenceSelection(doc2, selection, IU5, moving, max = 60) {
       ids.push(id);
       continue;
     }
-    let box3 = null;
-    if (board3) box3 = boardItemBox(it, IU5);
+    let box4 = null;
+    if (board3) box4 = boardItemBox(it, IU5);
     else if (it.bbox) {
       const b = it.bbox;
-      box3 = [Math.round(b[0] * IU5), Math.round(b[1] * IU5), Math.round((b[2] - b[0]) * IU5), Math.round((b[3] - b[1]) * IU5)];
+      box4 = [Math.round(b[0] * IU5), Math.round(b[1] * IU5), Math.round((b[2] - b[0]) * IU5), Math.round((b[3] - b[1]) * IU5)];
     }
-    if (!box3) {
+    if (!box4) {
       plain.push(id);
       continue;
     }
     ids.push(id);
-    boxes.push(box3);
+    boxes.push(box4);
   }
   if (boxes.length) return { selection: ids, boxes };
   if (ids.length) return { selection: ids };
@@ -23971,8 +23971,8 @@ var init_kicad_bbox = __esm({
     TWO_PI = Math.PI * 2;
     norm = (a) => (a % TWO_PI + TWO_PI) % TWO_PI;
     iu2 = (mm6, IU5) => Math.round(mm6 * IU5);
-    pt2 = (node2, key4) => {
-      const c = kid(node2, key4);
+    pt2 = (node2, key5) => {
+      const c = kid(node2, key5);
       return c ? [num(c[1]), num(c[2])] : null;
     };
   }
@@ -24105,8 +24105,8 @@ function refSuffixes(paths, mode, unitCount3) {
       if (it.kind !== "symbol") continue;
       const inst2 = instanceOf(it.node, p.path);
       if (!inst2.entry) continue;
-      const key4 = suffixKey(it.id, p.path), ref = inst2.ref;
-      base4.set(key4, ref);
+      const key5 = suffixKey(it.id, p.path), ref = inst2.ref;
+      base4.set(key5, ref);
       if (unitCount3(p.doc, it.node) > 1) {
         let own = null;
         if (!sfx) own = ref;
@@ -24115,7 +24115,7 @@ function refSuffixes(paths, mode, unitCount3) {
           if (s2 !== null) own = s2;
         }
         if (own !== null) {
-          base4.set(key4, own);
+          base4.set(key5, own);
           const k = pk(own, libIdOf(it.node), sfx);
           let u = packages.get(k);
           if (!u) {
@@ -24124,11 +24124,11 @@ function refSuffixes(paths, mode, unitCount3) {
           }
           u.add(inst2.unit);
         }
-        if (sfx) multi.push({ key: key4, stored: ref, suffix: sfx, unit: inst2.unit, lib: libIdOf(it.node), ownBase: own });
+        if (sfx) multi.push({ key: key5, stored: ref, suffix: sfx, unit: inst2.unit, lib: libIdOf(it.node), ownBase: own });
       } else {
         const s2 = stripRefSuffix(ref, sfx);
-        if (s2 !== null) base4.set(key4, s2);
-        else if (sfx && !ref.endsWith("?")) lacks.add(key4);
+        if (s2 !== null) base4.set(key5, s2);
+        else if (sfx && !ref.endsWith("?")) lacks.add(key5);
       }
     }
   }
@@ -24165,7 +24165,7 @@ function refSuffixes(paths, mode, unitCount3) {
     const f5 = firstUnit.get(it.id);
     if (f5 === void 0) firstUnit.set(it.id, inst2.unit);
     else if (f5 !== inst2.unit) split.add(it.id);
-    const key4 = suffixKey(it.id, p.path), b = base4.get(key4) || "";
+    const key5 = suffixKey(it.id, p.path), b = base4.get(key5) || "";
     if (!b || b.endsWith("?")) continue;
     const gk = b + "\0" + libIdOf(it.node);
     let us = units2.get(gk);
@@ -24180,7 +24180,7 @@ function refSuffixes(paths, mode, unitCount3) {
       g2 = [];
       groups.set(gk, g2);
     }
-    g2.push({ key: key4, unit: inst2.unit, suffix: suffix(p.path) });
+    g2.push({ key: key5, unit: inst2.unit, suffix: suffix(p.path) });
   }
   for (const [gk, members] of groups) {
     if (repeated.has(gk)) continue;
@@ -24257,8 +24257,8 @@ function pathAsString(path2) {
 }
 function formatRefSuffixes(rs) {
   const on2 = /* @__PURE__ */ new Map();
-  for (const [key4, s2] of rs.packages) {
-    const [uuid, path2] = key4.split("\0");
+  for (const [key5, s2] of rs.packages) {
+    const [uuid, path2] = key5.split("\0");
     let l = on2.get(path2);
     if (!l) {
       l = [];
@@ -24402,19 +24402,19 @@ function readKicadNetlistExtras(netlist, text7) {
   }
   netlist.variantRegistry = kids(kid(root8, "variants"), "variant").map((v) => ({ name: val(v, "name"), description: val(v, "description") }));
 }
-function idxOf2(node2, key4) {
+function idxOf2(node2, key5) {
   for (let j = 1; j < node2.length; j++) {
     const c = node2[j];
-    if (isList4(c) && c[0] === key4) return j;
+    if (isList4(c) && c[0] === key5) return j;
   }
   return -1;
 }
-function qnode(key4, values) {
-  return parse("(" + key4 + values.map((v) => " " + (typeof v === "number" ? String(v) : quote3(v))).join("") + ")");
+function qnode(key5, values) {
+  return parse("(" + key5 + values.map((v) => " " + (typeof v === "number" ? String(v) : quote3(v))).join("") + ")");
 }
-function setKid(node2, key4, values, before, bare5 = false) {
-  const c = bare5 ? [key4, ...values] : qnode(key4, values);
-  const i = idxOf2(node2, key4);
+function setKid(node2, key5, values, before, bare5 = false) {
+  const c = bare5 ? [key5, ...values] : qnode(key5, values);
+  const i = idxOf2(node2, key5);
   if (i > 0) {
     node2[i] = c;
     return c;
@@ -24430,8 +24430,8 @@ function setKid(node2, key4, values, before, bare5 = false) {
   node2.splice(at7, 0, c);
   return c;
 }
-function delKid(node2, key4) {
-  const i = idxOf2(node2, key4);
+function delKid(node2, key5) {
+  const i = idxOf2(node2, key5);
   if (i > 0) {
     node2.splice(i, 1);
     return true;
@@ -24841,10 +24841,10 @@ function buildNetlist(root8, loadSheet, h3, project5, opts2) {
         lines.push({ a: pts2[k - 1], b: pts2[k], node: node2, bus: it.kind === "bus" });
         areaLines.push({ node: node2, a: pts2[k - 1], b: pts2[k] });
         for (const p of [pts2[k - 1], pts2[k]]) {
-          const key4 = pkey(p);
-          const l = ends.get(key4);
+          const key5 = pkey(p);
+          const l = ends.get(key5);
           if (l) l.push(li);
-          else ends.set(key4, [li]);
+          else ends.set(key5, [li]);
         }
       }
     }
@@ -24883,12 +24883,12 @@ function buildNetlist(root8, loadSheet, h3, project5, opts2) {
     const terminal = (p, bus2, through = false) => {
       const n3 = uf.add();
       for (const ln of through ? linesThrough(p, bus2) : linesAt(p, bus2)) link(n3, ln);
-      const key4 = (bus2 ? "b" : "w") + pkey(p);
-      const l = points2.get(key4);
+      const key5 = (bus2 ? "b" : "w") + pkey(p);
+      const l = points2.get(key5);
       if (l) {
         link(l[0], n3);
         l.push(n3);
-      } else points2.set(key4, [n3]);
+      } else points2.set(key5, [n3]);
       return n3;
     };
     const path2 = "/" + inst2.uuidPath.join("/");
@@ -25117,8 +25117,8 @@ function buildNetlist(root8, loadSheet, h3, project5, opts2) {
       addMem(ts.length ? ts[0] : uf.add(), { inst: I, id: it.id, kind: "bus_entry" });
     }
     for (const hp of hiddenPower) {
-      const key4 = pkey(hp.p), l = points2.get("w" + key4);
-      const attached = l && l.length > 1 || linesAt(hp.p, false).length > 0 || ncAt.has(key4) || junctionAt.has(key4);
+      const key5 = pkey(hp.p), l = points2.get("w" + key5);
+      const attached = l && l.length > 1 || linesAt(hp.p, false).length > 0 || ncAt.has(key5) || junctionAt.has(key5);
       if (!attached && hp.name) connectGlobal(hp.t, hp.name, P_POWER, hp.src);
     }
     for (const it of doc2.items.values()) {
@@ -25668,10 +25668,10 @@ function planUpdate(doc2, netlist, o = {}) {
           touched = true;
           return st;
         };
-        const attr = (key4, label, target2, currentValue) => {
+        const attr = (key5, label, target2, currentValue) => {
           if (currentValue === target2) return;
           out2(target2 ? T(`Add ${ref} '${label}' attribute to variant ${v.name}${tail}.`, `Added ${ref} '${label}' attribute to variant ${v.name}${tail}.`) : T(`Remove ${ref} '${label}' attribute from variant ${v.name}${tail}.`, `Removed ${ref} '${label}' attribute from variant ${v.name}${tail}.`));
-          add5().flags[key4] = target2;
+          add5().flags[key5] = target2;
           changed2 = true;
         };
         const now = flagsNow();
@@ -26503,15 +26503,15 @@ function propagateNets(doc2, footprints, nodeOf) {
   const items = [];
   const add5 = (id, net, layers, prims, canChange, pad2 = false, free = false) => {
     if (!layers.size || !prims.length) return;
-    let box3 = [Infinity, Infinity, -Infinity, -Infinity];
+    let box4 = [Infinity, Infinity, -Infinity, -Infinity];
     const grow7 = (p, r) => {
-      box3 = [Math.min(box3[0], p[0] - r), Math.min(box3[1], p[1] - r), Math.max(box3[2], p[0] + r), Math.max(box3[3], p[1] + r)];
+      box4 = [Math.min(box4[0], p[0] - r), Math.min(box4[1], p[1] - r), Math.max(box4[2], p[0] + r), Math.max(box4[3], p[1] + r)];
     };
     for (const pr of prims) if ("r" in pr) {
       grow7(pr.a, pr.r);
       grow7(pr.b, pr.r);
     } else for (const p of pr.pts) grow7(p, 0);
-    items.push({ id, net, layers, prims, box: box3, canChange, pad: pad2, free });
+    items.push({ id, net, layers, prims, box: box4, canChange, pad: pad2, free });
   };
   for (const it of doc2.items.values()) {
     if (it.kind !== "segment" && it.kind !== "arc" && it.kind !== "via") continue;
@@ -26556,9 +26556,9 @@ function propagateNets(doc2, footprints, nodeOf) {
   });
   const tried = /* @__PURE__ */ new Set();
   for (const list of cells2.values()) for (let p = 0; p < list.length; p++) for (let q6 = p + 1; q6 < list.length; q6++) {
-    const i = list[p], j = list[q6], A = items[i], B = items[j], key4 = i + "|" + j;
-    if (tried.has(key4)) continue;
-    tried.add(key4);
+    const i = list[p], j = list[q6], A = items[i], B = items[j], key5 = i + "|" + j;
+    if (tried.has(key5)) continue;
+    tried.add(key5);
     if (A.box[0] > B.box[2] + EPS || B.box[0] > A.box[2] + EPS || A.box[1] > B.box[3] + EPS || B.box[1] > A.box[3] + EPS) continue;
     if (!A.canChange && !B.canChange && A.net !== B.net) continue;
     if (![...A.layers].some((l) => B.layers.has(l))) continue;
@@ -26738,7 +26738,7 @@ function schematicParity(doc2, netlist) {
       } else if (!have) say("net_conflict", `${c.ref} pad ${number}: Pad missing net given by schematic (${want2})`, fp);
       else if (have !== want2) say("net_conflict", `${c.ref} pad ${number}: Pad net (${have}) doesn't match net given by schematic (${want2})`, fp);
     }
-    for (const key4 of pinNet.keys()) if (key4.startsWith(c.ref + "|") && !seen.has(key4.slice(c.ref.length + 1))) say("net_conflict", `${c.ref}: No pad found for pin ${key4.slice(c.ref.length + 1)} in schematic`, fp);
+    for (const key5 of pinNet.keys()) if (key5.startsWith(c.ref + "|") && !seen.has(key5.slice(c.ref.length + 1))) say("net_conflict", `${c.ref}: No pad found for pin ${key5.slice(c.ref.length + 1)} in schematic`, fp);
   }
   for (const fp of fps) {
     if (matched.has(fp.id)) continue;
@@ -26778,12 +26778,12 @@ var init_pcb_netlist = __esm({
     r4 = (v) => +(+v).toFixed(4);
     pkey = (p) => r4(p[0]) + "," + r4(p[1]);
     quote3 = (s2) => '"' + s2.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n") + '"';
-    kidStr2 = (node2, key4) => {
-      const k = kid(node2, key4);
+    kidStr2 = (node2, key5) => {
+      const k = kid(node2, key5);
       return k ? str(k[1]) : "";
     };
-    yes3 = (node2, key4, def) => {
-      const k = kid(node2, key4);
+    yes3 = (node2, key5, def) => {
+      const k = kid(node2, key5);
       return k ? str(k[1]) !== "no" : def;
     };
     propVal = (node2, name) => {
@@ -26846,7 +26846,7 @@ var init_pcb_netlist = __esm({
       return a[2] || 0;
     };
     FP_AFTER_PATH = ["sheetname", "sheetfile", "units", "solder_mask_margin", "solder_paste_margin", "solder_paste_margin_ratio", "clearance", "zone_connect", "attr", "stackup", "private_layers", "net_tie_pad_groups", "duplicate_pad_numbers_are_jumpers", "jumper_pad_groups", "fp_text", "fp_line", "fp_rect", "fp_circle", "fp_arc", "fp_poly", "fp_curve", "fp_text_box", "pad", "zone", "group", "embedded_fonts", "model"];
-    after = (key4) => FP_AFTER_PATH.slice(FP_AFTER_PATH.indexOf(key4) + 1);
+    after = (key5) => FP_AFTER_PATH.slice(FP_AFTER_PATH.indexOf(key5) + 1);
     segDistSeg = (a, b, c, d) => {
       const o = (p, q6, r) => Math.sign((q6[0] - p[0]) * (r[1] - p[1]) - (q6[1] - p[1]) * (r[0] - p[0]));
       if (o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0) return 0;
@@ -27842,11 +27842,11 @@ var init_project_file = __esm({
 });
 
 // web/domains/pcb/canvas/pad-model.ts
-function setPadChild(pad2, key4, text7) {
+function setPadChild(pad2, key5, text7) {
   let i = -1;
   for (let j = 1; j < pad2.length; j++) {
     const c = pad2[j];
-    if (isList5(c) && c[0] === key4) {
+    if (isList5(c) && c[0] === key5) {
       i = j;
       break;
     }
@@ -27860,7 +27860,7 @@ function setPadChild(pad2, key4, text7) {
     pad2[i] = n3;
     return;
   }
-  const rank2 = PAD_ORDER.indexOf(key4);
+  const rank2 = PAD_ORDER.indexOf(key5);
   let at7 = pad2.length;
   for (let j = 4; j < pad2.length; j++) {
     const c = pad2[j];
@@ -28123,8 +28123,8 @@ function readPad(doc2, fp, pad2, netName2) {
   }
   const tech = {};
   for (const [, l] of TECH) tech[l] = layers.has(l);
-  const opt = (key4) => {
-    const n3 = kid3(pad2, key4);
+  const opt = (key5) => {
+    const n3 = kid3(pad2, key5);
     return n3 ? num2(n3[1], NaN) : NaN;
   };
   const zc = kid3(pad2, "zone_connect");
@@ -28188,8 +28188,8 @@ function readPad(doc2, fp, pad2, netName2) {
     const front = layerShapeOf(out2);
     for (const l of kids(ps, "layer")) {
       const name = str3(l[1]);
-      const key4 = name === "Inner" ? INNER_LAYERS : name;
-      if (key4 !== "F.Cu") out2.psLayers[key4] = readLayerShape(l, front);
+      const key5 = name === "Inner" ? INNER_LAYERS : name;
+      if (key5 !== "F.Cu") out2.psLayers[key5] = readLayerShape(l, front);
     }
   }
   const side = (top3) => {
@@ -28234,8 +28234,8 @@ function flipPadstack(m, copper) {
   out2.pmBack = { ...m.pmFront };
   return out2;
 }
-function drillSlot(pad2, key4) {
-  const d = kid3(pad2, key4);
+function drillSlot(pad2, key5) {
+  const d = kid3(pad2, key5);
   const ls = kid3(d, "layers");
   return { size: num2((kid3(d, "size") || [])[1], 0), start: str3((ls || [])[1]), end: str3((ls || [])[2]) };
 }
@@ -28374,8 +28374,8 @@ function writePad(doc2, fp, pad2, m, was, netCode2) {
   if (m.dieDelayOn !== was.dieDelayOn || !sameNum(m.dieDelay, was.dieDelay)) setPadChild(pad2, "die_delay", m.dieDelayOn && m.dieDelay ? `(die_delay ${f62(m.dieDelay)})` : null);
   if (m.simType !== was.simType) setPadChild(pad2, "sim_electrical_type", m.simType === "source" || m.simType === "sink" ? `(sim_electrical_type ${m.simType})` : null);
   if (!sameTd(m.td, was.td)) setPadChild(pad2, "teardrops", sameTd(m.td, TD_DEFAULTS) ? null : formatTeardrops(m.td));
-  const optional = (key4, v, v0, fmt9 = f62) => {
-    if (!sameNum(v, v0)) setPadChild(pad2, key4, isNaN(v) ? null : `(${key4} ${fmt9(v)})`);
+  const optional = (key5, v, v0, fmt9 = f62) => {
+    if (!sameNum(v, v0)) setPadChild(pad2, key5, isNaN(v) ? null : `(${key5} ${fmt9(v)})`);
   };
   optional("solder_mask_margin", m.mask, was.mask);
   optional("solder_paste_margin", m.paste, was.paste);
@@ -28452,17 +28452,17 @@ function writeDrills(pad2, m, was) {
     };
     side(true, m.bdChoice === 1 || m.bdChoice === 3, m.bdTopSize, m.bdTopEnd);
     side(false, m.bdChoice === 2 || m.bdChoice === 3, m.bdBotSize, m.bdBotEnd);
-    const node2 = (key4, d) => d.size > 0 && d.start && d.end ? `(${key4} (size ${f62(d.size)}) (layers ${quote5(d.start)} ${quote5(d.end)}))` : null;
+    const node2 = (key5, d) => d.size > 0 && d.start && d.end ? `(${key5} (size ${f62(d.size)}) (layers ${quote5(d.start)} ${quote5(d.end)}))` : null;
     setPadChild(pad2, "backdrill", node2("backdrill", slots[0]));
     setPadChild(pad2, "tertiary_drill", node2("tertiary_drill", slots[1]));
   }
-  const pmText = (key4, p) => {
+  const pmText = (key5, p) => {
     if (p.mode === "none") return null;
     const depth2 = p.mode === "counterbore" ? p.depth : 0, angle = p.mode === "countersink" ? Math.round(p.angle * 10) / 10 : 0;
-    return `(${key4} ${p.mode}${p.size > 0 ? ` (size ${f62(p.size)})` : ""}${depth2 > 0 ? ` (depth ${f62(depth2)})` : ""}${angle > 0 ? ` (angle ${f62(angle)})` : ""})`;
+    return `(${key5} ${p.mode}${p.size > 0 ? ` (size ${f62(p.size)})` : ""}${depth2 > 0 ? ` (depth ${f62(depth2)})` : ""}${angle > 0 ? ` (angle ${f62(angle)})` : ""})`;
   };
-  for (const [key4, a, b] of [["front_post_machining", m.pmFront, was.pmFront], ["back_post_machining", m.pmBack, was.pmBack]])
-    if (pmText(key4, a) !== pmText(key4, b) || m.type !== was.type) setPadChild(pad2, key4, pmText(key4, a));
+  for (const [key5, a, b] of [["front_post_machining", m.pmFront, was.pmFront], ["back_post_machining", m.pmBack, was.pmBack]])
+    if (pmText(key5, a) !== pmText(key5, b) || m.type !== was.type) setPadChild(pad2, key5, pmText(key5, a));
 }
 var isList5, kid3, str3, num2, quote5, f62, norm180, rot2, PAD_ORDER, INNER_LAYERS, SIM_ELECTRICAL_TYPE_VERSION, DIE_DELAY_VERSION, TD_DEFAULTS, sameTd, TECH, LAYER_ID, layerId2, PROPS, flipCu, flipName, yes4, CORNERS2, serializeNode, cloneLayer, fileShape, sameNum, padModel;
 var init_pad_model = __esm({
@@ -28471,7 +28471,7 @@ var init_pad_model = __esm({
     init_sexpr();
     init_geom_pcb();
     isList5 = Array.isArray;
-    kid3 = (n3, key4) => n3 ? kid(n3, key4) : null;
+    kid3 = (n3, key5) => n3 ? kid(n3, key5) : null;
     str3 = (v) => v === void 0 || v === null ? "" : String(v);
     num2 = (v, d = 0) => typeof v === "number" ? v : v === void 0 || v === null || v === "" || isNaN(Number(v)) ? d : Number(v);
     quote5 = (s2) => '"' + s2.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"';
@@ -29239,9 +29239,9 @@ var require_pcb_tools = __commonJS({
           ["knockout", "no"]
         ];
       }
-      function tableGrid(origin, cursor, layer4, grid2, gridY) {
+      function tableGrid(origin, cursor, layer4, grid3, gridY) {
         const { size: size22 } = textStyle(layer4);
-        const fs2 = Math.round(size22 * 1e6), g2 = Math.round((grid2 || 0) * 1e6), gy = g2 > 0 && gridY && gridY > 0 ? Math.round(gridY * 1e6) : g2;
+        const fs2 = Math.round(size22 * 1e6), g2 = Math.round((grid3 || 0) * 1e6), gy = g2 > 0 && gridY && gridY > 0 ? Math.round(gridY * 1e6) : g2;
         const rx = Math.round((cursor[0] - origin[0]) * 1e6), ry = Math.round((cursor[1] - origin[1]) * 1e6);
         const cols = Math.max(1, Math.trunc(rx / (fs2 * 15))), rows3 = Math.max(1, Math.trunc(ry / (fs2 * 3)));
         let cw = Math.max(fs2 * 5, Math.trunc(rx / cols)), ch = Math.max(fs2 * 3, Math.trunc(ry / rows3));
@@ -29251,8 +29251,8 @@ var require_pcb_tools = __commonJS({
         }
         return { x: origin[0], y: origin[1], cw: r66(cw / 1e6), ch: r66(ch / 1e6), rows: rows3, cols };
       }
-      function tableNode(origin, cursor, layer4, grid2, gridY) {
-        const L = tableGrid(origin, cursor, layer4, grid2, gridY);
+      function tableNode(origin, cursor, layer4, grid3, gridY) {
+        const L = tableGrid(origin, cursor, layer4, grid3, gridY);
         const w = gfxWidth(layer4);
         const cells2 = ["cells"];
         const just = ["justify", "left"];
@@ -36005,18 +36005,18 @@ var require_pcb_tools = __commonJS({
         if (pathOrCommands.commands) {
           pathOrCommands = pathOrCommands.commands;
         } else if (pathOrCommands instanceof BoundingBox) {
-          var box3 = pathOrCommands;
-          this.moveTo(box3.x1, box3.y1);
-          this.lineTo(box3.x2, box3.y1);
-          this.lineTo(box3.x2, box3.y2);
-          this.lineTo(box3.x1, box3.y2);
+          var box4 = pathOrCommands;
+          this.moveTo(box4.x1, box4.y1);
+          this.lineTo(box4.x2, box4.y1);
+          this.lineTo(box4.x2, box4.y2);
+          this.lineTo(box4.x1, box4.y2);
           this.close();
           return;
         }
         Array.prototype.push.apply(this.commands, pathOrCommands);
       };
       Path.prototype.getBoundingBox = function() {
-        var box3 = new BoundingBox();
+        var box4 = new BoundingBox();
         var startX = 0;
         var startY = 0;
         var prevX = 0;
@@ -36025,22 +36025,22 @@ var require_pcb_tools = __commonJS({
           var cmd = this.commands[i];
           switch (cmd.type) {
             case "M":
-              box3.addPoint(cmd.x, cmd.y);
+              box4.addPoint(cmd.x, cmd.y);
               startX = prevX = cmd.x;
               startY = prevY = cmd.y;
               break;
             case "L":
-              box3.addPoint(cmd.x, cmd.y);
+              box4.addPoint(cmd.x, cmd.y);
               prevX = cmd.x;
               prevY = cmd.y;
               break;
             case "Q":
-              box3.addQuad(prevX, prevY, cmd.x1, cmd.y1, cmd.x, cmd.y);
+              box4.addQuad(prevX, prevY, cmd.x1, cmd.y1, cmd.x, cmd.y);
               prevX = cmd.x;
               prevY = cmd.y;
               break;
             case "C":
-              box3.addBezier(prevX, prevY, cmd.x1, cmd.y1, cmd.x2, cmd.y2, cmd.x, cmd.y);
+              box4.addBezier(prevX, prevY, cmd.x1, cmd.y1, cmd.x2, cmd.y2, cmd.x, cmd.y);
               prevX = cmd.x;
               prevY = cmd.y;
               break;
@@ -36052,10 +36052,10 @@ var require_pcb_tools = __commonJS({
               throw new Error("Unexpected path command " + cmd.type);
           }
         }
-        if (box3.isEmpty()) {
-          box3.addPoint(0, 0);
+        if (box4.isEmpty()) {
+          box4.addPoint(0, 0);
         }
-        return box3;
+        return box4;
       };
       Path.prototype.draw = function(ctx) {
         ctx.beginPath();
@@ -49317,7 +49317,7 @@ var require_pcb_tools = __commonJS({
           for (let i = k0; i < knock.length; i++) if (!knock[i].meta) knock[i].meta = meta22;
         };
         const first = m.copper[0], last4 = m.copper[m.copper.length - 1];
-        const connections = conn || new Connections2(m);
+        const connections2 = conn || new Connections2(m);
         const growOf = (g2) => g2.layer !== layer4 && g2.maskLayer === layer4 ? typeof g2.maskMargin === "number" ? g2.maskMargin : m.settings.maskExpansion : 0;
         const useGeom = (g2) => {
           const grow52 = growOf(g2);
@@ -49363,7 +49363,7 @@ var require_pcb_tools = __commonJS({
               if (shape22.shape === "circle" && !pad22.drill.oval && pad22.drill.w >= shape22.w - 1e-9) continue;
               if (shape22.shape === "oval" && pad22.drill.w >= shape22.w - 1e-9 && pad22.drill.h >= shape22.h - 1e-9) continue;
             }
-            if (pad22.type === "thru_hole" && !flashed2(pad22.removeUnused, pad22.keepEnds, pad22.zoneLayers, layer4, first, last4, pad22.x, pad22.y, Math.max(shape22.w, shape22.h) / 2, connections)) continue;
+            if (pad22.type === "thru_hole" && !flashed2(pad22.removeUnused, pad22.keepEnds, pad22.zoneLayers, layer4, first, last4, pad22.x, pad22.y, Math.max(shape22.w, shape22.h) / 2, connections2)) continue;
           }
           const at32 = out2.length;
           padPrims3(pad22, layer4, m, out2, cu ? opt.widthAdj || 0 : 0);
@@ -49390,7 +49390,7 @@ var require_pcb_tools = __commonJS({
           if (cu) {
             if (!v.layers.includes(layer4)) continue;
             d = v.sizes ? v.sizes.get(layer4) ?? v.size : v.size;
-            if (!flashed2(v.removeUnused, v.keepEnds, v.zoneLayers, layer4, v.layers[0], v.layers[v.layers.length - 1], v.x, v.y, d / 2, connections)) continue;
+            if (!flashed2(v.removeUnused, v.keepEnds, v.zoneLayers, layer4, v.layers[0], v.layers[v.layers.length - 1], v.x, v.y, d / 2, connections2)) continue;
           } else if (mask) {
             const front = isFront2(layer4);
             if (!viaOnMask2(v, front, m, opt)) continue;
@@ -49463,7 +49463,7 @@ var require_pcb_tools = __commonJS({
       function firstEdgeConflict(P7, Q2, clr) {
         const segs2 = [];
         for (const q42 of Q2) for (let j = 0; j < q42.length; j++) segs2.push([q42[j], q42[(j + 1) % q42.length]]);
-        const cell = Math.max(clr * 2, 0.5), grid2 = /* @__PURE__ */ new Map(), big2 = [];
+        const cell = Math.max(clr * 2, 0.5), grid3 = /* @__PURE__ */ new Map(), big2 = [];
         segs2.forEach(([c, e], j) => {
           const x0 = Math.floor((Math.min(c[0], e[0]) - clr) / cell), x1 = Math.floor((Math.max(c[0], e[0]) + clr) / cell), y0 = Math.floor((Math.min(c[1], e[1]) - clr) / cell), y1 = Math.floor((Math.max(c[1], e[1]) + clr) / cell);
           if ((x1 - x0 + 1) * (y1 - y0 + 1) > 4096) {
@@ -49472,9 +49472,9 @@ var require_pcb_tools = __commonJS({
           }
           for (let gx = x0; gx <= x1; gx++) for (let gy = y0; gy <= y1; gy++) {
             const k = gx + "," + gy;
-            const l = grid2.get(k);
+            const l = grid3.get(k);
             if (l) l.push(j);
-            else grid2.set(k, [j]);
+            else grid3.set(k, [j]);
           }
         });
         for (const poly of P7) for (let i = 0; i < poly.length; i++) {
@@ -49482,7 +49482,7 @@ var require_pcb_tools = __commonJS({
           const cand = new Set(big2);
           const x0 = Math.floor(Math.min(a[0], b[0]) / cell), x1 = Math.floor(Math.max(a[0], b[0]) / cell), y0 = Math.floor(Math.min(a[1], b[1]) / cell), y1 = Math.floor(Math.max(a[1], b[1]) / cell);
           if ((x1 - x0 + 1) * (y1 - y0 + 1) > 4096) segs2.forEach((_, j) => cand.add(j));
-          else for (let gx = x0; gx <= x1; gx++) for (let gy = y0; gy <= y1; gy++) for (const j of grid2.get(gx + "," + gy) || []) cand.add(j);
+          else for (let gx = x0; gx <= x1; gx++) for (let gy = y0; gy <= y1; gy++) for (const j of grid3.get(gx + "," + gy) || []) cand.add(j);
           for (const j of [...cand].sort((x, y) => x - y)) {
             const [c, e] = segs2[j];
             const d = segSegDist(a, b, c, e);
@@ -50284,9 +50284,9 @@ var require_pcb_tools = __commonJS({
           const layers = it.kind === "via" ? viaLayers(it.node, copper) : /* @__PURE__ */ new Set([layerOf2(it.node)]);
           const sz = it.kind === "via" ? K23.kid(it.node, "size") : null, r = it.kind === "via" ? (sz ? K23.num(sz[1], 0.8) : 0.8) / 2 : widthOf3(it.node, 0.25) / 2;
           const P7 = it.kind === "arc" && pt5(it.node, "mid") ? e.concat([pt5(it.node, "mid")]) : e;
-          const box3 = it.bbox && it.kind === "arc" ? [it.bbox[0] - r, it.bbox[1] - r, it.bbox[2] + r, it.bbox[3] + r] : [Math.min(...P7.map((q52) => q52[0])) - r, Math.min(...P7.map((q52) => q52[1])) - r, Math.max(...P7.map((q52) => q52[0])) + r, Math.max(...P7.map((q52) => q52[1])) + r];
+          const box4 = it.bbox && it.kind === "arc" ? [it.bbox[0] - r, it.bbox[1] - r, it.bbox[2] + r, it.bbox[3] + r] : [Math.min(...P7.map((q52) => q52[0])) - r, Math.min(...P7.map((q52) => q52[1])) - r, Math.max(...P7.map((q52) => q52[0])) + r, Math.max(...P7.map((q52) => q52[1])) + r];
           byId2.set(it.id, items.length);
-          items.push({ it, ends: e, layers, net: ((r5) => r5.name || String(r5.code))(netOf3(it.node)), box: box3 });
+          items.push({ it, ends: e, layers, net: ((r5) => r5.name || String(r5.code))(netOf3(it.node)), box: box4 });
         }
         const touch2 = (A2, B3) => {
           if (A2.net !== B3.net) return false;
@@ -50714,12 +50714,12 @@ var require_pcb_tools = __commonJS({
       var cls2 = (k) => k === "point" ? "p" : k === "vertex" ? "v" : "b";
       var matches3 = (m, t) => m === "handle" || cls2(m) === cls2(t);
       var weight3 = (k) => k === "point" || k === "vertex" ? 0.5 : 1;
-      function features2(axis, box3, courtyard, points2, s2, target2, outline, vertices) {
+      function features2(axis, box4, courtyard, points2, s2, target2, outline, vertices) {
         const out2 = [], o = axis === 0 ? 1 : 0;
-        if (box3) {
-          const lo = box3[o], hi = box3[o + 2];
-          if (s2.edges) out2.push({ v: box3[axis], kind: "edge", lo, hi, target: target2 }, { v: box3[axis + 2], kind: "edge", lo, hi, target: target2 });
-          if (s2.centers) out2.push({ v: (box3[axis] + box3[axis + 2]) / 2, kind: "center", lo, hi, target: target2 });
+        if (box4) {
+          const lo = box4[o], hi = box4[o + 2];
+          if (s2.edges) out2.push({ v: box4[axis], kind: "edge", lo, hi, target: target2 }, { v: box4[axis + 2], kind: "edge", lo, hi, target: target2 });
+          if (s2.centers) out2.push({ v: (box4[axis] + box4[axis + 2]) / 2, kind: "center", lo, hi, target: target2 });
         }
         if (!outline && courtyard && s2.courtyard) {
           const lo = courtyard[o], hi = courtyard[o + 2];
@@ -51476,7 +51476,7 @@ var require_pcb_tools = __commonJS({
       function flipGeneratedTable(node2, cx) {
         const D2 = K23.drillModel;
         const TM = K23.tableModel;
-        const box3 = () => {
+        const box4 = () => {
           let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
           const cells2 = K23.kid(node2, "cells");
           for (const c of cells2 ? K23.kids(cells2, "table_cell") : []) for (const key32 of ["start", "end"]) {
@@ -51490,7 +51490,7 @@ var require_pcb_tools = __commonJS({
           }
           return [x0, y0, x1, y1];
         };
-        const before = box3();
+        const before = box4();
         const T2 = TM.tableInfo(node2);
         const cn = K23.kid(node2, "cells");
         if (cn && T2.cols > 0) {
@@ -51507,7 +51507,7 @@ var require_pcb_tools = __commonJS({
         }
         flipLayerKid(node2);
         if (isFinite(before[0])) {
-          const after22 = box3();
+          const after22 = box4();
           K23.shiftTable(node2, r66(2 * cx - before[2] - after22[0]), r66(before[1] - after22[1]));
         }
         D2.flipGeneratedHeader(node2);
@@ -51902,13 +51902,13 @@ var require_pcb_tools = __commonJS({
         if (!A2) return [];
         const all2 = alignItems(doc2, ids);
         const isLocked32 = (id) => !!(opts2 && opts2.locked && opts2.locked.has(id));
-        const items = all2.filter((it) => !isLocked32(it.id)), locked2 = all2.filter((it) => isLocked32(it.id));
+        const items = all2.filter((it) => !isLocked32(it.id)), locked3 = all2.filter((it) => isLocked32(it.id));
         if (!items.length) return [];
         const byEdge = (p, q42) => A2.sort(p.bbox) - A2.sort(q42.bbox);
         items.sort(byEdge);
-        locked2.sort(byEdge);
+        locked3.sort(byEdge);
         const underOf = (list) => cursor ? list.find((it) => cursor[0] >= it.bbox[0] && cursor[0] <= it.bbox[2] && cursor[1] >= it.bbox[1] && cursor[1] <= it.bbox[3]) : void 0;
-        const target2 = locked2.length ? underOf(locked2) || locked2[0] : underOf(items) || items[0];
+        const target2 = locked3.length ? underOf(locked3) || locked3[0] : underOf(items) || items[0];
         const t = A2.target(target2.bbox);
         const out2 = [];
         for (const it of items) {
@@ -56050,19 +56050,19 @@ ${key32}`);
         const near7 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) <= tol;
         const cell = Math.max(tol * 4, 0.05);
         const key32 = (p, dx = 0, dy = 0) => Math.floor(p[0] / cell) + dx + ":" + (Math.floor(p[1] / cell) + dy);
-        const grid2 = /* @__PURE__ */ new Map();
+        const grid3 = /* @__PURE__ */ new Map();
         paths2.forEach((p, i) => {
           for (const e of [p[0], p[p.length - 1]]) {
             const k = key32(e);
-            const a = grid2.get(k);
+            const a = grid3.get(k);
             if (a) a.push(i);
-            else grid2.set(k, [i]);
+            else grid3.set(k, [i]);
           }
         });
         const findNext = (p) => {
           let best = null, bd = Infinity;
           for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
-            const arr4 = grid2.get(key32(p, dx, dy));
+            const arr4 = grid3.get(key32(p, dx, dy));
             if (!arr4) continue;
             for (const i of arr4) {
               if (used[i]) continue;
@@ -59744,7 +59744,7 @@ ${key32}`);
         const i = s2.indexOf("/");
         return i < 0 ? { dv: NA2, dt: NA2 } : { dv: num72(s2.slice(0, i)), dt: num72(s2.slice(i + 1)) };
       }
-      var key4 = (s2) => s2.trim().toLowerCase().replace(/[ _]+/g, "_");
+      var key5 = (s2) => s2.trim().toLowerCase().replace(/[ _]+/g, "_");
       var WAVEFORM_SUBPARAMS2 = [
         ["R_fixture", "R_fixture"],
         ["L_fixture", "L_fixture"],
@@ -59766,7 +59766,7 @@ ${key32}`);
           const raw2 = ci >= 0 ? raw0.slice(0, ci) : raw0;
           const kw = /^\s*\[([^\]]+)\]\s*(.*)$/.exec(raw2);
           if (kw) {
-            section = key4(kw[1]);
+            section = key5(kw[1]);
             const arg = kw[2].trim();
             if (section === "comment_char") {
               const c = arg.charAt(0);
@@ -59806,8 +59806,8 @@ ${key32}`);
             comp.pins.push({ number: t[0], signal: t[1], model: t[2], R: col("r_pin"), L: col("l_pin"), C: col("c_pin") });
           } else if (section === "model_selector" && selector) selector.push(t[0]);
           else if (section === "model" && model2) {
-            const k = key4(t[0]);
-            if (k === "model_type") model2.type = key4(t.slice(1).join(" "));
+            const k = key5(t[0]);
+            if (k === "model_type") model2.type = key5(t.slice(1).join(" "));
             else if (k === "c_comp") model2.cComp = tmm2(t.slice(1));
             else if (t.length >= 2) {
               const v = num72(t[1].replace(/^=/, "") || t[2]);
@@ -60083,15 +60083,15 @@ ${key32}`);
             }
           }
         });
-        const grid2 = /* @__PURE__ */ new Map();
+        const grid3 = /* @__PURE__ */ new Map();
         const cell = (x, y) => `${Math.round(x / 0.05)}|${Math.round(y / 0.05)}`;
         tracks.forEach((t, i) => {
           for (const k of [0, 1]) {
             const [x, y] = endXY(t, k);
             const c = cell(x, y);
-            const l = grid2.get(c);
+            const l = grid3.get(c);
             if (l) l.push(ends[i][k]);
-            else grid2.set(c, [ends[i][k]]);
+            else grid3.set(c, [ends[i][k]]);
           }
         });
         tracks.forEach((t, i) => {
@@ -60099,7 +60099,7 @@ ${key32}`);
             const id = ends[i][k];
             const [x, y] = endXY(t, k);
             const cx = Math.round(x / 0.05), cy = Math.round(y / 0.05);
-            for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (const o2 of grid2.get(`${cx + dx}|${cy + dy}`) || []) {
+            for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (const o2 of grid3.get(`${cx + dx}|${cy + dy}`) || []) {
               if (o2 === id) continue;
               const q42 = pts2[o2];
               if (q42.layer === t.layer && Math.hypot(q42.x - x, q42.y - y) < Math.min(t.w / 2, 0.02) + 1e-3) {
@@ -62592,20 +62592,20 @@ ${key32}`);
         let lo = Math.min(-30, ...res.s11_db, ...res.s21_db || []);
         lo = Math.max(-60, Math.floor(lo / 10) * 10);
         const X3 = (hz) => L + (hz - f0) / (f1 - f0) * pw, Y = (db2) => T2 + Math.min(0, Math.max(lo, db2)) / lo * ph;
-        const fg = dark ? "#e6e6e6" : "#202020", grid2 = dark ? "#3a3a3a" : "#dddddd", band22 = dark ? "rgba(90,160,255,0.16)" : "rgba(40,110,220,0.10)";
+        const fg = dark ? "#e6e6e6" : "#202020", grid3 = dark ? "#3a3a3a" : "#dddddd", band22 = dark ? "rgba(90,160,255,0.16)" : "rgba(40,110,220,0.10)";
         const t = text52 || ((s2, x, y, size22, anchor2, fill22) => `<text x="${x}" y="${y}" font-size="${size22}" font-family="sans-serif" text-anchor="${anchor2}" fill="${fill22}">${s2.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</text>`);
         let svg3 = `<svg xmlns="http://www.w3.org/2000/svg" width="${W32}" height="${H3}" viewBox="0 0 ${W32} ${H3}"><rect width="${W32}" height="${H3}" fill="${dark ? "#1b1b1b" : "#ffffff"}"/>`;
         const [b0, b1] = res.summary.band_hz;
         svg3 += `<rect x="${X3(Math.max(b0, f0))}" y="${T2}" width="${Math.max(1, X3(Math.min(b1, f1)) - X3(Math.max(b0, f0)))}" height="${ph}" fill="${band22}"/>`;
         for (let db2 = 0; db2 >= lo; db2 -= 10) {
-          svg3 += `<line x1="${L}" x2="${L + pw}" y1="${Y(db2)}" y2="${Y(db2)}" stroke="${grid2}" stroke-width="1"/>` + t(`${db2}`, L - 8, Y(db2) + 4, 12, "end", fg);
+          svg3 += `<line x1="${L}" x2="${L + pw}" y1="${Y(db2)}" y2="${Y(db2)}" stroke="${grid3}" stroke-width="1"/>` + t(`${db2}`, L - 8, Y(db2) + 4, 12, "end", fg);
         }
         const step = (() => {
           const span = (f1 - f0) / 1e9;
           for (const s2 of [0.05, 0.1, 0.2, 0.25, 0.5, 1, 2, 5]) if (span / s2 <= 8) return s2;
           return 10;
         })();
-        for (let g2 = Math.ceil(f0 / 1e9 / step) * step; g2 <= f1 / 1e9 + 1e-9; g2 += step) svg3 += `<line x1="${X3(g2 * 1e9)}" x2="${X3(g2 * 1e9)}" y1="${T2}" y2="${T2 + ph}" stroke="${grid2}" stroke-width="1"/>` + t(`${Math.round(g2 * 1e3) / 1e3}`, X3(g2 * 1e9), T2 + ph + 18, 12, "middle", fg);
+        for (let g2 = Math.ceil(f0 / 1e9 / step) * step; g2 <= f1 / 1e9 + 1e-9; g2 += step) svg3 += `<line x1="${X3(g2 * 1e9)}" x2="${X3(g2 * 1e9)}" y1="${T2}" y2="${T2 + ph}" stroke="${grid3}" stroke-width="1"/>` + t(`${Math.round(g2 * 1e3) / 1e3}`, X3(g2 * 1e9), T2 + ph + 18, 12, "middle", fg);
         svg3 += `<line x1="${L}" x2="${L + pw}" y1="${Y(-10)}" y2="${Y(-10)}" stroke="#d04040" stroke-width="1" stroke-dasharray="6 4"/>`;
         const path2 = (ys) => ys.map((db2, i) => `${i ? "L" : "M"}${X3(f52[i]).toFixed(1)},${Y(db2).toFixed(1)}`).join("");
         svg3 += `<path d="${path2(res.s11_db)}" fill="none" stroke="${dark ? "#6fb0ff" : "#1f5fc4"}" stroke-width="2"/>`;
@@ -68108,9 +68108,9 @@ ${xref}
           if (!g2 || !t) return dangling2(H3, it, "its view is not drawn", out2, log3, "A balloon");
           const ref = modelOf72(dd, it), rows3 = ref && data.boms[ref.docId] || [], part = str62(it.part);
           const row3 = rows3.find((r) => r.instances.includes(part)) || rows3.find((r) => r.name === part);
-          const box3 = g2.parts[part] || Object.entries(g2.parts).find(([id]) => row3 && row3.instances.some((i) => id === i || id.startsWith(i + ":") || id.startsWith(i + "/")))?.[1];
-          if (!box3) return dangling2(H3, it, `the instance ${part} is not in the view`, out2, log3, "A balloon");
-          const target2 = Array.isArray(it.target) ? toPage22(t, +it.target[0], +it.target[1]) : toPage22(t, (box3[0] + box3[2]) / 2, (box3[1] + box3[3]) / 2);
+          const box4 = g2.parts[part] || Object.entries(g2.parts).find(([id]) => row3 && row3.instances.some((i) => id === i || id.startsWith(i + ":") || id.startsWith(i + "/")))?.[1];
+          if (!box4) return dangling2(H3, it, `the instance ${part} is not in the view`, out2, log3, "A balloon");
+          const target2 = Array.isArray(it.target) ? toPage22(t, +it.target[0], +it.target[1]) : toPage22(t, (box4[0] + box4[2]) / 2, (box4[1] + box4[3]) / 2);
           const R32 = 4, l = Math.hypot(x - target2[0], y - target2[1]) || 1;
           leader2(H3, out2, target2, [x - (x - target2[0]) / l * R32, y - (y - target2[1]) / l * R32], "dot");
           out2.push({ k: "circle", x, y, r: R32, w: 0.25, fill: false, color: H3.INK });
@@ -68293,7 +68293,7 @@ ${xref}
         }
       }
       function boardFacts2(m, info) {
-        const box3 = outlineBox22(m);
+        const box4 = outlineBox22(m);
         const doc2 = boardDoc5(m, info);
         const st3 = stackupOf22(doc2);
         const stackT = st3.reduce((s2, it) => s2 + (it.kind === "silkscreen" || it.kind === "solderpaste" ? 0 : it.subs.reduce((a, b) => a + (b.thickness || 0), 0)), 0);
@@ -68320,9 +68320,9 @@ ${xref}
         }
         const parts = m.footprints.filter((f52) => !f52.boardOnly && f52.ref && !f52.ref.startsWith("#") && f52.pads.length);
         return {
-          box: box3,
-          width: box3 ? box3[2] - box3[0] : 0,
-          height: box3 ? box3[3] - box3[1] : 0,
+          box: box4,
+          width: box4 ? box4[2] - box4[0] : 0,
+          height: box4 ? box4[3] - box4[1] : 0,
           thickness: info.thickness || stackT || genT || 1.6,
           copperLayers: m.copper.length,
           finish: info.finish || "HASL (lead-free) or ENIG",
@@ -68484,9 +68484,9 @@ ${xref}
         else if (r === 270) [dx, dy] = [-dy, dx];
         return [t.cx + dx * t.k, t.cy + dy * t.k];
       }
-      function viewTf22(it, box3) {
+      function viewTf22(it, box4) {
         const area7 = it.type === "detail_view" && Array.isArray(it.area) && it.area.length === 4 ? it.area.slice() : null;
-        const b = area7 ? [Math.min(area7[0], area7[2]), Math.min(area7[1], area7[3]), Math.max(area7[0], area7[2]), Math.max(area7[1], area7[3])] : box3;
+        const b = area7 ? [Math.min(area7[0], area7[2]), Math.min(area7[1], area7[3]), Math.max(area7[0], area7[2]), Math.max(area7[1], area7[3])] : box4;
         return { cx: num102(it.x, 100), cy: num102(it.y, 100), k: Math.max(0.01, num102(it.scale, 1)), bx: b ? (b[0] + b[2]) / 2 : 0, by: b ? (b[1] + b[3]) / 2 : 0, back: it.side === "bottom", rot: num102(it.rotation, 0), area: b && area7 ? b : null };
       }
       function placeItems2(src, t, out2) {
@@ -68696,16 +68696,16 @@ ${xref}
           const a = toPage32(t, t.area[0], t.area[1]), b = toPage32(t, t.area[2], t.area[3]);
           rect22(out2, [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])], 0.35);
         }
-        let box3 = itemsBox3(out2, from) || [t.cx - 10, t.cy - 10, t.cx + 10, t.cy + 10];
+        let box4 = itemsBox3(out2, from) || [t.cx - 10, t.cy - 10, t.cx + 10, t.cy + 10];
         const label2 = strOf2(it.label) || (it.type === "detail_view" ? `DETAIL ${strOf2(it.letter, "?")}` : "");
         const scaleNote = it.showScale !== false ? `SCALE ${scaleText2(t.k)}` : "";
         if (label2 || scaleNote) {
-          const y = box3[3] + 4;
-          if (label2) text7(out2, label2, (box3[0] + box3[2]) / 2, y, 3, "center", "top", INK3, true);
-          if (scaleNote) text7(out2, scaleNote, (box3[0] + box3[2]) / 2, y + (label2 ? 4.4 : 0), 2.2, "center", "top", FAINT3);
-          box3 = [box3[0], box3[1], box3[2], y + (label2 ? 4.4 : 0) + (scaleNote ? 2.6 : 0)];
+          const y = box4[3] + 4;
+          if (label2) text7(out2, label2, (box4[0] + box4[2]) / 2, y, 3, "center", "top", INK3, true);
+          if (scaleNote) text7(out2, scaleNote, (box4[0] + box4[2]) / 2, y + (label2 ? 4.4 : 0), 2.2, "center", "top", FAINT3);
+          box4 = [box4[0], box4[1], box4[2], y + (label2 ? 4.4 : 0) + (scaleNote ? 2.6 : 0)];
         }
-        return { box: box3, facts: { scale: t.k, side: it.side === "bottom" ? "bottom" : "top", preset, ...t.area ? { area: t.area } : {} } };
+        return { box: box4, facts: { scale: t.k, side: it.side === "bottom" ? "bottom" : "top", preset, ...t.area ? { area: t.area } : {} } };
       }
       function drawCallout2(view, det, facts, out2) {
         const t = viewTf22(view, facts.box), a = det.area;
@@ -68831,8 +68831,8 @@ ${xref}
           arrow3(out2, [xr, yb], [0, 1], 1.2, 0.15);
         }
         text7(out2, `${fmt22(total22)} mm`, xr + 2.5, (top2 + yb) / 2, 2.2, "left", "middle");
-        const box3 = [x0, y0, Math.max(xr + 2.5 + textWidth22(`${fmt22(total22)} mm`, 2.2), x0 + textWidth22("SECTION A-A", 3)), yb];
-        return { box: box3, facts: { cut_mm: spans22.reduce((a, s2) => a + s2[1] - s2[0], 0), holes_cut: cuts.length, thickness_mm: +total22.toFixed(4) } };
+        const box4 = [x0, y0, Math.max(xr + 2.5 + textWidth22(`${fmt22(total22)} mm`, 2.2), x0 + textWidth22("SECTION A-A", 3)), yb];
+        return { box: box4, facts: { cut_mm: spans22.reduce((a, s2) => a + s2[1] - s2[0], 0), holes_cut: cuts.length, thickness_mm: +total22.toFixed(4) } };
       }
       function drawCavityTable2(it, doc2, out2) {
         const x = num102(it.x, 20), y = num102(it.y, 20);
@@ -69038,10 +69038,10 @@ ${xref}
         });
         return { box: [x, y, x + w, Math.max(yy, y + 4)], facts: { lines: lines.length } };
       }
-      function anchorPoint2(a, m, box3) {
+      function anchorPoint2(a, m, box4) {
         if ("corner" in a || "edge" in a) {
-          if (!box3) return { p: null, why: "the board has no outline" };
-          const [x0, y0, x1, y1] = box3, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+          if (!box4) return { p: null, why: "the board has no outline" };
+          const [x0, y0, x1, y1] = box4, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
           if ("corner" in a) return { p: a.corner === "top_left" ? [x0, y0] : a.corner === "top_right" ? [x1, y0] : a.corner === "bottom_left" ? [x0, y1] : [x1, y1] };
           return { p: a.edge === "left" ? [x0, cy] : a.edge === "right" ? [x1, cy] : a.edge === "top" ? [cx, y0] : [cx, y1] };
         }
@@ -69118,8 +69118,8 @@ ${xref}
         }
         return { box: itemsBox3(out2, from), facts: { value_mm: +value.toFixed(4), a: anchorText2(it.a), b: anchorText2(it.b) } };
       }
-      function pageToBoard2(view, box3, px, py) {
-        const t = viewTf22(view, box3);
+      function pageToBoard2(view, box4, px, py) {
+        const t = viewTf22(view, box4);
         let dx = (px - t.cx) / t.k, dy = (py - t.cy) / t.k;
         const r = (t.rot % 360 + 360) % 360;
         if (r === 90) [dx, dy] = [-dy, dx];
@@ -69128,19 +69128,19 @@ ${xref}
         if (t.back) dx = -dx;
         return [t.bx + dx, t.by + dy];
       }
-      function boardToPage2(view, box3, x, y) {
-        return toPage32(viewTf22(view, box3), x, y);
+      function boardToPage2(view, box4, x, y) {
+        return toPage32(viewTf22(view, box4), x, y);
       }
       function anchorsOf2(m) {
         const out2 = [];
-        const box3 = outlineBox22(m);
-        if (box3) {
+        const box4 = outlineBox22(m);
+        if (box4) {
           for (const c of ["top_left", "top_right", "bottom_left", "bottom_right"]) {
-            const p = anchorPoint2({ corner: c }, m, box3).p;
+            const p = anchorPoint2({ corner: c }, m, box4).p;
             out2.push({ anchor: { corner: c }, x: p[0], y: p[1] });
           }
           for (const e of ["left", "right", "top", "bottom"]) {
-            const p = anchorPoint2({ edge: e }, m, box3).p;
+            const p = anchorPoint2({ edge: e }, m, box4).p;
             out2.push({ anchor: { edge: e }, x: p[0], y: p[1] });
           }
         }
@@ -70072,8 +70072,8 @@ ${xref}
         const conns = connectorsOf2(d);
         const byId2 = new Map(conns.map((c) => [c.id, c]));
         const connectors = conns.map((c) => {
-          const box3 = connectorBox2(c);
-          return { id: c.id, box: box3, kind: c.kind, rows: c.kind === "splice" ? [] : pinList2(c).map((pin, i) => ({ pin, y: box3[1] + HEAD_H2 + (i + 0.5) * ROW_H3 })) };
+          const box4 = connectorBox2(c);
+          return { id: c.id, box: box4, kind: c.kind, rows: c.kind === "splice" ? [] : pinList2(c).map((pin, i) => ({ pin, y: box4[1] + HEAD_H2 + (i + 0.5) * ROW_H3 })) };
         });
         const lanes = /* @__PURE__ */ new Map();
         for (const w of wiresOf2(d)) {
@@ -81304,7 +81304,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         addHatch(z22, layer4, fill22, rings) {
           const h3 = z22.hatch;
           const thickness = Math.max(h3.thickness, z22.minThickness + 1e-3);
-          const grid2 = thickness + h3.gap;
+          const grid3 = thickness + h3.gap;
           let maxError = this.maxError;
           const orient = h3.orientation;
           const rotP = (a, deg3) => a.map((p) => p.map((q42) => {
@@ -81334,13 +81334,13 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           }
           const off2 = h3.offsets.get(layer4) || this.rules.hatchOffsets && this.rules.hatchOffsets[layer4] || [0, 0];
           const mod = (a, b) => a - b * Math.trunc(a / b);
-          const x0 = bb.x0 - mod(bb.x0, grid2) - grid2, y0 = bb.y0 - mod(bb.y0, grid2) - grid2;
+          const x0 = bb.x0 - mod(bb.x0, grid3) - grid3, y0 = bb.y0 - mod(bb.y0, grid3) - grid3;
           const holes = [];
-          for (let xx = x0; xx <= bb.x1; xx += grid2) for (let yy = y0; yy <= bb.y1; yy += grid2) {
+          for (let xx = x0; xx <= bb.x1; xx += grid3) for (let yy = y0; yy <= bb.y1; yy += grid3) {
             holes.push(shape2(holeBase.map((p) => {
               let x = p[0] + xx, y = p[1] + yy;
               if (orient) [x, y] = rot3(x, y, orient);
-              return [x + mod(off2[0], grid2), y + mod(off2[1], grid2)];
+              return [x + mod(off2[0], grid3), y + mod(off2[1], grid3)];
             })));
           }
           let deflatedThickness = h3.thickness - z22.minThickness;
@@ -81703,7 +81703,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         const samples = [];
         if (minDist <= 0 || minDist > 0.5) return samples;
         const gridN = Math.max(3, Math.ceil(Math.SQRT2 / minDist)), cell = 1 / gridN;
-        const grid2 = new Int32Array(gridN * gridN).fill(-1);
+        const grid3 = new Int32Array(gridN * gridN).fill(-1);
         const active = [];
         const cellOf = (p) => {
           let gx2 = Math.floor(p[0] / cell), gy2 = Math.floor(p[1] / cell);
@@ -81723,7 +81723,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         p0[1] = rng.uniform();
         const [gx, gy] = cellOf(p0);
         samples.push(p0);
-        grid2[gy * gridN + gx] = 0;
+        grid3[gy * gridN + gx] = 0;
         active.push(0);
         while (active.length) {
           const idx = rng.uniformInt(active.length - 1);
@@ -81741,13 +81741,13 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
               const ny = ((cy + dy) % gridN + gridN) % gridN;
               for (let dx = -2; dx <= 2 && !close; dx++) {
                 const nx = ((cx + dx) % gridN + gridN) % gridN;
-                const n22 = grid2[ny * gridN + nx];
+                const n22 = grid3[ny * gridN + nx];
                 if (n22 >= 0 && tor(samples[n22][0] - c[0], samples[n22][1] - c[1]) < minDist * minDist) close = true;
               }
             }
             if (close) continue;
             samples.push(c);
-            grid2[cy * gridN + cx] = samples.length - 1;
+            grid3[cy * gridN + cx] = samples.length - 1;
             active.push(samples.length - 1);
             accepted = true;
             break;
@@ -83032,9 +83032,9 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         if (!d || !POLY_TOOLS.has(d.shape) || d.pending) return;
         S8.draw = null;
         ctx.requestRender();
-        const locked2 = [];
-        for (const p of d.pts) pushPt(locked2, p);
-        if (locked2.length < 3) return;
+        const locked3 = [];
+        for (const p of d.pts) pushPt(locked3, p);
+        if (locked3.length < 3) return;
         d.pts = polyOutline(d);
         if (d.template && d.zoneMode) {
           if (d.pts.length < 3) return;
@@ -84768,13 +84768,13 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         if (iStart < 0) iStart = n22;
         if (iEndS < 0) iEndS = ns22 - 1;
         if (iEndO < 0) iEndO = no - 1;
-        let box3 = null;
+        let box4 = null;
         const ext = (p) => {
-          box3 = box3 ? [Math.min(box3[0], p[0]), Math.min(box3[1], p[1]), Math.max(box3[2], p[0]), Math.max(box3[3], p[1])] : [p[0], p[1], p[0], p[1]];
+          box4 = box4 ? [Math.min(box4[0], p[0]), Math.min(box4[1], p[1]), Math.max(box4[2], p[0]), Math.max(box4[3], p[1])] : [p[0], p[1], p[0], p[1]];
         };
         for (let i = iStart; i <= iEndS; i++) ext(self2[i]);
         for (let i = iStart; i <= iEndO; i++) ext(other[i]);
-        const bb = box3;
+        const bb = box4;
         return bb ? [bb[0] - w, bb[1] - w, bb[2] + w, bb[3] + w] : null;
       }
       var inBox3 = (b, p) => p[0] >= b[0] - PEPS && p[0] <= b[2] + PEPS && p[1] >= b[1] - PEPS && p[1] <= b[3] + PEPS;
@@ -85243,26 +85243,26 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         const Wd = routerWorld(doc2);
         const tracks = /* @__PURE__ */ new Map(), vias2 = /* @__PURE__ */ new Map(), solids = [];
         const CELL = 2.5;
-        const grid2 = /* @__PURE__ */ new Map();
+        const grid3 = /* @__PURE__ */ new Map();
         let maxW = 0;
         const gadd = (o, b) => {
           for (let gx = Math.floor(b[0] / CELL); gx <= Math.floor(b[2] / CELL); gx++) for (let gy = Math.floor(b[1] / CELL); gy <= Math.floor(b[3] / CELL); gy++) {
             const k = gx + "," + gy;
-            let l = grid2.get(k);
-            if (!l) grid2.set(k, l = []);
+            let l = grid3.get(k);
+            if (!l) grid3.set(k, l = []);
             l.push(o);
           }
         };
         for (const c of Wd.conds) {
-          const locked2 = c.item && isLocked3(c.item.node);
-          if (c.kind === "segment" && !locked2) {
+          const locked3 = c.item && isLocked3(c.item.node);
+          if (c.kind === "segment" && !locked3) {
             const o2 = { kind: "track", id: c.id, a: c.shape.a, b: c.shape.b, w: c.width, layer: Array.from(c.layers)[0], net: c.net, item: c.item };
             tracks.set(c.id, o2);
             gadd(o2, c.bbox);
             maxW = Math.max(maxW, c.width);
             continue;
           }
-          if (c.kind === "arc" && !locked2) {
+          if (c.kind === "arc" && !locked3) {
             const a = pt5(c.item.node, "start"), b = pt5(c.item.node, "end");
             if (a && b) {
               const o2 = { kind: "track", id: c.id, a, b, w: c.width, layer: Array.from(c.layers)[0], net: c.net, item: c.item, arc: c.shape };
@@ -85272,7 +85272,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
               continue;
             }
           }
-          if (c.kind === "via" && !locked2 && shoveVias) {
+          if (c.kind === "via" && !locked3 && shoveVias) {
             const o2 = { kind: "via", id: c.id, at: [c.shape.x, c.shape.y], r: c.shape.r, drill: c.drill, layers: c.layers, net: c.net, item: c.item };
             vias2.set(c.id, o2);
             gadd(o2, c.bbox);
@@ -85298,7 +85298,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           solids.push(o);
           gadd(o, e.bbox);
         }
-        const w = { doc: doc2, tracks, vias: vias2, solids, grid: grid2, CELL, maxW, s: s2 };
+        const w = { doc: doc2, tracks, vias: vias2, solids, grid: grid3, CELL, maxW, s: s2 };
         S8.shoveDoc = doc2;
         if (bc2) bc2[key32] = w;
         else S8.sworld = { doc: doc2, ver: S8.docVer, key: key32, w };
@@ -85307,9 +85307,9 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       function solidClr(s2, net, o, layer4) {
         return routeClearance(s2, net, { kind: o.ckind === "hole" ? "hole" : o.ckind === "keepout" ? "keepout" : o.ckind === "edge" ? "edge" : o.ckind, net: o.net, id: o.id, src: o.src }, layer4, S8.shoveDoc || null);
       }
-      function shoveNear(SW, st3, box3, grow52, fn) {
+      function shoveNear(SW, st3, box4, grow52, fn) {
         const C32 = SW.CELL, seen = /* @__PURE__ */ new Set();
-        for (let gx = Math.floor((box3[0] - grow52) / C32); gx <= Math.floor((box3[2] + grow52) / C32); gx++) for (let gy = Math.floor((box3[1] - grow52) / C32); gy <= Math.floor((box3[3] + grow52) / C32); gy++) {
+        for (let gx = Math.floor((box4[0] - grow52) / C32); gx <= Math.floor((box4[2] + grow52) / C32); gx++) for (let gy = Math.floor((box4[1] - grow52) / C32); gy <= Math.floor((box4[3] + grow52) / C32); gy++) {
           const l = SW.grid.get(gx + "," + gy);
           if (!l) continue;
           for (const o of l) {
@@ -85372,8 +85372,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         const grow52 = (L.w || 0) / 2 + SW.maxW + 2;
         segs2.forEach(([a, b], i) => {
           const probe2 = { t: "seg", a, b };
-          const box3 = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
-          shoveNear(SW, st3, box3, grow52, (o) => consider(o, probe2, i * 1e4, L.w / 2, L.layer));
+          const box4 = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
+          shoveNear(SW, st3, box4, grow52, (o) => consider(o, probe2, i * 1e4, L.w / 2, L.layer));
         });
         if (L.via) {
           const v = L.via;
@@ -85654,15 +85654,15 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         }
         if (!area7) return;
         const A2 = area7;
-        let box3 = [A2[0] - maxW, A2[1] - maxW, A2[2] + maxW, A2[3] + maxW];
+        let box4 = [A2[0] - maxW, A2[1] - maxW, A2[2] + maxW, A2[3] + maxW];
         const V = S8.viewArea;
         if (V) {
-          const x0 = Math.max(box3[0], V[0]), y0 = Math.max(box3[1], V[1]), x1 = Math.min(box3[2], V[2]), y1 = Math.min(box3[3], V[3]);
-          box3 = x0 < x1 && y0 < y1 ? [x0, y0, x1, y1] : [0, 0, 0, 0];
+          const x0 = Math.max(box4[0], V[0]), y0 = Math.max(box4[1], V[1]), x1 = Math.min(box4[2], V[2]), y1 = Math.min(box4[3], V[3]);
+          box4 = x0 < x1 && y0 < y1 ? [x0, y0, x1, y1] : [0, 0, 0, 0];
         }
         const low = rs.effort === 0, passes = low ? 1 : 2;
         const smart = !!rs.smart_pads && (rs.corner_mode === 0 || rs.corner_mode === 1);
-        const check22 = (path2, v1, v2, bypass) => areaAllows(box3, path2, v1, v2, bypass);
+        const check22 = (path2, v1, v2, bypass) => areaAllows(box4, path2, v1, v2, bypass);
         for (let pass = 0; pass < passes; pass++) {
           queue3.reverse();
           for (const L of queue3) {
@@ -86784,8 +86784,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         return Math.abs(s2) / 2;
       };
       function viaSnapPoint(ctx, mm10, shift32) {
-        const grid2 = ctx.snapOn && ctx.snap ? ctx.snap(mm10.slice()) : mm10.slice();
-        if (shift32 || !ctx.doc) return grid2;
+        const grid3 = ctx.snapOn && ctx.snap ? ctx.snap(mm10.slice()) : mm10.slice();
+        if (shift32 || !ctx.doc) return grid3;
         const v = placedVia(ctx), doc2 = ctx.doc;
         const track = viaSnapTrack(doc2, mm10, v.diameter, v.layers);
         if (track) return alignToSegment(ctx, mm10, pt5(track.node, "start"), pt5(track.node, "end"));
@@ -86801,7 +86801,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
             })() : K23.ptsOf(n22);
             const c = pt5(n22, "center"), e = pt5(n22, "end");
             const area7 = sh.kind === "gr_circle" && c && e ? Math.PI * ((e[0] - c[0]) ** 2 + (e[1] - c[1]) ** 2) : outline ? polyArea7(outline) : 0;
-            return Math.PI * (v.diameter / 2) ** 2 * 4 > area7 && pos2 ? [r66(pos2[0]), r66(pos2[1])] : grid2;
+            return Math.PI * (v.diameter / 2) ** 2 * 4 > area7 && pos2 ? [r66(pos2[0]), r66(pos2[1])] : grid3;
           }
           if (sh.kind === "gr_line") return alignToSegment(ctx, mm10, pt5(n22, "start"), pt5(n22, "end"));
           if (sh.kind === "gr_arc") {
@@ -86818,11 +86818,11 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
                 bs = [a, b];
               }
             }
-            return bs ? alignToSegment(ctx, mm10, bs[0], bs[1]) : pos2 || grid2;
+            return bs ? alignToSegment(ctx, mm10, bs[0], bs[1]) : pos2 || grid3;
           }
-          return pos2 ? [r66(pos2[0]), r66(pos2[1])] : grid2;
+          return pos2 ? [r66(pos2[0]), r66(pos2[1])] : grid3;
         }
-        return grid2;
+        return grid3;
       }
       function viaZoneNets(ctx, p, layers) {
         const doc2 = ctx.doc, visible = new Set(otherCopperLayers(ctx, ""));
@@ -89693,7 +89693,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         }
         return out2;
       }
-      function viaStackNode(st3, members, uuid2, locked2) {
+      function viaStackNode(st3, members, uuid2, locked3) {
         const yn3 = (b) => b ? "yes" : "no", xy3 = (p) => `(xy ${fmtG32(p[0])} ${fmtG32(p[1])})`;
         const props2 = [
           `(capped ${yn3(st3.capped)})`,
@@ -89709,7 +89709,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
           `(via_drill ${fmtG32(st3.viaDrill)})`,
           `(via_size ${fmtG32(st3.viaSize)})`
         ];
-        return K23.parse(`(generated (uuid ${sexprQ(uuid2 || K23.newUuid())}) (type ${VIA_STACK_TYPE}) (name ${sexprQ(VIA_STACK_NAME)}) (layer ${sexprQ(st3.start)})${locked2 ? " (locked yes)" : ""} ${props2.join(" ")} (members ${members.slice().sort().map(sexprQ).join(" ")}))`);
+        return K23.parse(`(generated (uuid ${sexprQ(uuid2 || K23.newUuid())}) (type ${VIA_STACK_TYPE}) (name ${sexprQ(VIA_STACK_NAME)}) (layer ${sexprQ(st3.start)})${locked3 ? " (locked yes)" : ""} ${props2.join(" ")} (members ${members.slice().sort().map(sexprQ).join(" ")}))`);
       }
       var isViaStack = (it) => !!it && it.kind === "generated" && K23.str((K23.kid(it.node, "type") || [])[1]) === VIA_STACK_TYPE;
       function viaStackInfo(doc2, node2) {
@@ -90213,8 +90213,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
             st3.hops = h3;
           }
           if (!(st3.net.code > 0 || st3.net.name) && isSpanValid(c.doc, st3.start, st3.end)) st3.net = findNetAtPosition(c.doc, st3.origin, layerRange(c.doc, st3.start, st3.end));
-          const locked2 = !!K23.kid(cur2.node, "locked") && K23.str(K23.kid(cur2.node, "locked")[1]) !== "no";
-          const node2 = viaStackNode(st3, groupMembers2(cur2.node), K23.str((K23.kid(cur2.node, "uuid") || [])[1]) || cur2.id, locked2);
+          const locked3 = !!K23.kid(cur2.node, "locked") && K23.str(K23.kid(cur2.node, "locked")[1]) !== "no";
+          const node2 = viaStackNode(st3, groupMembers2(cur2.node), K23.str((K23.kid(cur2.node, "uuid") || [])[1]) || cur2.id, locked3);
           c.commit(regenerateChanges(c, cur2, st3, node2), VIA_STACK_EDIT);
           c.requestRender();
         });
@@ -91616,20 +91616,20 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       var touch = (a, b, slop) => !(b[0] > a[2] + slop || b[2] < a[0] - slop || b[1] > a[3] + slop || b[3] < a[1] - slop);
       var centre2 = (a, b) => [(Math.max(a[0], b[0]) + Math.min(a[2], b[2])) / 2, (Math.max(a[1], b[1]) + Math.min(a[3], b[3])) / 2];
       function elementGrid(els) {
-        const G42 = 2, grid2 = /* @__PURE__ */ new Map();
+        const G42 = 2, grid3 = /* @__PURE__ */ new Map();
         const cell = (v) => Math.floor(v / G42);
         els.forEach((e, i) => {
           if (!isFinite(e.bbox[0])) return;
           for (let gx = cell(e.bbox[0]); gx <= cell(e.bbox[2]); gx++) for (let gy = cell(e.bbox[1]); gy <= cell(e.bbox[3]); gy++) {
             const k = gx + "," + gy;
-            const l = grid2.get(k);
+            const l = grid3.get(k);
             if (l) l.push(i);
-            else grid2.set(k, [i]);
+            else grid3.set(k, [i]);
           }
         });
         return (b, slop) => {
           const got = /* @__PURE__ */ new Set();
-          for (let gx = cell(b[0] - slop); gx <= cell(b[2] + slop); gx++) for (let gy = cell(b[1] - slop); gy <= cell(b[3] + slop); gy++) for (const i of grid2.get(gx + "," + gy) || []) got.add(i);
+          for (let gx = cell(b[0] - slop); gx <= cell(b[2] + slop); gx++) for (let gy = cell(b[1] - slop); gy <= cell(b[3] + slop); gy++) for (const i of grid3.get(gx + "," + gy) || []) got.add(i);
           return [...got].sort((x, y) => x - y).map((i) => els[i]);
         };
       }
@@ -92356,8 +92356,8 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
             const n22 = o.length;
             if (n22 < 4) break;
             const cell = 1e6;
-            const grid2 = /* @__PURE__ */ new Map();
-            const box3 = (i) => {
+            const grid3 = /* @__PURE__ */ new Map();
+            const box4 = (i) => {
               const a = o[i], b = o[(i + 1) % n22];
               return [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
             };
@@ -92366,22 +92366,22 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
               for (let gx = Math.floor(bx[0] / cell); gx <= Math.floor(bx[2] / cell); gx++) for (let gy = Math.floor(bx[1] / cell); gy <= Math.floor(bx[3] / cell); gy++) out2.push(gx + "," + gy);
               return out2;
             };
-            for (let i = 0; i < n22; i++) for (const k of cells2(box3(i))) {
-              let l = grid2.get(k);
-              if (!l) grid2.set(k, l = []);
+            for (let i = 0; i < n22; i++) for (const k of cells2(box4(i))) {
+              let l = grid3.get(k);
+              if (!l) grid3.set(k, l = []);
               l.push(i);
             }
             let segA = -1, segB = -1;
             for (let i = 0; i < n22 && segA < 0; i++) {
               const a = o[i], b = o[(i + 1) % n22];
               const seg2 = [a, b];
-              const bi = box3(i);
+              const bi = box4(i);
               const seen = /* @__PURE__ */ new Set();
-              for (const k of cells2(bi)) for (const j of grid2.get(k) || []) {
+              for (const k of cells2(bi)) for (const j of grid3.get(k) || []) {
                 if (segA >= 0 || seen.has(j)) continue;
                 seen.add(j);
                 if (j === i || j === (i + 1) % n22 || j === (i + n22 - 1) % n22) continue;
-                const bj = box3(j);
+                const bj = box4(j);
                 if (bj[0] > bi[2] || bj[2] < bi[0] || bj[1] > bi[3] || bj[3] < bi[1]) continue;
                 const oa = o[j], ob = o[(j + 1) % n22];
                 if (oa[0] === a[0] && oa[1] === a[1] && ob[0] === b[0] && ob[1] === b[1] || oa[0] === b[0] && oa[1] === b[1] && ob[0] === a[0] && ob[1] === a[1]) continue;
@@ -94009,7 +94009,7 @@ Press <esc> to cancel all; double-click to finish`;
         const out2 = /* @__PURE__ */ new Map();
         const cand = conds2.filter((c) => c.kind === "via" || c.kind === "pad" && c.pad.type === "thru_hole");
         if (!cand.length) return out2;
-        const grid2 = boxGrid(conds2.filter((c) => c.kind !== "zone"), (c) => c.bbox);
+        const grid3 = boxGrid(conds2.filter((c) => c.kind !== "zone"), (c) => c.bbox);
         for (const c of cand) {
           const node2 = c.kind === "pad" ? c.pad.node : c.item.node;
           const startEnd = flag6(node2, "start_end_only"), remove = flag6(node2, "remove_unused_layers");
@@ -94028,7 +94028,7 @@ Press <esc> to cancel all; double-click to finish`;
             if (ends.includes(layer4) && keepEnds) continue;
             if (!startEnd) {
               if (forced.has(layer4)) continue;
-              if (c.net && grid2.query(c.bbox, EPS22).some((o) => {
+              if (c.net && grid3.query(c.bbox, EPS22).some((o) => {
                 if (o === c || o.net !== c.net || !o.layers.has(layer4)) return false;
                 if (o.kind !== "via" && !(o.kind === "pad" && o.pad.type === "thru_hole")) return shapeGap(o.shape, c.shape) <= EPS22;
                 const mine = holeOf(c), theirs = conditionallyFlashed(o, layer4, copper) ? holeOf(o) : o.shape;
@@ -94112,7 +94112,7 @@ Press <esc> to cancel all; double-click to finish`;
         const holes = boardHoles42(doc2);
         const min0 = typeof s2.minHoleToHole === "number" ? s2.minHoleToHole : MORE_DEFAULTS.minHoleToHole;
         const seen = /* @__PURE__ */ new Set();
-        const box3 = (h3) => shapeBBox(holeShape(h3));
+        const box4 = (h3) => shapeBBox(holeShape(h3));
         const ri = (h3) => ({ kind: h3.kind, node: h3.kind === "pad" ? h3.pad.node : doc2.items.get(h3.id).node, layer: "" });
         const test = (a, b) => {
           if (a.kind === "via" && b.kind === "via") {
@@ -94135,7 +94135,7 @@ Press <esc> to cancel all; double-click to finish`;
           }
         };
         const reach = Math.max(min0, worstRule, 0.01);
-        const boxes = holes.map(box3);
+        const boxes = holes.map(box4);
         const order = holes.map((_, i) => i).sort((a, b) => boxes[a][0] - boxes[b][0]);
         const rank22 = new Int32Array(holes.length);
         order.forEach((h3, k) => {
@@ -94177,19 +94177,19 @@ Press <esc> to cancel all; double-click to finish`;
         const unfl = unflashedLayers(conds2, doc2.copper && doc2.copper.length ? doc2.copper : ["F.Cu", "B.Cu"]);
         const holes = boardHoles42(doc2);
         const reach = Math.max(min0, worstRule, 0.01);
-        const G42 = 2, grid2 = /* @__PURE__ */ new Map();
+        const G42 = 2, grid3 = /* @__PURE__ */ new Map();
         const cell = (v) => Math.floor(v / G42);
         conds2.forEach((c, i) => {
           for (let gx = cell(c.bbox[0]); gx <= cell(c.bbox[2]); gx++) for (let gy = cell(c.bbox[1]); gy <= cell(c.bbox[3]); gy++) {
             const k = gx + "," + gy;
-            const l = grid2.get(k);
+            const l = grid3.get(k);
             if (l) l.push(i);
-            else grid2.set(k, [i]);
+            else grid3.set(k, [i]);
           }
         });
         const near7 = (b) => {
           const got = /* @__PURE__ */ new Set();
-          for (let gx = cell(b[0] - reach); gx <= cell(b[2] + reach); gx++) for (let gy = cell(b[1] - reach); gy <= cell(b[3] + reach); gy++) for (const i of grid2.get(gx + "," + gy) || []) got.add(i);
+          for (let gx = cell(b[0] - reach); gx <= cell(b[2] + reach); gx++) for (let gy = cell(b[1] - reach); gy <= cell(b[3] + reach); gy++) for (const i of grid3.get(gx + "," + gy) || []) got.add(i);
           return [...got].sort((a, b2) => a - b2).map((i) => conds2[i]);
         };
         const seen = /* @__PURE__ */ new Set();
@@ -94607,8 +94607,8 @@ Press <esc> to cancel all; double-click to finish`;
         const SHAPE2 = /^(gr|fp)_(line|rect|circle|arc|poly|curve|ellipse|ellipse_arc|text_box)$/;
         const take22 = (g2, id2, tf2) => {
           const kind = String(g2[0]);
-          const box3 = /_text_box$/.test(kind);
-          if (box3) {
+          const box4 = /_text_box$/.test(kind);
+          if (box4) {
             const b = K23.kid(g2, "border");
             if (!b || !/^(yes|true)$/.test(K23.str(b[1]))) return;
           } else {
@@ -95835,7 +95835,7 @@ Press <esc> to cancel all; double-click to finish`;
         const sevOf2 = (code) => s2.severities[code] || defSev(code);
         const items = physicalItems(doc2);
         const copper = doc2.copper && doc2.copper.length ? doc2.copper : ["F.Cu", "B.Cu"];
-        const grid2 = boxGrid(items, (p) => p.box, 2);
+        const grid3 = boxGrid(items, (p) => p.box, 2);
         const checked = /* @__PURE__ */ new Map();
         const done2 = /* @__PURE__ */ new Set();
         const report22 = (code, A2, B3, layer4, pos2, text52, sev3, extra2) => {
@@ -95852,7 +95852,7 @@ Press <esc> to cancel all; double-click to finish`;
         for (const A2 of items) {
           for (const layer4 of A2.layers) {
             const aShapes = A2.shapes(layer4);
-            for (const B3 of grid2.query(A2.box, maxPhys)) {
+            for (const B3 of grid3.query(A2.box, maxPhys)) {
               if (B3 === A2 || !B3.tree.has(layer4)) continue;
               if (!userMax && !A2.barcode && !B3.barcode) continue;
               const key32 = A2.kiid < B3.kiid ? A2.kiid + "|" + B3.kiid : B3.kiid + "|" + A2.kiid;
@@ -96783,8 +96783,8 @@ Press <esc> to cancel all; double-click to finish`;
             return;
           }
           if (!items.length) return;
-          const e = items[0], box3 = e.shape === "circle" ? [e.center[0] - e.radius, e.center[1] - e.radius, e.center[0] + e.radius, e.center[1] + e.radius] : e.shape === "arc" ? [e.center[0] - e.radius, e.center[1] - e.radius, e.center[0] + e.radius, e.center[1] + e.radius] : boxOfPts(e.shape === "poly" ? e.pts : [e.start, e.end], 0);
-          e.parent = newParent(id, K23.uuidOf(node2) || "", inflateBox(box3, Math.round(w * IU42) / 2));
+          const e = items[0], box4 = e.shape === "circle" ? [e.center[0] - e.radius, e.center[1] - e.radius, e.center[0] + e.radius, e.center[1] + e.radius] : e.shape === "arc" ? [e.center[0] - e.radius, e.center[1] - e.radius, e.center[0] + e.radius, e.center[1] + e.radius] : boxOfPts(e.shape === "poly" ? e.pts : [e.start, e.end], 0);
+          e.parent = newParent(id, K23.uuidOf(node2) || "", inflateBox(box4, Math.round(w * IU42) / 2));
           out2.push(e);
         };
         for (const it of doc2.items.values()) {
@@ -97083,7 +97083,7 @@ Press <esc> to cancel all; double-click to finish`;
           const mid2 = [Math.trunc((p.a1[0] + p.a2[0]) / 2), Math.trunc((p.a1[1] + p.a2[1]) / 2)];
           if (!this.outline.contains(mid2, 100)) return false;
           if (layer4 !== "Edge.Cuts") {
-            const box3 = [Math.min(p.a1[0], p.a2[0]), Math.min(p.a1[1], p.a2[1]), Math.max(p.a1[0], p.a2[0]), Math.max(p.a1[1], p.a2[1])];
+            const box4 = [Math.min(p.a1[0], p.a2[0]), Math.min(p.a1[1], p.a2[1]), Math.max(p.a1[0], p.a2[0]), Math.max(p.a1[1], p.a2[1])];
             const segDist10 = (a, b, q42) => {
               const ab = sub22(b, a), L = sq(ab);
               let t = L ? dot22(sub22(q42, a), ab) / L : 0;
@@ -97091,7 +97091,7 @@ Press <esc> to cancel all; double-click to finish`;
               return norm22(sub22(q42, add32(a, mul22(ab, t))));
             };
             for (const t of tracks) {
-              if (t.box[0] > box3[2] || t.box[2] < box3[0] || t.box[1] > box3[3] || t.box[3] < box3[1]) continue;
+              if (t.box[0] > box4[2] || t.box[2] < box4[0] || t.box[1] > box4[3] || t.box[3] < box4[1]) continue;
               if (segSeg2(p.a1, p.a2, t.a, t.b) || collinearOverlap(p.a1, p.a2, t.a, t.b)) return false;
               if (!ignore.includes(t.parent) && (segDist10(t.a, t.b, rI(p.a1)) + 100 < t.hw || segDist10(t.a, t.b, rI(p.a2)) + 100 < t.hw)) return false;
             }
@@ -97466,7 +97466,7 @@ Press <esc> to cancel all; double-click to finish`;
         const nets2 = [...codeOf2.entries()].sort((a, b) => a[1] - b[1]).map(([name, code]) => ({ name, code }));
         let pkey2 = 0;
         const parents = /* @__PURE__ */ new Map();
-        const newParent = (id, kiid, box3) => ({ key: pkey2++, id, kiid, ri: null, box: box3 });
+        const newParent = (id, kiid, box4) => ({ key: pkey2++, id, kiid, ri: null, box: box4 });
         const g2 = new Graph();
         g2.edges = edgeItems(doc2, newParent);
         g2.outline = boardOutline2(doc2, g2.edges);
@@ -98183,18 +98183,18 @@ Press <esc> to cancel all; double-click to finish`;
         for (const list of by.values()) {
           if (list.length < 2) continue;
           const B3 = 2;
-          const grid2 = /* @__PURE__ */ new Map();
+          const grid3 = /* @__PURE__ */ new Map();
           list.forEach((c, i) => {
             const b = c.bbox;
             for (let y = Math.floor(b[1] / B3); y <= Math.floor(b[3] / B3); y++) for (let x = Math.floor(b[0] / B3); x <= Math.floor(b[2] / B3); x++) {
               const k = x + "," + y;
-              const l = grid2.get(k);
+              const l = grid3.get(k);
               if (l) l.push(i);
-              else grid2.set(k, [i]);
+              else grid3.set(k, [i]);
             }
           });
           const seen = /* @__PURE__ */ new Set();
-          for (const cell of grid2.values()) for (let u = 0; u < cell.length; u++) for (let v = u + 1; v < cell.length; v++) {
+          for (const cell of grid3.values()) for (let u = 0; u < cell.length; u++) for (let v = u + 1; v < cell.length; v++) {
             const i = cell[u], j = cell[v];
             const key32 = i * list.length + j;
             if (seen.has(key32)) continue;
@@ -98981,35 +98981,35 @@ Press <esc> to cancel all; double-click to finish`;
         return indexObstacles(out2);
       }
       function indexObstacles(out2) {
-        const CELL = 2.5, grid2 = /* @__PURE__ */ new Map();
+        const CELL = 2.5, grid3 = /* @__PURE__ */ new Map();
         let maxClr = 0;
         out2.forEach((ob, i) => {
           maxClr = Math.max(maxClr, ob.clr);
           const b = ob.bbox;
           for (let gx = Math.floor((b[0] - ob.clr) / CELL); gx <= Math.floor((b[2] + ob.clr) / CELL); gx++) for (let gy = Math.floor((b[1] - ob.clr) / CELL); gy <= Math.floor((b[3] + ob.clr) / CELL); gy++) {
             const key32 = gx + "," + gy;
-            let l = grid2.get(key32);
-            if (!l) grid2.set(key32, l = []);
+            let l = grid3.get(key32);
+            if (!l) grid3.set(key32, l = []);
             l.push(i);
           }
         });
-        return { list: out2, grid: grid2, CELL, maxClr, stamp: new Uint32Array(out2.length), tick: 0 };
+        return { list: out2, grid: grid3, CELL, maxClr, stamp: new Uint32Array(out2.length), tick: 0 };
       }
-      function obstaclesNear(O22, box3, r, fn) {
+      function obstaclesNear(O22, box4, r, fn) {
         const C32 = O22.CELL;
         O22.tick++;
         if (O22.tick > 4e9) {
           O22.stamp.fill(0);
           O22.tick = 1;
         }
-        for (let gx = Math.floor((box3[0] - r) / C32); gx <= Math.floor((box3[2] + r) / C32); gx++) for (let gy = Math.floor((box3[1] - r) / C32); gy <= Math.floor((box3[3] + r) / C32); gy++) {
+        for (let gx = Math.floor((box4[0] - r) / C32); gx <= Math.floor((box4[2] + r) / C32); gx++) for (let gy = Math.floor((box4[1] - r) / C32); gy <= Math.floor((box4[3] + r) / C32); gy++) {
           const l = O22.grid.get(gx + "," + gy);
           if (!l) continue;
           for (const i of l) {
             if (O22.stamp[i] === O22.tick) continue;
             O22.stamp[i] = O22.tick;
             const ob = O22.list[i];
-            if (!boxesTouch(box3, ob.bbox, r + ob.clr)) continue;
+            if (!boxesTouch(box4, ob.bbox, r + ob.clr)) continue;
             if (fn(ob)) return ob;
           }
         }
@@ -99021,15 +99021,15 @@ Press <esc> to cancel all; double-click to finish`;
         return shapeGap(sh, ob.shape) < ob.clr - ROUTE_EPS;
       }
       function segHit(O22, a, b, r) {
-        const box3 = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
-        return obstaclesNear(O22, box3, r, (ob) => obstacleHit(ob, a, b, r));
+        const box4 = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
+        return obstaclesNear(O22, box4, r, (ob) => obstacleHit(ob, a, b, r));
       }
       function pathHits(O22, pts2, r) {
         const out2 = /* @__PURE__ */ new Set();
         const segs2 = pts2.length === 1 ? [[pts2[0], pts2[0]]] : pts2.slice(0, -1).map((p, i) => [p, pts2[i + 1]]);
         for (const [a, b] of segs2) {
-          const box3 = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
-          obstaclesNear(O22, box3, r, (ob) => {
+          const box4 = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
+          obstaclesNear(O22, box4, r, (ob) => {
             if (!out2.has(ob) && obstacleHit(ob, a, b, r)) out2.add(ob);
             return false;
           });
@@ -101319,14 +101319,14 @@ Press <esc> to cancel all; double-click to finish`;
           const cl = pairClearance(w, src, c, layer4);
           return d === 0 || d < cl;
         };
-        const box3 = grow32(bboxOf32(pts2), w.maxClear);
+        const box4 = grow32(bboxOf32(pts2), w.maxClear);
         const cands = [];
-        for (const t of w.tracks) if (t.layer === layer4 && boxHit(t.box, box3)) cands.push(t);
-        for (const z22 of w.tdZones) if (z22.layer === layer4 && !m.removed.has(z22.id) && boxHit(z22.box, box3)) cands.push(z22);
-        for (const g2 of w.gfx) if (g2.layer === layer4 && boxHit(g2.box, box3)) cands.push(g2);
-        for (const a of w.padVia.query(box3, 0)) if (a.layers.has(layer4)) cands.push(a);
+        for (const t of w.tracks) if (t.layer === layer4 && boxHit(t.box, box4)) cands.push(t);
+        for (const z22 of w.tdZones) if (z22.layer === layer4 && !m.removed.has(z22.id) && boxHit(z22.box, box4)) cands.push(z22);
+        for (const g2 of w.gfx) if (g2.layer === layer4 && boxHit(g2.box, box4)) cands.push(g2);
+        for (const a of w.padVia.query(box4, 0)) if (a.layers.has(layer4)) cands.push(a);
         for (const c of cands) if (collides2(c)) return true;
-        for (const z22 of m.created) if (z22.layer === layer4 && boxHit(z22.box, box3) && collides2(z22)) return true;
+        for (const z22 of m.created) if (z22.layer === layer4 && boxHit(z22.box, box4) && collides2(z22)) return true;
         return false;
       }
       function computeAnchorPoints(w, prm, layer4, a, pos2, pts2) {
@@ -102239,9 +102239,9 @@ Press <esc> to cancel all; double-click to finish`;
       };
       var stageCopy = (o) => ({ ref: o.ref, currentMatch: o.currentMatch, matches: o.matches.slice(), locked: new Map(o.locked), refIndex: o.refIndex });
       var emptyReason = () => ({ reference: "", candidate: "", reason: "" });
-      function baseNetMapping(locked2) {
+      function baseNetMapping(locked3) {
         const m = /* @__PURE__ */ new Map();
-        for (const [tgt, ref] of locked2) for (let i = 0; i < ref.pins.length && i < tgt.pins.length; i++) m.set(ref.pins[i].net, tgt.pins[i].net);
+        for (const [tgt, ref] of locked3) for (let i = 0; i < ref.pins.length && i < tgt.pins.length; i++) m.set(ref.pins[i].net, tgt.pins[i].net);
         return m;
       }
       var shownNet = (fp, net) => fp.netName ? fp.netName(net) : net;
@@ -103149,8 +103149,8 @@ Press <esc> to cancel all; double-click to finish`;
               if (!isConnected2(a.side.doc, it.node) || it.kind === "zone") add7(it);
             }
             if (a.fromSelection) {
-              const box3 = bboxOfPts2(outline0(a.zone));
-              const inside7 = (it) => this.layersIntersect(a.zone, it.node) && !!it.bbox && boxContains(box3, it.bbox);
+              const box4 = bboxOfPts2(outline0(a.zone));
+              const inside7 = (it) => this.layersIntersect(a.zone, it.node) && !!it.bbox && boxContains(box4, it.bbox);
               for (const it of this.doc.items.values()) {
                 if (it.kind === "zone" && !isRuleArea3(it.node) && inside7(it)) add7(it);
                 else if (DRAWING(it.kind) && !isConnected2(this.doc, it.node) && !this.parentGroupOf(it.id) && inside7(it)) add7(it);
@@ -103756,7 +103756,7 @@ ${formatComponentList(target2.components)}`);
               if (rz) reproduced.add(rz.id);
             }
           }
-          const locked2 = (it) => isLockedNode(it.node) || !!(this.parentGroupOf(it.id) && isLockedNode(this.parentGroupOf(it.id).node));
+          const locked3 = (it) => isLockedNode(it.node) || !!(this.parentGroupOf(it.id) && isLockedNode(this.parentGroupOf(it.id).node));
           if (opts2.copyRouting) {
             const refc = /* @__PURE__ */ new Set(), targc = /* @__PURE__ */ new Set();
             for (const [rf, tf2] of cd.matching) {
@@ -103802,9 +103802,9 @@ ${formatComponentList(target2.components)}`);
               if (ref.designBlockItems.includes(it)) continue;
               const net = netName22(this.doc, it.node);
               if (target2.group && !tGroupMembers.has(it.id)) {
-                if (this.parentGroupOf(it.id) || locked2(it) || !net || !targetChannelNets.has(net)) continue;
+                if (this.parentGroupOf(it.id) || locked3(it) || !net || !targetChannelNets.has(net)) continue;
               }
-              if (locked2(it) && !opts2.includeLockedItems) continue;
+              if (locked3(it) && !opts2.includeLockedItems) continue;
               if ((opts2.connectedRoutingOnly || scans) && !targc.has(net)) continue;
               if (st3.status(it.id)) continue;
               if (!this.layerSetContains(target2.zone, itemLayer(it.node))) continue;
@@ -103888,7 +103888,7 @@ ${formatComponentList(target2.components)}`);
             const skipLayer = ref.sourceType === "design_block" && target2.sourceType === "group";
             for (const it of tgt) {
               if (ref.designBlockItems.includes(it)) continue;
-              if (locked2(it) && !opts2.includeLockedItems) continue;
+              if (locked3(it) && !opts2.includeLockedItems) continue;
               if (st3.status(it.id)) continue;
               if (it.kind === "zone") {
                 if (skipLayer || itemLayers(this.doc, it.node).every((l) => this.layerSetContains(target2.zone, l))) {
@@ -103928,7 +103928,7 @@ ${formatComponentList(target2.components)}`);
               const rl2 = itemLayer(rf.node);
               if (!this.layerSetContains(ref.zone, rl2) || !this.layerSetContains(target2.zone, rl2)) continue;
               if (ref.sourceType !== "design_block" && !this.linkedChannelGroup(ref) && !footprintCollides(rf, refPoly)) continue;
-              if (locked2(tf2) && !opts2.includeLockedItems) continue;
+              if (locked3(tf2) && !opts2.includeLockedItems) continue;
               const n22 = st3.modify(tf2.id);
               placeLike(this.doc, n22, rf.node, rot5, disp);
               cd.affected.add(tf2.id);
@@ -104249,13 +104249,13 @@ ${formatComponentList(target2.components)}`);
           if (!items.length) return { ok: false, error: "the design block's board layout is empty" };
           const comps = items.filter((it) => it.kind === "footprint");
           const netless = !comps.length && items.some((it) => isConnected2(bdoc, it.node));
-          const box3 = (its) => buildRAOutlineLoose(its.map((it) => it.bbox).filter(Boolean));
-          const dz = placementAreaNode(box3(items));
+          const box4 = (its) => buildRAOutlineLoose(its.map((it) => it.bbox).filter(Boolean));
+          const dz = placementAreaNode(box4(items));
           setZoneName(dz, kidStr32(group.node, "lib_id"));
           const dbRA = this.area({ sourceType: "design_block", generateEnabled: true, designBlockItems: items, components: comps, zone: dz, center: centreOf22(outline0(dz)), side });
           const members = membersOf(group.node).map((id) => this.doc.items.get(id)).filter(Boolean);
           if (!members.length) return { ok: false, error: "the group has no items" };
-          const tz = placementAreaNode(box3(members));
+          const tz = placementAreaNode(box4(members));
           setZoneName(tz, K23.str(group.node[1]) || "(unnamed group)");
           const destRA = this.area({ sourceType: "group", components: members.filter((m) => m.kind === "footprint"), group: group.node, groupId: group.id, zone: tz, center: centreOf22(outline0(tz)) });
           const opts2 = { ...DEFAULT_REPEAT_OPTIONS };
@@ -104590,9 +104590,9 @@ ${formatComponentList(target2.components)}`);
       function boardGuideTarget(it) {
         if (SKIP_KINDS.has(it.kind)) return null;
         if (it.kind === "footprint") {
-          const box3 = footprintBox(it);
-          if (!box3) return null;
-          return { id: it.id, box: box3, courtyard: courtyardBox(it), points: padsOf(it).map((p) => [p.x, p.y]) };
+          const box4 = footprintBox(it);
+          if (!box4) return null;
+          return { id: it.id, box: box4, courtyard: courtyardBox(it), points: padsOf(it).map((p) => [p.x, p.y]) };
         }
         if (it.kind === "via") {
           const a = K23.kid(it.node, "at");
@@ -104635,21 +104635,21 @@ ${formatComponentList(target2.components)}`);
         return out2;
       }
       function boardGuideMoving(doc2, ids, offset) {
-        let box3 = null, cy = null;
+        let box4 = null, cy = null;
         const points2 = [], vertices = [];
         for (const id of ids) {
           const it = doc2.items.get(id);
           if (!it) continue;
           const t = boardGuideTarget(it) || (it.bbox ? { id, box: it.bbox } : null);
           if (!t) continue;
-          box3 = mergeBox3(box3, t.box);
+          box4 = mergeBox3(box4, t.box);
           if (t.courtyard) cy = mergeBox3(cy, t.courtyard);
           for (const p of t.points || []) points2.push([p[0] - offset[0], p[1] - offset[1]]);
           for (const p of t.vertices || []) vertices.push([p[0] - offset[0], p[1] - offset[1]]);
         }
-        if (!box3) return null;
+        if (!box4) return null;
         const sh = (b) => [b[0] - offset[0], b[1] - offset[1], b[2] - offset[0], b[3] - offset[1]];
-        return { box: sh(box3), courtyard: cy ? sh(cy) : null, points: points2, vertices };
+        return { box: sh(box4), courtyard: cy ? sh(cy) : null, points: points2, vertices };
       }
       function smartMoveFrame(ctx, m, mm10, snapped, held3, mods2, lock) {
         const s2 = pcbSmartGuideSettings();
@@ -106509,15 +106509,15 @@ ${formatComponentList(target2.components)}`);
         }
         return b ? [toIU42([b[0], b[1]]), toIU42([b[2], b[3]])] : [[0, 0], [0, 0]];
       }
-      function boundariesFor(doc2, src, box3) {
+      function boundariesFor(doc2, src, box4) {
         const hidden22 = hiddenLayers(), out2 = [];
         if (hidden22 && hidden22.has(src.layer)) return out2;
         const hiddenObj = root8.CollabEditor && root8.CollabEditor.objectHidden;
         for (const it of doc2.items.values()) {
           if (it.id === src.id || hiddenObj && hiddenObj(it)) continue;
-          if (box3 && it.bbox) {
+          if (box4 && it.bbox) {
             const b = toIU42([it.bbox[0], it.bbox[1]]), e = toIU42([it.bbox[2], it.bbox[3]]);
-            if (e[0] < box3[0][0] || b[0] > box3[1][0] || e[1] < box3[0][1] || b[1] > box3[1][1]) continue;
+            if (e[0] < box4[0][0] || b[0] > box4[1][0] || e[1] < box4[0][1] || b[1] > box4[1][1]) continue;
           }
           for (const sh of itemShapes(it)) {
             const l = sh.layer || (() => {
@@ -106561,15 +106561,15 @@ ${formatComponentList(target2.components)}`);
         const src = hoveredSource(doc2, mm10, slop, op);
         if (!src) return { source: null, result: null, lit: [] };
         const p = toIU42(mm10);
-        let box3 = null;
+        let box4 = null;
         if (op.tool === "extendgraphic") {
           const w = worldBox(doc2);
           const sb = graphicBox(src);
           const ray = [[Math.min(w[0][0], sb[0][0]), Math.min(w[0][1], sb[0][1])], [Math.max(w[1][0], sb[1][0]), Math.max(w[1][1], sb[1][1])]];
-          box3 = extendQueryBounds(src, p, ray);
-          if (!box3) return { source: src.id, result: emptyResult(src.locked ? "locked" : "degenerate"), lit: [src.id] };
-        } else box3 = graphicBox(src);
-        const bounds = boundariesFor(doc2, src, box3);
+          box4 = extendQueryBounds(src, p, ray);
+          if (!box4) return { source: src.id, result: emptyResult(src.locked ? "locked" : "degenerate"), lit: [src.id] };
+        } else box4 = graphicBox(src);
+        const bounds = boundariesFor(doc2, src, box4);
         const result = op.tool === "extendgraphic" ? planExtend(src, p, bounds) : planTrim(src, p, bounds);
         const lit = [src.id];
         if (result.refusal === "none") for (const k of result.boundaries) {
@@ -110702,8 +110702,8 @@ ${formatComponentList(target2.components)}`);
               continue;
             }
             if (v.kind !== "POINT_PAIR" || this.rigidMembers.has(id)) continue;
-            const locked2 = constraintItemIsLocked(v.item);
-            for (const px of [v.startX, v.endX]) if (px >= 0 && (locked2 || !referencedDim.has(px))) {
+            const locked3 = constraintItemIsLocked(v.item);
+            for (const px of [v.startX, v.endX]) if (px >= 0 && (locked3 || !referencedDim.has(px))) {
               fixed2.add(px);
               fixed2.add(px + 1);
             }
@@ -114440,10 +114440,10 @@ ${formatComponentList(target2.components)}`);
         for (const c of routerWorld(doc2).conds) {
           if (!condMoved(c) || gone.has(c.id)) continue;
           if (c.kind === "pad" && isFreePad(c.pad)) continue;
-          const box3 = c.bbox;
+          const box4 = c.bbox;
           for (const layer4 of c.layers) {
             const O22 = routeObstacles(doc2, s2, c.net, layer4, null);
-            obstaclesNear(O22, box3, 0, (ob) => {
+            obstaclesNear(O22, box4, 0, (ob) => {
               if (ob.src !== c && !(ob.src && condMoved(ob.src)) && !movedIds.has(ob.id) && !gone.has(ob.id) && ob.kind !== "keepout" && shapeGap(c.shape, ob.shape) < ob.clr - ROUTE_EPS) hits22.add(ob);
               return false;
             });
@@ -115690,12 +115690,12 @@ ${formatComponentList(target2.components)}`);
       }
       function spreadStepDistance(ctx, inc) {
         bind(ctx);
-        const grid2 = Math.round((ctx.gridPitch || 0) * IU7);
-        if (grid2 <= 0) return true;
+        const grid3 = Math.round((ctx.gridPitch || 0) * IU7);
+        if (grid3 <= 0) return true;
         let dist8 = Math.round(Number(S8.rs.spread_tracks_distance) || 0);
-        const rem = dist8 % grid2;
-        if (inc) dist8 += grid2 - rem + grid2;
-        else dist8 -= rem + grid2;
+        const rem = dist8 % grid3;
+        if (inc) dist8 += grid3 - rem + grid3;
+        else dist8 -= rem + grid3;
         if (dist8 < 0) dist8 = 0;
         setRouterSettings({ spread_tracks_distance: dist8 });
         if (SP && !SP.picking && ctx.cursor) spreadMove(ctx, ctx.snapOn ? ctx.snap(ctx.cursor.slice()) : ctx.cursor.slice());
@@ -117304,9 +117304,9 @@ ${formatComponentList(target2.components)}`);
           c.globalAlpha = 0.85;
           c.strokeStyle = color2(layer4);
           c.lineWidth = Math.max(drawWidth(layer4), 1.5 * px);
-          const box3 = () => [Math.min(d.start[0], d.cur[0]), Math.min(d.start[1], d.cur[1]), Math.abs(d.cur[0] - d.start[0]), Math.abs(d.cur[1] - d.start[1])];
+          const box4 = () => [Math.min(d.start[0], d.cur[0]), Math.min(d.start[1], d.cur[1]), Math.abs(d.cur[0] - d.start[0]), Math.abs(d.cur[1] - d.start[1])];
           if (d.shape === "gline") line4(c, d.start, d.cur);
-          else if (d.shape === "grect" || d.shape === "gtextbox") c.strokeRect(...box3());
+          else if (d.shape === "grect" || d.shape === "gtextbox") c.strokeRect(...box4());
           else if (d.shape === "table") {
             const L = tableGrid(d.start, d.cur, layer4, ctx.gridPitch || 0, ctx.gridPitchY), w = L.cols * L.cw, h3 = L.rows * L.ch;
             c.strokeRect(L.x, L.y, w, h3);
@@ -117484,10 +117484,10 @@ ${formatComponentList(target2.components)}`);
         const P7 = [[0, 0], [W32, 0], [0, H3], [W32, H3]].map(([x, y]) => [m.a * x + m.c * y + m.e, m.b * x + m.d * y + m.f]);
         return [Math.min(...P7.map((p) => p[0])), Math.min(...P7.map((p) => p[1])), Math.max(...P7.map((p) => p[0])), Math.max(...P7.map((p) => p[1]))];
       }
-      function clipLineToBox(a, b, box3, half2 = false) {
+      function clipLineToBox(a, b, box4, half2 = false) {
         const d = [b[0] - a[0], b[1] - a[1]];
         let t0 = half2 ? 0 : -Infinity, t1 = Infinity;
-        for (const [p, q42] of [[-d[0], a[0] - box3[0]], [d[0], box3[2] - a[0]], [-d[1], a[1] - box3[1]], [d[1], box3[3] - a[1]]]) {
+        for (const [p, q42] of [[-d[0], a[0] - box4[0]], [d[0], box4[2] - a[0]], [-d[1], a[1] - box4[1]], [d[1], box4[3] - a[1]]]) {
           if (Math.abs(p) < 1e-15) {
             if (q42 < 0) return null;
             continue;
@@ -117512,8 +117512,8 @@ ${formatComponentList(target2.components)}`);
           if (hasActiveConstruction()) clearConstruction();
           return;
         }
-        const box3 = viewportMm(c);
-        if (!box3) return;
+        const box4 = viewportMm(c);
+        if (!box4) return;
         const sl = snapLineState(), snapSeg = snapLineSegment();
         const collinear3 = (a, b) => {
           if (!snapSeg) return false;
@@ -117530,7 +117530,7 @@ ${formatComponentList(target2.components)}`);
           const d = e.d;
           c.lineWidth = e.w * cpx;
           if (d.t === "line" || d.t === "half" || d.t === "seg") {
-            const seg2 = d.t === "seg" ? [d.a, d.b] : clipLineToBox(d.a, d.b, box3, d.t === "half");
+            const seg2 = d.t === "seg" ? [d.a, d.b] : clipLineToBox(d.a, d.b, box4, d.t === "half");
             if (seg2 && !collinear3(seg2[0], seg2[1])) {
               c.beginPath();
               c.moveTo(seg2[0][0], seg2[0][1]);
@@ -117558,7 +117558,7 @@ ${formatComponentList(target2.components)}`);
         if (S8.move && sl.origin && sl.dirs.length) {
           const o = sl.origin, hi = adjustColor(anchorColor(), 0.2, 1);
           sl.dirs.forEach((dir2, i) => {
-            const seg2 = clipLineToBox(o, [o[0] + dir2[0], o[1] + dir2[1]], box3);
+            const seg2 = clipLineToBox(o, [o[0] + dir2[0], o[1] + dir2[1]], box4);
             if (!seg2) return;
             c.strokeStyle = sl.active === i ? hi : anchorColor();
             c.lineWidth = cpx;
@@ -117581,10 +117581,10 @@ ${formatComponentList(target2.components)}`);
           c.strokeStyle = adjustColor(auxItemsColor(), 0, 0.4);
           c.lineWidth = cpx;
           c.beginPath();
-          c.moveTo(box3[0], aux[1]);
-          c.lineTo(box3[2], aux[1]);
-          c.moveTo(aux[0], box3[1]);
-          c.lineTo(aux[0], box3[3]);
+          c.moveTo(box4[0], aux[1]);
+          c.lineTo(box4[2], aux[1]);
+          c.moveTo(aux[0], box4[1]);
+          c.lineTo(aux[0], box4[3]);
           c.stroke();
         }
         c.restore();
@@ -119496,18 +119496,18 @@ ${formatComponentList(target2.components)}`);
         const outline = (q42) => builtinOutline(q42) || (custom ? custom(q42) : null);
         const mine = outline(p);
         if (!mine) return handled ? fast : null;
-        const box3 = bboxOfPolys(mine);
+        const box4 = bboxOfPolys(mine);
         const overlapping = sameNum2.filter((q42) => {
           const o = outline(q42);
-          return !!o && boxHit3(bboxOfPolys(o), box3);
+          return !!o && boxHit3(bboxOfPolys(o), box4);
         });
         let covers3 = false, holeCuts = false;
         for (const q42 of overlapping) {
-          if (boxIn(bboxOfPolys(outline(q42)), box3)) covers3 = true;
+          if (boxIn(bboxOfPolys(outline(q42)), box4)) covers3 = true;
           const h3 = holeSlot(q42);
           if (h3) {
             const hb = [Math.min(h3.a[0], h3.b[0]) - h3.r, Math.min(h3.a[1], h3.b[1]) - h3.r, Math.max(h3.a[0], h3.b[0]) + h3.r, Math.max(h3.a[1], h3.b[1]) + h3.r];
-            if (boxHit3(hb, box3)) holeCuts = true;
+            if (boxHit3(hb, box4)) holeCuts = true;
           }
         }
         const hasMin = !!c && c.min != null && c.min > 0, hasMax = !!c && c.max != null;
@@ -121558,8 +121558,8 @@ ${formatComponentList(target2.components)}`);
                   return;
                 }
                 chosen = i;
-                const box3 = row3.parentElement;
-                if (box3) for (const r of Array.from(box3.children)) r.style.background = r === row3 ? "var(--sel, rgba(80,140,255,.25))" : "";
+                const box4 = row3.parentElement;
+                if (box4) for (const r of Array.from(box4.children)) r.style.background = r === row3 ? "var(--sel, rgba(80,140,255,.25))" : "";
               }
             },
             { k: "delete", label: "Delete", type: "button" }
@@ -122382,8 +122382,8 @@ ${formatComponentList(target2.components)}`);
         const tl = [b[0], b[1]], tr = [b[2], b[1]], br = [b[2], b[3]], bl2 = [b[0], b[3]];
         return [{ key: "g0", p: tl, lines: [tr] }, { key: "g1", p: tr, lines: [br] }, { key: "g2", p: br, lines: [bl2] }, { key: "g3", p: bl2, lines: [tl] }, { key: "gc", p: [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2] }];
       }
-      function groupEditNodes(origs, box3, key32, p, inflation = 0) {
-        const out2 = /* @__PURE__ */ new Map(), oc = [(box3[0] + box3[2]) / 2, (box3[1] + box3[3]) / 2];
+      function groupEditNodes(origs, box4, key32, p, inflation = 0) {
+        const out2 = /* @__PURE__ */ new Map(), oc = [(box4[0] + box4[2]) / 2, (box4[1] + box4[3]) / 2];
         if (inflation) p = { g0: [p[0] + inflation, p[1] + inflation], g1: [p[0] - inflation, p[1] + inflation], g2: [p[0] - inflation, p[1] - inflation], g3: [p[0] + inflation, p[1] - inflation] }[key32] || p;
         if (key32 === "gc") {
           const dx = p[0] - oc[0], dy = p[1] - oc[1];
@@ -122394,7 +122394,7 @@ ${formatComponentList(target2.components)}`);
           }
           return out2;
         }
-        let [L, T2, R32, B3] = box3;
+        let [L, T2, R32, B3] = box4;
         ({
           g0: () => {
             L = Math.min(p[0], R32 - RECT_MIN);
@@ -122413,7 +122413,7 @@ ${formatComponentList(target2.components)}`);
             B3 = Math.max(p[1], T2 + RECT_MIN);
           }
         })[key32]?.();
-        const sx = (R32 - L) / (box3[2] - box3[0]), sy = (B3 - T2) / (box3[3] - box3[1]);
+        const sx = (R32 - L) / (box4[2] - box4[0]), sy = (B3 - T2) / (box4[3] - box4[1]);
         const scale22 = Math.max((sx + sy) / 2, 0.01);
         for (const [id, n22] of origs) {
           const m = clone7(n22);
@@ -122842,8 +122842,8 @@ ${formatComponentList(target2.components)}`);
         if (fill22 && fill22[1] === "yes") fill22.splice(1, 1);
         return node2;
       }
-      function editPointNode(orig, kind, key32, p, raw2, grid2, opts2) {
-        if (kind === "dimension") return dimEditNode(orig, key32, p, raw2 || p, grid2 || null);
+      function editPointNode(orig, kind, key32, p, raw2, grid3, opts2) {
+        if (kind === "dimension") return dimEditNode(orig, key32, p, raw2 || p, grid3 || null);
         if (ELLIPSE_KINDS.has(kind)) return ellipseEditNode(clone7(orig), key32, p);
         if (kind === "pad") return padEditNode(orig, key32, p);
         if (kind === "image") {
@@ -122871,7 +122871,7 @@ ${formatComponentList(target2.components)}`);
             xs[i][2] = r66(p[1]);
           } else {
             const j = (i + 1) % nn;
-            const [a, b] = polyEdgeDrag(loc.pts, i, raw2 || p, !!(opts2 && opts2.ctrl), grid2 && opts2 && opts2.gridPitch ? opts2.gridPitch : 0, grid2 && opts2 && opts2.gridPitchY ? opts2.gridPitchY : 0);
+            const [a, b] = polyEdgeDrag(loc.pts, i, raw2 || p, !!(opts2 && opts2.ctrl), grid3 && opts2 && opts2.gridPitch ? opts2.gridPitch : 0, grid3 && opts2 && opts2.gridPitchY ? opts2.gridPitchY : 0);
             xs[i][1] = r66(a[0]);
             xs[i][2] = r66(a[1]);
             xs[j][1] = r66(b[0]);
@@ -123130,9 +123130,9 @@ ${formatComponentList(target2.components)}`);
         const it = doc2.items.get(id);
         if (!it || !PE_KINDS.has(it.kind)) return [];
         if (it.kind === "group") {
-          const shapes22 = groupShapeItems(doc2, it), box3 = shapes22 && groupShapesBox(shapes22);
-          if (!shapes22 || !box3) return [];
-          const nodes = groupEditNodes(new Map(shapes22.map((m) => [m.id, m.node])), box3, key32, to);
+          const shapes22 = groupShapeItems(doc2, it), box4 = shapes22 && groupShapesBox(shapes22);
+          if (!shapes22 || !box4) return [];
+          const nodes = groupEditNodes(new Map(shapes22.map((m) => [m.id, m.node])), box4, key32, to);
           return shapes22.filter((m) => K23.serialize(nodes.get(m.id)) !== K23.serialize(m.node)).map((m) => replacedChange(m, nodes.get(m.id)));
         }
         const node2 = editPointNode(it.node, it.kind, key32, to, to, null);
@@ -124697,7 +124697,7 @@ Press <esc> to cancel all; double-click to finish`;
           title: "Offset Item",
           width: 360,
           build(body) {
-            const grid2 = mk5("div", "display:grid;grid-template-columns:auto 1fr auto auto;gap:6px 8px;align-items:center;margin:4px 0 10px");
+            const grid3 = mk5("div", "display:grid;grid-template-columns:auto 1fr auto auto;gap:6px 8px;align-items:center;margin:4px 0 10px");
             const row3 = (k) => {
               const lab = mk5("span");
               const inp = mk5("input", inputCss);
@@ -124722,7 +124722,7 @@ Press <esc> to cancel all; double-click to finish`;
                 st3.clear(k);
                 sync3();
               });
-              grid2.append(lab, inp, unit4, reset2);
+              grid3.append(lab, inp, unit4, reset2);
               return { lab, inp, unit: unit4, reset: reset2 };
             };
             const rx = row3("x"), ry = row3("y");
@@ -124748,7 +124748,7 @@ Press <esc> to cancel all; double-click to finish`;
               ry.inp.value = st3.y;
             };
             sync3();
-            body.append(grid2, polarLab);
+            body.append(grid3, polarLab);
             setTimeout(() => {
               rx.inp.focus();
               rx.inp.select();
@@ -125045,9 +125045,9 @@ Press <esc> to cancel all; double-click to finish`;
         const mv22 = new Set(moving);
         for (const it of doc2.items.values()) {
           if (it.kind !== "footprint") continue;
-          const box3 = shoveBox(it);
-          if (!box3) continue;
-          fps.set(it.id, { id: it.id, ref: String(it.ref || ""), box: box3, sides: sidesOf(it), fixed: mv22.has(it.id) || !o.overrideLocks && isLocked3(it.node), dx: 0, dy: 0 });
+          const box4 = shoveBox(it);
+          if (!box4) continue;
+          fps.set(it.id, { id: it.id, ref: String(it.ref || ""), box: box4, sides: sidesOf(it), fixed: mv22.has(it.id) || !o.overrideLocks && isLocked3(it.node), dx: 0, dy: 0 });
         }
         const queue3 = [...mv22].map((id) => fps.get(id)).filter((f52) => !!f52);
         const blocked = /* @__PURE__ */ new Set();
@@ -126789,12 +126789,12 @@ Press <esc> to cancel all; double-click to finish`;
         }
         closeTextPrompt();
         const x = client ? client[0] + 6 : 40, y = client ? client[1] - 14 : 40;
-        const box3 = document.createElement("div");
-        box3.style.cssText = `position:fixed;left:${Math.max(4, Math.min(x, (window.innerWidth || 800) - 330))}px;top:${Math.max(4, y)}px;z-index:60;display:flex;gap:6px;align-items:center;padding:4px 6px;border-radius:3px;border:1px solid #4D7FC4;background:#111D2C;color:#E6E6E6;font:12px var(--mono,ui-monospace,monospace)`;
+        const box4 = document.createElement("div");
+        box4.style.cssText = `position:fixed;left:${Math.max(4, Math.min(x, (window.innerWidth || 800) - 330))}px;top:${Math.max(4, y)}px;z-index:60;display:flex;gap:6px;align-items:center;padding:4px 6px;border-radius:3px;border:1px solid #4D7FC4;background:#111D2C;color:#E6E6E6;font:12px var(--mono,ui-monospace,monospace)`;
         const label2 = document.createElement("span");
         label2.textContent = title3;
         label2.style.cssText = "color:#9FB3CC;white-space:nowrap";
-        box3.appendChild(label2);
+        box4.appendChild(label2);
         const inp = document.createElement("input");
         inp.value = initial || "";
         inp.placeholder = "Enter to place, Esc to cancel";
@@ -126808,10 +126808,10 @@ Press <esc> to cancel all; double-click to finish`;
             op.value = o;
             dl.appendChild(op);
           }
-          box3.appendChild(dl);
+          box4.appendChild(dl);
           inp.setAttribute("list", dl.id);
         }
-        box3.appendChild(inp);
+        box4.appendChild(inp);
         let closed = false;
         const finish4 = (v) => {
           if (closed) return;
@@ -126825,9 +126825,9 @@ Press <esc> to cancel all; double-click to finish`;
           else if (e.key === "Escape") finish4(null);
         });
         inp.addEventListener("blur", () => setTimeout(() => finish4(null), 0));
-        box3.addEventListener("pointerdown", (e) => e.stopPropagation());
-        document.body.appendChild(box3);
-        S8.text = { box: box3 };
+        box4.addEventListener("pointerdown", (e) => e.stopPropagation());
+        document.body.appendChild(box4);
+        S8.text = { box: box4 };
         setTimeout(() => {
           inp.focus();
           inp.select();
@@ -127718,15 +127718,15 @@ Press <esc> to cancel all; double-click to finish`;
         if (m.type === "radial") out2.push({ key: "knee", p: P7(dimKnee(m)) });
         return out2;
       }
-      function angle45From(ref, raw2, grid2) {
+      function angle45From(ref, raw2, grid3) {
         const sv = snap45(vsub(raw2, ref));
-        if (grid2 && (sv[0] === 0 || sv[1] === 0)) {
-          const gp = grid2(vadd(ref, sv));
+        if (grid3 && (sv[0] === 0 || sv[1] === 0)) {
+          const gp = grid3(vadd(ref, sv));
           return sv[0] === 0 ? [ref[0], gp[1]] : [gp[0], ref[1]];
         }
         return vadd(ref, sv);
       }
-      function dimEditNode(orig, key32, p, raw2, grid2) {
+      function dimEditNode(orig, key32, p, raw2, grid3) {
         const m = dimUpdate(dimRead(orig)), N3 = toNm, type = m.type;
         if (type === "aligned" || type === "orthogonal") {
           const old = { cs: m.crossbarStart, ce: m.crossbarEnd, textPos: m.textPos.slice() };
@@ -127764,7 +127764,7 @@ Press <esc> to cancel all; double-click to finish`;
           dimFollowCrossbar(m, old);
         } else if (type === "center") {
           if (key32 === "start") m.start = N3(p);
-          else if (key32 === "end") m.end = N3(angle45From(fromNm(m.start), raw2 || p, grid2));
+          else if (key32 === "end") m.end = N3(angle45From(fromNm(m.start), raw2 || p, grid3));
           dimUpdate(m);
         } else if (type === "radial") {
           if (key32 === "start") m.start = N3(p);
@@ -127780,7 +127780,7 @@ Press <esc> to cancel all; double-click to finish`;
             m.leaderLength = kiRound8(Math.hypot(kp[0] - m.end[0], kp[1] - m.end[1]));
             const k1 = dimKnee(m);
             m.textPos = kadd(m.textPos, ksub(k1, k0));
-          } else if (key32 === "text") m.textPos = N3(angle45From(fromNm(dimKnee(m)), raw2 || p, grid2));
+          } else if (key32 === "text") m.textPos = N3(angle45From(fromNm(dimKnee(m)), raw2 || p, grid3));
           dimUpdate(m);
         } else if (type === "leader") {
           if (key32 === "start") m.start = N3(p);
@@ -127788,7 +127788,7 @@ Press <esc> to cancel all; double-click to finish`;
             const q42 = N3(p);
             m.textPos = kadd(m.textPos, ksub(q42, m.end));
             m.end = q42;
-          } else if (key32 === "text") m.textPos = N3(angle45From(fromNm(m.end), raw2 || p, grid2));
+          } else if (key32 === "text") m.textPos = N3(angle45From(fromNm(m.end), raw2 || p, grid3));
           dimUpdate(m);
         }
         return dimWrite(orig, m);
@@ -128418,10 +128418,10 @@ Press <esc> to cancel all; double-click to finish`;
             return r;
           }
           /** Scrolls the row into the visible part of the list: clear of the arrow strips of a list cut on a Mac (menufit.ts). */
-          scrollRow(box3, row3) {
-            const pad22 = menuArrowPad2(box3);
-            if (row3.offsetTop - pad22 < box3.scrollTop) box3.scrollTop = Math.max(0, row3.offsetTop - pad22);
-            else if (row3.offsetTop + row3.offsetHeight + pad22 > box3.scrollTop + box3.clientHeight) box3.scrollTop = row3.offsetTop + row3.offsetHeight + pad22 - box3.clientHeight;
+          scrollRow(box4, row3) {
+            const pad22 = menuArrowPad2(box4);
+            if (row3.offsetTop - pad22 < box4.scrollTop) box4.scrollTop = Math.max(0, row3.offsetTop - pad22);
+            else if (row3.offsetTop + row3.offsetHeight + pad22 > box4.scrollTop + box4.clientHeight) box4.scrollTop = row3.offsetTop + row3.offsetHeight + pad22 - box4.clientHeight;
           }
           // ------------------------------------------------------------ the popup list
           open() {
@@ -128715,36 +128715,36 @@ Press <esc> to cancel all; double-click to finish`;
                 continue;
               }
               if (f52.type === "table") {
-                const box3 = document.createElement("div");
-                box3.style.cssText = "max-height:320px;overflow:auto;border:1px solid var(--line,#24374E);border-radius:3px;font:12px var(--mono,ui-monospace,monospace);margin:4px 0";
+                const box4 = document.createElement("div");
+                box4.style.cssText = "max-height:320px;overflow:auto;border:1px solid var(--line,#24374E);border-radius:3px;font:12px var(--mono,ui-monospace,monospace);margin:4px 0";
                 const head22 = document.createElement("div");
                 head22.style.cssText = `display:grid;grid-template-columns:${f52.columns.map((c) => c.width || "1fr").join(" ")};gap:0 10px;padding:3px 6px;position:sticky;top:0;background:var(--panel,#111D2C);opacity:.8`;
                 head22.innerHTML = f52.columns.map((c) => `<span>${esc42(c.label)}</span>`).join("");
-                box3.appendChild(head22);
+                box4.appendChild(head22);
                 f52.rows.forEach((row22, i) => {
                   const r = document.createElement("div");
                   r.style.cssText = head22.style.cssText.replace("position:sticky;top:0;", "") + ";cursor:pointer;opacity:1";
                   r.innerHTML = row22.map((v) => `<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc42(String(v))}">${esc42(String(v))}</span>`).join("");
                   if (f52.onRow) r.addEventListener("click", () => f52.onRow(i, r));
-                  box3.appendChild(r);
+                  box4.appendChild(r);
                 });
                 if (!f52.rows.length) {
                   const p = document.createElement("div");
                   p.style.padding = "6px";
                   p.className = "note";
                   p.textContent = f52.empty || "Nothing to show.";
-                  box3.appendChild(p);
+                  box4.appendChild(p);
                 }
-                body.appendChild(box3);
+                body.appendChild(box4);
                 continue;
               }
               if (f52.type === "radio") {
-                const box3 = document.createElement("fieldset");
-                box3.style.cssText = "border:1px solid var(--line,#24374E);border-radius:3px;margin:4px 0;padding:4px 8px 6px";
+                const box4 = document.createElement("fieldset");
+                box4.style.cssText = "border:1px solid var(--line,#24374E);border-radius:3px;margin:4px 0;padding:4px 8px 6px";
                 const lg = document.createElement("legend");
                 lg.textContent = f52.label;
                 lg.style.padding = "0 4px";
-                box3.appendChild(lg);
+                box4.appendChild(lg);
                 const name = "kf-" + f52.k + "-" + Math.random().toString(36).slice(2, 8);
                 const radios = [];
                 for (const o of f52.options) {
@@ -128760,14 +128760,14 @@ Press <esc> to cancel all; double-click to finish`;
                   if (o[2]) l.title = o[2];
                   l.appendChild(r);
                   l.appendChild(document.createTextNode(o[1]));
-                  box3.appendChild(l);
+                  box4.appendChild(l);
                   radios.push(r);
                 }
                 inputs[f52.k] = { type: "radio", get value() {
                   const r = radios.find((x) => x.checked);
                   return r ? r.value : f52.value;
                 } };
-                body.appendChild(box3);
+                body.appendChild(box4);
                 continue;
               }
               if (f52.type === "button") {
@@ -129502,11 +129502,11 @@ Press <esc> to cancel all; double-click to finish`;
         return splits;
       }
       var nm22 = (mm10) => Math.round(mm10 * 1e6);
-      function roundToGrid2(c, grid2) {
-        if (!grid2) grid2 = MINGRID;
-        const r = c % grid2;
+      function roundToGrid2(c, grid3) {
+        if (!grid3) grid3 = MINGRID;
+        const r = c % grid3;
         c -= r;
-        if (Math.abs(r) > grid2 / 2) c += c < 0 ? -grid2 : grid2;
+        if (Math.abs(r) > grid3 / 2) c += c < 0 ? -grid3 : grid3;
         return c;
       }
       function strNumCmp42(a, b, caseSensitive = false) {
@@ -129563,7 +129563,7 @@ Press <esc> to cancel all; double-click to finish`;
         const fmt72 = o.fmt || ((v) => v.toFixed(4) + " mm");
         const coord = (x, y) => `${fmt72(x / 1e6)}, ${fmt72(y / 1e6)}`;
         const excludes = o.exclude.split(/[,\s]+/).filter(Boolean);
-        const grid2 = nm22(o.grid);
+        const grid3 = nm22(o.grid);
         const front = [], back2 = [];
         const fps = Array.from(doc2.items.values()).filter((it) => it.kind === "footprint");
         const refOf6 = (n22) => {
@@ -129595,8 +129595,8 @@ Press <esc> to cancel all; double-click to finish`;
             fpid: K23.str(n22[1]),
             x: nm22(x),
             y: nm22(y),
-            rx: roundToGrid2(nm22(x), grid2),
-            ry: roundToGrid2(nm22(y), grid2),
+            rx: roundToGrid2(nm22(x), grid3),
+            ry: roundToGrid2(nm22(y), grid3),
             front: isFront22,
             action: 0,
             prefix: "",
@@ -129982,7 +129982,7 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
         return { layer: got.layer, change: c };
       }
       var keepoutShapesApi = { useAsKeepoutChanges, keepoutLayerChange, keepoutTargets: keepoutTargets2 };
-      var r47 = (v) => Math.round(v * 1e4) / 1e4;
+      var r48 = (v) => Math.round(v * 1e4) / 1e4;
       var q22 = (s2) => JSON.stringify(s2);
       function nextRef2(doc2, prefix = "NT") {
         let n22 = 0;
@@ -130004,20 +130004,20 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
         const layer4 = o.layer === "B.Cu" ? "B.Cu" : "F.Cu", side = layer4 === "B.Cu" ? "B" : "F";
         const w = o.width && o.width > 0 ? o.width : 0.3, pad22 = o.pad && o.pad > 0 ? o.pad : 0.5, arm = o.arm && o.arm > 0 ? o.arm : Math.max(0.8, pad22 * 0.6 * nets2.length / Math.PI + pad22 / 2);
         const ref = o.ref || nextRef2(doc2), a0 = (o.angle || 0) * Math.PI / 180;
-        const tx2 = (s2, y) => `(property ${q22(s2 === "ref" ? "Reference" : "Value")} ${q22(s2 === "ref" ? ref : "StarNetTie")} (at 0 ${r47(y)} 0) (layer ${q22(s2 === "ref" ? `${side}.SilkS` : `${side}.Fab`)}) (hide ${s2 === "ref" ? "no" : "yes"}) (uuid ${q22(K23.newUuid())}) (effects (font (size 0.8 0.8) (thickness 0.12))${side === "B" ? " (justify mirror)" : ""}))`;
+        const tx2 = (s2, y) => `(property ${q22(s2 === "ref" ? "Reference" : "Value")} ${q22(s2 === "ref" ? ref : "StarNetTie")} (at 0 ${r48(y)} 0) (layer ${q22(s2 === "ref" ? `${side}.SilkS` : `${side}.Fab`)}) (hide ${s2 === "ref" ? "no" : "yes"}) (uuid ${q22(K23.newUuid())}) (effects (font (size 0.8 0.8) (thickness 0.12))${side === "B" ? " (justify mirror)" : ""}))`;
         const parts = [];
         nets2.forEach((net, i) => {
-          const a = a0 + 2 * Math.PI * i / nets2.length, x = r47(arm * Math.cos(a)), y = r47(arm * Math.sin(a));
-          parts.push(`(fp_line (start 0 0) (end ${x} ${y}) (stroke (width ${r47(w)}) (type solid)) (layer ${q22(layer4)}) (uuid ${q22(K23.newUuid())}))`);
-          parts.push(`(pad ${q22(String(i + 1))} smd circle (at ${x} ${y}) (size ${r47(pad22)} ${r47(pad22)}) (layers ${q22(layer4)} ${q22(`${side}.Mask`)}) (net ${q22(net)}) (uuid ${q22(K23.newUuid())}))`);
+          const a = a0 + 2 * Math.PI * i / nets2.length, x = r48(arm * Math.cos(a)), y = r48(arm * Math.sin(a));
+          parts.push(`(fp_line (start 0 0) (end ${x} ${y}) (stroke (width ${r48(w)}) (type solid)) (layer ${q22(layer4)}) (uuid ${q22(K23.newUuid())}))`);
+          parts.push(`(pad ${q22(String(i + 1))} smd circle (at ${x} ${y}) (size ${r48(pad22)} ${r48(pad22)}) (layers ${q22(layer4)} ${q22(`${side}.Mask`)}) (net ${q22(net)}) (uuid ${q22(K23.newUuid())}))`);
         });
         const group = nets2.map((_, i) => String(i + 1)).join(",");
-        const text52 = `(footprint "Junction:StarNetTie_${nets2.length}" (layer ${q22(layer4)}) (uuid ${q22(K23.newUuid())}) (at ${r47(o.at[0])} ${r47(o.at[1])})
+        const text52 = `(footprint "Junction:StarNetTie_${nets2.length}" (layer ${q22(layer4)}) (uuid ${q22(K23.newUuid())}) (at ${r48(o.at[0])} ${r48(o.at[1])})
     (descr "Star net tie: ${nets2.length} nets joined at one point (Junction)") (tags "net tie star")
     ${tx2("ref", -(arm + pad22))} ${tx2("val", arm + pad22)}
     (attr smd board_only exclude_from_pos_files exclude_from_bom)
     (net_tie_pad_groups ${q22(group)})
-    (fp_circle (center 0 0) (end ${r47(w / 2)} 0) (stroke (width 0) (type solid)) (fill yes) (layer ${q22(layer4)}) (uuid ${q22(K23.newUuid())}))
+    (fp_circle (center 0 0) (end ${r48(w / 2)} 0) (stroke (width 0) (type solid)) (fill yes) (layer ${q22(layer4)}) (uuid ${q22(K23.newUuid())}))
     ${parts.join("\n    ")})`;
         return { text: text52, ref };
       }
@@ -131797,8 +131797,8 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
         if (opts2.group) {
           const members = select2.slice();
           if (members.length >= 2) {
-            const locked2 = [...byId2.values()].some((it) => !inGroup.has(it.id) && isLocked3(it.node));
-            const g2 = ["group", opts2.group.name, ["uuid", K23.newUuid()], ...locked2 ? [["locked", "yes"]] : [], ...opts2.group.libId ? [["lib_id", opts2.group.libId]] : [], ["members", ...members]];
+            const locked3 = [...byId2.values()].some((it) => !inGroup.has(it.id) && isLocked3(it.node));
+            const g2 = ["group", opts2.group.name, ["uuid", K23.newUuid()], ...locked3 ? [["locked", "yes"]] : [], ...opts2.group.libId ? [["lib_id", opts2.group.libId]] : [], ["members", ...members]];
             const c = addedChange2(doc2, g2);
             changes.push(c);
             ids.push(c.id);
@@ -132032,8 +132032,8 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
       var LOCKED_WARNING = "Selection contains locked items. Enable 'Override locks' to operate on them.";
       function unlockedIds(ctx, ids, quiet3) {
         if (overrideLocks()) return ids;
-        const locked2 = ids.some((id) => itemLocked2(ctx.doc, id));
-        if (!locked2) return ids;
+        const locked3 = ids.some((id) => itemLocked2(ctx.doc, id));
+        if (!locked3) return ids;
         if (!quiet3) ctx.toast(LOCKED_WARNING, 3500);
         return [];
       }
@@ -132171,11 +132171,11 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
         } else {
           ids = ids.filter((id) => connected(ctx.doc.items.get(id)));
           if (!overrideLocks()) {
-            const locked2 = ids.some((id) => isLocked3(ctx.doc.items.get(id).node)) || pads.some((k) => {
+            const locked3 = ids.some((id) => isLocked3(ctx.doc.items.get(id).node)) || pads.some((k) => {
               const fp = ctx.doc.items.get(k.slice(0, k.lastIndexOf("#")));
               return !!fp && isLocked3(fp.node);
             });
-            if (locked2) {
+            if (locked3) {
               ctx.toast(LOCKED_WARNING, 3500);
               return true;
             }
@@ -132315,14 +132315,14 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
           if (!canEdit2(ctx)) return true;
           const sel = requestSelection(ctx, { locks: false, rerun: (c) => runAction2(id, c) });
           if (!sel) return true;
-          const locked2 = new Set(sel.ids.filter((x) => {
+          const locked3 = new Set(sel.ids.filter((x) => {
             const it = ctx.doc.items.get(x);
             if (!it) return false;
             if (isLocked3(it.node)) return true;
             for (let g2 = groupOf3(ctx.doc, x); g2; g2 = groupOf3(ctx.doc, g2.id)) if (isLocked3(g2.node)) return true;
             return false;
           }));
-          const ch = alignChanges(ctx.doc, sel.ids, mode2, ctx.cursor ? ctx.cursor : cursorPoint2(ctx), { locked: locked2, mirrored: !!appGlobal(() => editorState().renderOpts.flip, false) });
+          const ch = alignChanges(ctx.doc, sel.ids, mode2, ctx.cursor ? ctx.cursor : cursorPoint2(ctx), { locked: locked3, mirrored: !!appGlobal(() => editorState().renderOpts.flip, false) });
           if (ch.length) ctx.commit(ch, ALIGN_COMMIT[mode2]);
           endHover(ctx, sel);
           ctx.requestRender();
@@ -135158,8 +135158,8 @@ You may wish to run DRC with 'Test for parity between PCB and schematic' checked
           const a = pt5(n22, "start"), m = pt5(n22, "mid"), b = pt5(n22, "end");
           if (!a || !m || !b) return false;
           const wn = K23.kid(n22, "width"), w = (wn ? K23.num(wn[1], 0) : 0) / 2;
-          const box3 = [Math.min(a[0], m[0], b[0]) - w, Math.min(a[1], m[1], b[1]) - w, Math.max(a[0], m[0], b[0]) + w, Math.max(a[1], m[1], b[1]) + w];
-          return area7.contained ? boxInBox(area7.box, box3) : boxMeets(area7.box, box3);
+          const box4 = [Math.min(a[0], m[0], b[0]) - w, Math.min(a[1], m[1], b[1]) - w, Math.max(a[0], m[0], b[0]) + w, Math.max(a[1], m[1], b[1]) + w];
+          return area7.contained ? boxInBox(area7.box, box4) : boxMeets(area7.box, box4);
         }
         if (k === "via" && area7.box) {
           const at32 = pt5(n22, "at");
@@ -141332,13 +141332,13 @@ Please remove the objects that use these layers first.`, page: 1 };
           left.delete(o);
           break;
         }
-        const box3 = (P7) => [Math.min(...P7.map((p) => p[0])), Math.min(...P7.map((p) => p[1])), Math.max(...P7.map((p) => p[0])), Math.max(...P7.map((p) => p[1]))];
+        const box4 = (P7) => [Math.min(...P7.map((p) => p[0])), Math.min(...P7.map((p) => p[1])), Math.max(...P7.map((p) => p[0])), Math.max(...P7.map((p) => p[1]))];
         for (const m of mine) {
           if (to.has(m)) continue;
-          const a = box3(m.poly), c = centroid(m.poly);
+          const a = box4(m.poly), c = centroid(m.poly);
           let best = null, bestD = Infinity;
           for (const o of left) {
-            const b = box3(o.poly), touch2 = a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3], size22 = Math.abs(area5(o.poly)), alike2 = Math.abs(Math.abs(area5(m.poly)) - size22) <= 0.01 * size22, q42 = centroid(o.poly), d = Math.hypot(q42[0] - c[0], q42[1] - c[1]);
+            const b = box4(o.poly), touch2 = a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3], size22 = Math.abs(area5(o.poly)), alike2 = Math.abs(Math.abs(area5(m.poly)) - size22) <= 0.01 * size22, q42 = centroid(o.poly), d = Math.hypot(q42[0] - c[0], q42[1] - c[1]);
             if ((touch2 || alike2) && d < bestD) {
               best = o;
               bestD = d;
@@ -142055,9 +142055,9 @@ Please remove the objects that use these layers first.`, page: 1 };
         return { xml: writeIdx({ kind: "response", items: [], changes, date: o.date, creator: o.creator, description: `ECAD response ${seq2} to ${f52.system || "MCAD"}` }), file: `ECAD Response ${seq2}.idx` };
       }
       function afterProposal(doc2, state2, decided, o = {}) {
-        const box3 = state2.inbox;
-        const said = box3 ? { file: box3.file, date: box3.date, from: box3.from, decided: decided.map(({ p, accepted, comment: comment2 }) => ({ id: p.id, key: p.was ? p.was.key : p.item ? p.item.key : "", name: p.name, kind: p.kind, accepted, ...comment2 ? { comment: comment2 } : {} })) } : null;
-        if (box3 && box3.from === "Onshape") return { ...state2, inbox: null, answer: said };
+        const box4 = state2.inbox;
+        const said = box4 ? { file: box4.file, date: box4.date, from: box4.from, decided: decided.map(({ p, accepted, comment: comment2 }) => ({ id: p.id, key: p.was ? p.was.key : p.item ? p.item.key : "", name: p.name, kind: p.kind, accepted, ...comment2 ? { comment: comment2 } : {} })) } : null;
+        if (box4 && box4.from === "Onshape") return { ...state2, inbox: null, answer: said };
         if (said) state2 = { ...state2, reviewed: said };
         const seq2 = state2.sequence + 1;
         if (!state2.baseline) return { ...state2, inbox: null, sequence: seq2 };
@@ -143041,9 +143041,9 @@ Please remove the objects that use these layers first.`, page: 1 };
         return { ...s2, answering: { date, at: now2.toISOString() } };
       }
       function learn(s2, x, items, now2) {
-        const out2 = (state2, waiting3, taken2 = [], refused3 = []) => ({ state: state2, waiting: waiting3, taken: taken2, refused: refused3 }), box3 = x.inbox && x.inbox.from === SYSTEM ? x.inbox : null;
+        const out2 = (state2, waiting3, taken2 = [], refused3 = []) => ({ state: state2, waiting: waiting3, taken: taken2, refused: refused3 }), box4 = x.inbox && x.inbox.from === SYSTEM ? x.inbox : null;
         if (!s2.held) {
-          if (!box3 || !s2.last || s2.last.date !== box3.date) return out2(s2, false);
+          if (!box4 || !s2.last || s2.last.date !== box4.date) return out2(s2, false);
           const edits2 = { ...s2.edits }, turnedDown2 = { ...s2.turnedDown };
           for (const c of s2.last.changes) {
             delete edits2[c.k];
@@ -143051,7 +143051,7 @@ Please remove the objects that use these layers first.`, page: 1 };
           }
           return out2({ ...s2, edits: edits2, turnedDown: turnedDown2, held: s2.last, last: null }, true);
         }
-        if (box3 && box3.date === s2.held.date) return out2(s2, true);
+        if (box4 && box4.date === s2.held.date) return out2(s2, true);
         const a = x.answer && x.answer.from === SYSTEM && x.answer.date === s2.held.date ? x.answer : null, edits = { ...s2.edits }, turnedDown = { ...s2.turnedDown }, taken = [], refused22 = [], baseOf2 = new Map(s2.base.map((b) => [b.key, b]));
         for (const c of s2.held.changes) {
           const d = a ? a.decided.find((y) => y.id === c.id) : void 0, has32 = (it) => items.some((i) => i.kind === it.kind && (c.kind !== "changed" || i.key === c.key || i.kind === "cutout") && sameItem(i, it)), here = c.kind === "removed" ? !has32(c.was) : has32(c.item);
@@ -143327,7 +143327,7 @@ Please remove the objects that use these layers first.`, page: 1 };
         };
         const added2 = [];
         const conds2 = conductors(doc2).filter((c) => c.kind !== "zone");
-        const grid2 = boxGrid(conds2, (c) => c.bbox, 2);
+        const grid3 = boxGrid(conds2, (c) => c.bbox, 2);
         const unfl = unflashedLayers(conds2, doc2.copper && doc2.copper.length ? doc2.copper : ["F.Cu", "B.Cu"]);
         const conflict = (net, layer4, a, b, w, ignore) => {
           const shape22 = { t: "seg", a, b, r: w / 2 };
@@ -143335,7 +143335,7 @@ Please remove the objects that use these layers first.`, page: 1 };
           const myClr = netClearance(s2, net);
           const rank22 = (k) => k === "pad" ? 0 : k === "via" ? 1 : 2;
           let best = null;
-          for (const c of grid2.query(bb, 2)) {
+          for (const c of grid3.query(bb, 2)) {
             if (!c.net || c.net === net || ignore.has(c.id) || !c.layers.has(layer4)) continue;
             const need = Math.max(myClr, netClearance(s2, c.net)), d = shapeGap(shape22, unfl.get(c)?.get(layer4) || c.shape);
             if (!(d < need - 1e-4)) continue;
@@ -144252,9 +144252,9 @@ ${setEnd3(b.name)}`);
       }
       function bgaFanout(doc2, fp, s2, o = {}) {
         const ref = fp.ref || "?";
-        const grid2 = bgaGrid(fp);
-        const plan22 = { ref, grid: grid2, changes: [], vias: 0, inPad: 0, balls: [], skipped: {}, rings: [], layers: [], moved: 0 };
-        if (!grid2) {
+        const grid3 = bgaGrid(fp);
+        const plan22 = { ref, grid: grid3, changes: [], vias: 0, inPad: 0, balls: [], skipped: {}, rings: [], layers: [], moved: 0 };
+        if (!grid3) {
           plan22.note = `${ref} is not a grid array (its pads do not stand on a ball grid)`;
           return plan22;
         }
@@ -144266,7 +144266,7 @@ ${setEnd3(b.name)}`);
         const d0 = { via_diameter: s2.viaDiameter, via_drill: s2.viaDrill, track_width: s2.trackWidth, clearance: s2.clearance };
         const first = pads.map((p) => p.net && p.net.name ? netclassOf(s2, String(p.net.name)) : null).find((c) => c) || d0;
         const tw = o.width || first.track_width || s2.trackWidth, tc = first.clearance ?? s2.clearance, tv = o.viaSize || first.via_diameter || s2.viaDiameter;
-        const pitch = Math.min(grid2.pitchX, grid2.pitchY), ballD = Math.max(...pads.map((p) => Math.max(p.w, p.h)));
+        const pitch = Math.min(grid3.pitchX, grid3.pitchY), ballD = Math.max(...pads.map((p) => Math.max(p.w, p.h)));
         const between22 = (wide) => Math.max(0, Math.floor((pitch - wide - tc) / (tw + tc) + 1e-6));
         const surface2 = 1 + between22(ballD), perLayer = 1 + between22(tv);
         const skipRings = o.skipRings === "auto" ? surface2 : Math.max(0, Math.floor(o.skipRings ?? 1));
@@ -144284,7 +144284,7 @@ ${setEnd3(b.name)}`);
           if (!a || !b) continue;
           tracks.push({ a: [K23.num(a[1]), K23.num(a[2])], b: [K23.num(b[1]), K23.num(b[2])], r: wd ? K23.num(wd[1]) / 2 : 0.1, layer: l ? K23.str(l[1]) : "", net: netName22(doc2, it.node) });
         }
-        const reach = Math.hypot(grid2.cols * grid2.pitchX, grid2.rows * grid2.pitchY) / 2 + 2;
+        const reach = Math.hypot(grid3.cols * grid3.pitchX, grid3.rows * grid3.pitchY) / 2 + 2;
         const others = [];
         for (const it of doc2.items.values()) if (it.kind === "footprint" && it.id !== fp.id) {
           const at32 = K23.atOf(it.node);
@@ -144315,8 +144315,8 @@ ${setEnd3(b.name)}`);
           const net = p.net ? String(p.net.name || (p.net.code > 0 && nmap ? nmap.get(p.net.code) || "" : "")) : "";
           const key32 = p.number;
           const [lx, ly] = loc[i];
-          const col = Math.round((lx - minX) / grid2.pitchX), row3 = Math.round((ly - minY) / grid2.pitchY);
-          const ring22 = Math.min(col, row3, grid2.cols - 1 - col, grid2.rows - 1 - row3);
+          const col = Math.round((lx - minX) / grid3.pitchX), row3 = Math.round((ly - minY) / grid3.pitchY);
+          const ring22 = Math.min(col, row3, grid3.cols - 1 - col, grid3.rows - 1 - row3);
           if (!net || /^unconnected-|^$/.test(net)) {
             plan22.skipped[key32] = "no net";
             return;
@@ -144335,17 +144335,17 @@ ${setEnd3(b.name)}`);
           const vs = o.viaSize || nc.via_diameter || s2.viaDiameter, vd = o.viaDrill || nc.via_drill || s2.viaDrill, w = o.width || Math.min(nc.track_width || s2.trackWidth, Math.max(0.1, vs * 0.5));
           const clr = nc.clearance ?? s2.clearance;
           const padR = Math.max(p.w, p.h) / 2;
-          if (viasAt.slice(0, before).some((v) => Math.hypot(v.x - p.x, v.y - p.y) < Math.min(grid2.pitchX, grid2.pitchY) * 0.75 && v.net === net)) {
+          if (viasAt.slice(0, before).some((v) => Math.hypot(v.x - p.x, v.y - p.y) < Math.min(grid3.pitchX, grid3.pitchY) * 0.75 && v.net === net)) {
             plan22.skipped[key32] = "already has a via";
             return;
           }
-          const dx = col < (grid2.cols - 1) / 2 ? -1 : 1, dy = row3 < (grid2.rows - 1) / 2 ? -1 : 1;
-          const gap = Math.hypot(grid2.pitchX / 2, grid2.pitchY / 2) - padR - vs / 2;
+          const dx = col < (grid3.cols - 1) / 2 ? -1 : 1, dy = row3 < (grid3.rows - 1) / 2 ? -1 : 1;
+          const gap = Math.hypot(grid3.pitchX / 2, grid3.pitchY / 2) - padR - vs / 2;
           const fits = gap + 1e-6 >= clr;
           const layer4 = p.layers.find((l) => /\.Cu$/.test(l) && !l.startsWith("*")) || "F.Cu";
           if (fits) {
             const place3 = (sx, sy, moved) => {
-              const [ox, oy] = fwd(sx * grid2.pitchX / 2, sy * grid2.pitchY / 2);
+              const [ox, oy] = fwd(sx * grid3.pitchX / 2, sy * grid3.pitchY / 2);
               const vx = p.x + ox, vy = p.y + oy;
               const mine = viasAt.find((v) => v.net === net && Math.hypot(v.x - vx, v.y - vy) < vs / 2);
               const why2 = mine ? "" : blocked(vx, vy, vs / 2, clr, net, p.x, p.y, w, layer4);
@@ -144377,7 +144377,7 @@ ${setEnd3(b.name)}`);
             plan22.vias++;
             plan22.inPad++;
             plan22.balls.push({ pad: key32, net, ring: ring22, via: [+p.x.toFixed(4), +p.y.toFixed(4)], why: "via in pad" });
-          } else plan22.skipped[key32] = `no room between the balls: ${gap.toFixed(3)} mm to the next ball for ${clr} mm clearance at ${grid2.pitchX} mm pitch (allow via in pad, or a smaller via)`;
+          } else plan22.skipped[key32] = `no room between the balls: ${gap.toFixed(3)} mm to the next ball for ${clr} mm clearance at ${grid3.pitchX} mm pitch (allow via in pad, or a smaller via)`;
         });
         for (const f52 of later) f52();
         const copper = doc2.copper?.length ? doc2.copper : ["F.Cu", "B.Cu"];
@@ -147320,8 +147320,8 @@ var num3, RF_SUPPLY, RF_CONTROL;
 var init_impedance = __esm({
   "web/domains/pcb/router/impedance.ts"() {
     "use strict";
-    num3 = (K23, n3, key4, d) => {
-      const c = n3 && K23.kid(n3, key4);
+    num3 = (K23, n3, key5, d) => {
+      const c = n3 && K23.kid(n3, key5);
       return c ? K23.num(c[1], d) : d;
     };
     RF_SUPPLY = /(^|[\/_\-(])((VCC|VDD|AVDD|DVDD|VBAT|VIN|VSYS|VREG|PWR|SUPPLY|BIAS)[_\-]?(RF|ANT)|(RF|ANT)[_\-]?(VCC|VDD|PWR|SUPPLY|BIAS))([_\-\d)]|$)/i;
@@ -147338,9 +147338,9 @@ function detectMac() {
   if (uad) return /mac|ios/i.test(uad);
   return /Macintosh|Mac OS X|iPhone|iPad/.test(nav.userAgent || "");
 }
-function splitKey(key4) {
+function splitKey(key5) {
   const out2 = { ctrl: false, alt: false, shift: false, rawCtrl: false, meta: false, super: false, altGr: false, key: "" };
-  let k = key4;
+  let k = key5;
   for (; ; ) {
     const m = MOD_PREFIXES.find(([p]) => k.startsWith(p));
     if (!m) break;
@@ -147350,9 +147350,9 @@ function splitKey(key4) {
   out2.key = k;
   return out2;
 }
-function keyName(key4) {
-  if (!key4) return "";
-  const s2 = splitKey(key4);
+function keyName(key5) {
+  if (!key5) return "";
+  const s2 = splitKey(key5);
   const mods2 = [];
   if (IS_MAC && s2.rawCtrl) mods2.push("Ctrl");
   if (s2.ctrl || !IS_MAC && s2.rawCtrl) mods2.push(IS_MAC ? "Cmd" : "Ctrl");
@@ -147366,10 +147366,10 @@ function keyName(key4) {
 function modName(mod) {
   return keyName(`${mod}+X`).slice(0, -2);
 }
-function menuKey(key4) {
-  if (!key4) return "";
-  if (!IS_MAC) return keyName(key4);
-  const s2 = splitKey(key4);
+function menuKey(key5) {
+  if (!key5) return "";
+  if (!IS_MAC) return keyName(key5);
+  const s2 = splitKey(key5);
   return (s2.rawCtrl ? "\u2303" : "") + (s2.alt ? "\u2325" : "") + (s2.shift ? "\u21E7" : "") + (s2.ctrl ? "\u2318" : "") + (MAC_MENU_KEYS[s2.key] || s2.key);
 }
 function shiftedPunctCombo(ev) {
@@ -147392,8 +147392,8 @@ function hotkeyKey(ev) {
   }
   return k === "Dead" ? null : k;
 }
-function keyNameExists(key4) {
-  const k = kicadKeyName(splitKey(key4).key);
+function keyNameExists(key5) {
+  const k = kicadKeyName(splitKey(key5).key);
   if (k.length === 1) return k > " " && k < "\x7F";
   return k !== "" && HOTKEY_NAMES.includes(k);
 }
@@ -147407,12 +147407,12 @@ function parseKeyName(name) {
     m[p[1]] = true;
     k = k.slice(p[0].length);
   }
-  let key4;
-  if (k.length === 1 && k > " " && k < "\x7F") key4 = k;
-  else key4 = HOTKEY_NAMES.find((n3) => n3.toLowerCase() === k.toLowerCase());
-  if (key4 === void 0) return null;
-  if (key4 === "") return "";
-  return (m.ctrl ? "Ctrl+" : "") + (m.alt ? "Alt+" : "") + (m.shift ? "Shift+" : "") + (m.meta ? "Meta+" : "") + (m.super ? "Win+" : "") + (m.altGr ? "AltGr+" : "") + key4;
+  let key5;
+  if (k.length === 1 && k > " " && k < "\x7F") key5 = k;
+  else key5 = HOTKEY_NAMES.find((n3) => n3.toLowerCase() === k.toLowerCase());
+  if (key5 === void 0) return null;
+  if (key5 === "") return "";
+  return (m.ctrl ? "Ctrl+" : "") + (m.alt ? "Alt+" : "") + (m.shift ? "Shift+" : "") + (m.meta ? "Meta+" : "") + (m.super ? "Win+" : "") + (m.altGr ? "AltGr+" : "") + key5;
 }
 function numpadKey(ev) {
   const c = ev.code || "";
@@ -148117,9 +148117,9 @@ function defineKSelect() {
         const os2 = this.options, s2 = this.current();
         if (this.label) fillRow(this.label, s2);
         const icons = os2.some((o) => o.hasAttribute("data-icon") || o.hasAttribute("data-swatch"));
-        const all2 = os2.filter((o) => !this.isSep(o)).map((o) => o.label || o.text), key4 = (icons ? "" : "") + all2.join("");
-        if (this.sizer && key4 !== this.sizedFor) {
-          this.sizedFor = key4;
+        const all2 = os2.filter((o) => !this.isSep(o)).map((o) => o.label || o.text), key5 = (icons ? "" : "") + all2.join("");
+        if (this.sizer && key5 !== this.sizedFor) {
+          this.sizedFor = key5;
           this.sizer.replaceChildren(...all2.map((t) => {
             const e = document.createElement("span");
             e.textContent = t;
@@ -148161,10 +148161,10 @@ function defineKSelect() {
       return r;
     }
     /** Scrolls the row into the visible part of the list: clear of the arrow strips of a list cut on a Mac (menufit.ts). */
-    scrollRow(box3, row3) {
-      const pad2 = menuArrowPad(box3);
-      if (row3.offsetTop - pad2 < box3.scrollTop) box3.scrollTop = Math.max(0, row3.offsetTop - pad2);
-      else if (row3.offsetTop + row3.offsetHeight + pad2 > box3.scrollTop + box3.clientHeight) box3.scrollTop = row3.offsetTop + row3.offsetHeight + pad2 - box3.clientHeight;
+    scrollRow(box4, row3) {
+      const pad2 = menuArrowPad(box4);
+      if (row3.offsetTop - pad2 < box4.scrollTop) box4.scrollTop = Math.max(0, row3.offsetTop - pad2);
+      else if (row3.offsetTop + row3.offsetHeight + pad2 > box4.scrollTop + box4.clientHeight) box4.scrollTop = row3.offsetTop + row3.offsetHeight + pad2 - box4.clientHeight;
     }
     // ------------------------------------------------------------ the popup list
     open() {
@@ -148490,20 +148490,20 @@ function chainLoops(paths, tol = 0.01) {
   const used = new Array(paths.length).fill(false);
   const near2 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) <= tol;
   const cell = Math.max(tol * 4, 0.05);
-  const key4 = (p, dx = 0, dy = 0) => Math.floor(p[0] / cell) + dx + ":" + (Math.floor(p[1] / cell) + dy);
-  const grid2 = /* @__PURE__ */ new Map();
+  const key5 = (p, dx = 0, dy = 0) => Math.floor(p[0] / cell) + dx + ":" + (Math.floor(p[1] / cell) + dy);
+  const grid3 = /* @__PURE__ */ new Map();
   paths.forEach((p, i) => {
     for (const e of [p[0], p[p.length - 1]]) {
-      const k = key4(e);
-      const a = grid2.get(k);
+      const k = key5(e);
+      const a = grid3.get(k);
       if (a) a.push(i);
-      else grid2.set(k, [i]);
+      else grid3.set(k, [i]);
     }
   });
   const findNext = (p) => {
     let best = null, bd = Infinity;
     for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
-      const arr4 = grid2.get(key4(p, dx, dy));
+      const arr4 = grid3.get(key5(p, dx, dy));
       if (!arr4) continue;
       for (const i of arr4) {
         if (used[i]) continue;
@@ -149130,18 +149130,18 @@ var require_opentype = __commonJS({
         if (pathOrCommands.commands) {
           pathOrCommands = pathOrCommands.commands;
         } else if (pathOrCommands instanceof BoundingBox) {
-          var box3 = pathOrCommands;
-          this.moveTo(box3.x1, box3.y1);
-          this.lineTo(box3.x2, box3.y1);
-          this.lineTo(box3.x2, box3.y2);
-          this.lineTo(box3.x1, box3.y2);
+          var box4 = pathOrCommands;
+          this.moveTo(box4.x1, box4.y1);
+          this.lineTo(box4.x2, box4.y1);
+          this.lineTo(box4.x2, box4.y2);
+          this.lineTo(box4.x1, box4.y2);
           this.close();
           return;
         }
         Array.prototype.push.apply(this.commands, pathOrCommands);
       };
       Path.prototype.getBoundingBox = function() {
-        var box3 = new BoundingBox();
+        var box4 = new BoundingBox();
         var startX = 0;
         var startY = 0;
         var prevX = 0;
@@ -149150,22 +149150,22 @@ var require_opentype = __commonJS({
           var cmd = this.commands[i];
           switch (cmd.type) {
             case "M":
-              box3.addPoint(cmd.x, cmd.y);
+              box4.addPoint(cmd.x, cmd.y);
               startX = prevX = cmd.x;
               startY = prevY = cmd.y;
               break;
             case "L":
-              box3.addPoint(cmd.x, cmd.y);
+              box4.addPoint(cmd.x, cmd.y);
               prevX = cmd.x;
               prevY = cmd.y;
               break;
             case "Q":
-              box3.addQuad(prevX, prevY, cmd.x1, cmd.y1, cmd.x, cmd.y);
+              box4.addQuad(prevX, prevY, cmd.x1, cmd.y1, cmd.x, cmd.y);
               prevX = cmd.x;
               prevY = cmd.y;
               break;
             case "C":
-              box3.addBezier(prevX, prevY, cmd.x1, cmd.y1, cmd.x2, cmd.y2, cmd.x, cmd.y);
+              box4.addBezier(prevX, prevY, cmd.x1, cmd.y1, cmd.x2, cmd.y2, cmd.x, cmd.y);
               prevX = cmd.x;
               prevY = cmd.y;
               break;
@@ -149177,10 +149177,10 @@ var require_opentype = __commonJS({
               throw new Error("Unexpected path command " + cmd.type);
           }
         }
-        if (box3.isEmpty()) {
-          box3.addPoint(0, 0);
+        if (box4.isEmpty()) {
+          box4.addPoint(0, 0);
         }
-        return box3;
+        return box4;
       };
       Path.prototype.draw = function(ctx) {
         ctx.beginPath();
@@ -152399,7 +152399,7 @@ var require_opentype = __commonJS({
       function entriesToObject(entries) {
         var o = {};
         for (var i = 0; i < entries.length; i += 1) {
-          var key4 = entries[i][0];
+          var key5 = entries[i][0];
           var values = entries[i][1];
           var value = void 0;
           if (values.length === 1) {
@@ -152407,10 +152407,10 @@ var require_opentype = __commonJS({
           } else {
             value = values;
           }
-          if (o.hasOwnProperty(key4) && !isNaN(o[key4])) {
-            throw new Error("Object " + o + " already has key " + key4);
+          if (o.hasOwnProperty(key5) && !isNaN(o[key5])) {
+            throw new Error("Object " + o + " already has key " + key5);
           }
-          o[key4] = value;
+          o[key5] = value;
         }
         return o;
       }
@@ -154334,8 +154334,8 @@ var require_opentype = __commonJS({
       }
       function reverseDict(dict) {
         var result = {};
-        for (var key4 in dict) {
-          result[dict[key4]] = parseInt(key4);
+        for (var key5 in dict) {
+          result[dict[key5]] = parseInt(key5);
         }
         return result;
       }
@@ -154382,16 +154382,16 @@ var require_opentype = __commonJS({
         var nameIDs = [];
         var namesWithNumericKeys = {};
         var nameTableIds = reverseDict(nameTableNames);
-        for (var key4 in names2) {
-          var id = nameTableIds[key4];
+        for (var key5 in names2) {
+          var id = nameTableIds[key5];
           if (id === void 0) {
-            id = key4;
+            id = key5;
           }
           nameID = parseInt(id);
           if (isNaN(nameID)) {
-            throw new Error('Name table entry "' + key4 + '" does not exist, see nameTableNames for complete list.');
+            throw new Error('Name table entry "' + key5 + '" does not exist, see nameTableNames for complete list.');
           }
-          namesWithNumericKeys[nameID] = names2[key4];
+          namesWithNumericKeys[nameID] = names2[key5];
           nameIDs.push(nameID);
         }
         var macLanguageIds = reverseDict(macLanguages);
@@ -158842,9 +158842,9 @@ var require_opentype = __commonJS({
         this.registeredModifiers = [];
         initializeCoreEvents.call(this, events);
       }
-      Token.prototype.setState = function(key4, value) {
-        this.state[key4] = value;
-        this.activeState = { key: key4, value: this.state[key4] };
+      Token.prototype.setState = function(key5, value) {
+        this.state[key5] = value;
+        this.activeState = { key: key5, value: this.state[key5] };
         return this.activeState;
       };
       Token.prototype.getState = function(stateId) {
@@ -162323,10 +162323,10 @@ var init_embedded_file = __esm({
     };
     quote6 = (s2) => '"' + s2.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\n/g, "\\n") + '"';
     isList6 = Array.isArray;
-    child = (n3, key4) => {
+    child = (n3, key5) => {
       for (let j = 1; j < n3.length; j++) {
         const c = n3[j];
-        if (isList6(c) && c[0] === key4) return c;
+        if (isList6(c) && c[0] === key5) return c;
       }
       return null;
     };
@@ -162400,12 +162400,12 @@ function embeddedModel(node2, path2, boardFiles2) {
   if (!m) return null;
   const b643 = embeddedFileData(node2, m[1], boardFiles2) ?? fileData(embeddedFileNode(boardFiles2, m[1]));
   if (!b643) return null;
-  const key4 = m[1] + "\n" + b643.length + b643.slice(0, 48) + b643.slice(-48) + b643.slice(b643.length >> 1, (b643.length >> 1) + 48);
-  if (embedUrls.has(key4)) return embedUrls.get(key4);
+  const key5 = m[1] + "\n" + b643.length + b643.slice(0, 48) + b643.slice(-48) + b643.slice(b643.length >> 1, (b643.length >> 1) + 48);
+  if (embedUrls.has(key5)) return embedUrls.get(key5);
   let url = null;
   const bytes = decodeEmbedded(b643);
   if (bytes && typeof URL !== "undefined" && typeof URL.createObjectURL === "function") url = URL.createObjectURL(new Blob([bytes], { type: "application/step" }));
-  embedUrls.set(key4, url);
+  embedUrls.set(key5, url);
   return url;
 }
 function footprintModels(node2, guess = true, boardFiles2 = null) {
@@ -162979,8 +162979,8 @@ var init_parts = __esm({
       return isFinite(n3) ? n3 : d;
     };
     clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
-    mmIn = (name, key4) => {
-      const m = new RegExp(`(?:^|_)${key4}(\\d+(?:\\.\\d+)?)mm`).exec(name);
+    mmIn = (name, key5) => {
+      const m = new RegExp(`(?:^|_)${key5}(\\d+(?:\\.\\d+)?)mm`).exec(name);
       return m ? parseFloat(m[1]) : null;
     };
     rectPts = (b) => [[b.x0, b.y0], [b.x1, b.y0], [b.x1, b.y1], [b.x0, b.y1]];
@@ -163123,15 +163123,15 @@ function modelSolids(item, smd, back) {
   };
   const world2 = (p) => [fx + p[0] * c + p[1] * s2, fy - p[0] * s2 + p[1] * c];
   const fab = layerExtent(item, back ? "B.Fab" : "F.Fab");
-  let box3 = null;
+  let box4 = null;
   if (fab.pts.length >= 2) {
-    box3 = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+    box4 = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
     for (const p of fab.pts) {
       const [lx, ly] = local(p);
-      box3.x0 = Math.min(box3.x0, lx);
-      box3.x1 = Math.max(box3.x1, lx);
-      box3.y0 = Math.min(box3.y0, ly);
-      box3.y1 = Math.max(box3.y1, ly);
+      box4.x0 = Math.min(box4.x0, lx);
+      box4.x1 = Math.max(box4.x1, lx);
+      box4.y0 = Math.min(box4.y0, ly);
+      box4.y1 = Math.max(box4.y1, ly);
     }
   }
   let circle = null;
@@ -163144,7 +163144,7 @@ function modelSolids(item, smd, back) {
   }
   let solids = null;
   try {
-    solids = partSolids(item.lib || "", item.ref || "", localPads(item.node), box3, circle, smd);
+    solids = partSolids(item.lib || "", item.ref || "", localPads(item.node), box4, circle, smd);
   } catch {
     solids = null;
   }
@@ -163285,11 +163285,11 @@ function collect(K23, doc2, isSch4, others = []) {
     const lib = isSch4 && K23.kid(it.node, "lib_id");
     const name = [f5["Part Name"], f5.Name, f5.Symbol].find((s2) => s2 && s2 !== "~") || (lib ? K23.str(lib[1]).split(":").pop() : "");
     const identity = name || v.manufacturer ? `|${name || ""}|${v.manufacturer}` : "";
-    const key4 = v.vendor ? `${v.vendor}:${v.vendorId}` : `?${value}|${footprint}|${v.mpn}${identity}`;
-    let line3 = lines.get(key4);
+    const key5 = v.vendor ? `${v.vendor}:${v.vendorId}` : `?${value}|${footprint}|${v.mpn}${identity}`;
+    let line3 = lines.get(key5);
     if (!line3) {
-      line3 = { key: key4, refs: [], ids: [], value, footprint, ...name ? { name } : {}, ...v, part: null, err: "", loading: false, elsewhere: [], choices: f5["Part Choices"] || void 0, fields: f5 };
-      lines.set(key4, line3);
+      line3 = { key: key5, refs: [], ids: [], value, footprint, ...name ? { name } : {}, ...v, part: null, err: "", loading: false, elsewhere: [], choices: f5["Part Choices"] || void 0, fields: f5 };
+      lines.set(key5, line3);
     } else if (!line3.choices && f5["Part Choices"]) line3.choices = f5["Part Choices"];
     line3.refs.push(ref);
     if (!src.name) line3.ids.push(it.id);
@@ -163312,8 +163312,8 @@ var init_bom = __esm({
     ];
     MPN_FIELD = /^(mpn|mfr\.?\s*(part|pn|p\/n)(\s*(#|no\.?|number))?|manufacturer\s*part(\s*(#|no\.?|number))?|part\s*number)$/i;
     MAKER_FIELD = /^(manufacturer|mfr\.?|mfg\.?)$/i;
-    flag2 = (K23, node2, key4, def) => {
-      const k = K23.kid(node2, key4);
+    flag2 = (K23, node2, key5, def) => {
+      const k = K23.kid(node2, key5);
       return k ? K23.str(k[1]) !== "no" : def;
     };
     natural = (a, b) => a.localeCompare(b, "en", { numeric: true });
@@ -163504,10 +163504,10 @@ function listingPrice(prices, stock) {
   const stock_text = n3 === null ? "Stock unknown" : n3 <= 0 ? "Out of stock" : `${grouped(n3)} in stock`;
   return { breaks, unit: first ? first.price : null, currency: first ? first.currency : null, min_qty: first ? first.qty : null, stock: n3, price_text, stock_text, text: `${price_text} \xB7 ${stock_text}` };
 }
-function priceChipItem(fields, key4 = "chip") {
+function priceChipItem(fields, key5 = "chip") {
   const r = vendorRef(fields), hasVendor = !!r.vendor && !!r.vendorId;
   if (!r.mpn && !hasVendor) return null;
-  const item = { key: key4 };
+  const item = { key: key5 };
   if (r.mpn) item.mpn = r.mpn;
   if (r.manufacturer) item.manufacturer = r.manufacturer;
   if (hasVendor) {
@@ -164165,12 +164165,12 @@ async function readDatasheet(i) {
   if (!resp.ok) throw new ToolError(body && body.message || `The datasheet could not be read (${resp.status}).`);
   return body;
 }
-function once(key4, make) {
-  let p = cache2.get(key4);
+function once(key5, make) {
+  let p = cache2.get(key5);
   if (!p) {
     p = make();
-    cache2.set(key4, p);
-    p.catch(() => cache2.delete(key4));
+    cache2.set(key5, p);
+    p.catch(() => cache2.delete(key5));
   }
   return p;
 }
@@ -164341,24 +164341,24 @@ function footprintNode2(fpid, sexpr, ref, value, fields, nets2) {
   const seen = /* @__PURE__ */ new Set();
   for (const c of src.slice(2)) {
     if (!Array.isArray(c)) continue;
-    const key4 = c[0];
-    if (key4 === "version" || key4 === "generator" || key4 === "generator_version" || key4 === "uuid" || key4 === "at" || key4 === "tedit" || key4 === "tstamp") continue;
+    const key5 = c[0];
+    if (key5 === "version" || key5 === "generator" || key5 === "generator_version" || key5 === "uuid" || key5 === "at" || key5 === "tedit" || key5 === "tstamp") continue;
     const node2 = k.cloneNode(c);
-    if (key4 === "layer") {
+    if (key5 === "layer") {
       out2.push(node2);
       place3();
       continue;
     }
     place3();
-    if (key4 === "property") {
+    if (key5 === "property") {
       const name = k.str(node2[1]);
       seen.add(name);
       if (name === "Reference") node2[2] = ref;
       else if (name === "Value") node2[2] = value || k.str(node2[2]);
       else if (name in fields) node2[2] = fields[name];
     }
-    if ((key4 === "property" || key4 === "pad" || String(key4).startsWith("fp_")) && !k.kid(node2, "uuid")) node2.push(uuid());
-    if (key4 === "pad" && nets2) {
+    if ((key5 === "property" || key5 === "pad" || String(key5).startsWith("fp_")) && !k.kid(node2, "uuid")) node2.push(uuid());
+    if (key5 === "pad" && nets2) {
       const i = node2.findIndex((q6) => Array.isArray(q6) && q6[0] === "net");
       if (i >= 0) node2.splice(i, 1);
       const n3 = nets2(k.str(node2[1]));
@@ -164712,7 +164712,7 @@ function planSilk(doc2, opts2 = {}) {
     let b = [Infinity, Infinity, -Infinity, -Infinity];
     try {
       const cy = P5.courtyards({ node: fp.node });
-      for (const key4 of Object.keys(cy)) for (const loop of cy[key4]) for (const q6 of loop) b = [Math.min(b[0], q6[0]), Math.min(b[1], q6[1]), Math.max(b[2], q6[0]), Math.max(b[3], q6[1])];
+      for (const key5 of Object.keys(cy)) for (const loop of cy[key5]) for (const q6 of loop) b = [Math.min(b[0], q6[0]), Math.min(b[1], q6[1]), Math.max(b[2], q6[0]), Math.max(b[3], q6[1])];
     } catch {
     }
     if (b[0] > b[2]) for (const p of P5.padsOf(fp)) {
@@ -164942,11 +164942,11 @@ function planSilk(doc2, opts2 = {}) {
     jobs.push({ fp: fpNow, prop: here, ref: k.str(prop3[2]), side: ownSide, body, frames: /* @__PURE__ */ new Map(), horiz, was: prop3 });
   }
   const frame2 = (j, size2, turned3) => {
-    const key4 = size2 + (turned3 ? "t" : "h");
-    let f5 = j.frames.get(key4);
+    const key5 = size2 + (turned3 ? "t" : "h");
+    let f5 = j.frames.get(key5);
     if (!f5) {
       f5 = new Frame(doc2, j.fp, j.prop, turned3 ? j.horiz === 0 ? 90 : 0 : j.horiz, size2);
-      j.frames.set(key4, f5);
+      j.frames.set(key5, f5);
     }
     return f5;
   };
@@ -165346,7 +165346,7 @@ function foldModel(doc2, bends, thickness = 1.6, cellMm) {
   const warnings = [];
   const cell = cellMm || Math.max(0.2, Math.min(1.5, Math.max(bx1 - bx0, by1 - by0) / 220));
   const nx = Math.max(1, Math.ceil((bx1 - bx0) / cell)), ny = Math.max(1, Math.ceil((by1 - by0) / cell));
-  const grid2 = new Int32Array(nx * ny).fill(-1);
+  const grid3 = new Int32Array(nx * ny).fill(-1);
   const inBoard = (x, y) => shape2.outlines.some((o) => pointInPolygon2(o.contour, x, y) && !o.cutouts.some((c) => pointInPolygon2(c, x, y)));
   const B = [];
   for (const b of bends) {
@@ -165367,16 +165367,16 @@ function foldModel(doc2, bends, thickness = 1.6, cellMm) {
     const x = bx0 + (i + 0.5) * cell, y = by0 + (j + 0.5) * cell;
     if (!inBoard(x, y)) continue;
     const bi = B.findIndex((b) => pointInPolygon2(b.poly, x, y));
-    grid2[j * nx + i] = bi >= 0 ? -(2 + bi) : -3 - 1e6;
+    grid3[j * nx + i] = bi >= 0 ? -(2 + bi) : -3 - 1e6;
   }
   const UNL = -3 - 1e6;
   const regions = [];
-  for (let s2 = 0; s2 < grid2.length; s2++) {
-    if (grid2[s2] !== UNL) continue;
+  for (let s2 = 0; s2 < grid3.length; s2++) {
+    if (grid3[s2] !== UNL) continue;
     const id = regions.length;
     regions.push({ motion: ID, cells: 0, via: [] });
     const stack2 = [s2];
-    grid2[s2] = id;
+    grid3[s2] = id;
     while (stack2.length) {
       const c = stack2.pop();
       regions[id].cells++;
@@ -165385,8 +165385,8 @@ function foldModel(doc2, bends, thickness = 1.6, cellMm) {
         const a = i + di, b = j + dj;
         if (a < 0 || b < 0 || a >= nx || b >= ny) continue;
         const k = b * nx + a;
-        if (grid2[k] === UNL) {
-          grid2[k] = id;
+        if (grid3[k] === UNL) {
+          grid3[k] = id;
           stack2.push(k);
         }
       }
@@ -165394,7 +165394,7 @@ function foldModel(doc2, bends, thickness = 1.6, cellMm) {
   }
   const at7 = (x, y) => {
     const i = Math.floor((x - bx0) / cell), j = Math.floor((y - by0) / cell);
-    return i < 0 || j < 0 || i >= nx || j >= ny ? -1 : grid2[j * nx + i];
+    return i < 0 || j < 0 || i >= nx || j >= ny ? -1 : grid3[j * nx + i];
   };
   const sides = B.map((b) => {
     const count3 = (off) => {
@@ -165445,7 +165445,7 @@ function foldModel(doc2, bends, thickness = 1.6, cellMm) {
   regions.forEach((r, i) => {
     if (!done2.has(i) && r.cells > 4) warnings.push("A piece of the board is not joined to the rest by a bend; it is drawn where it lies.");
   });
-  return { cell, x0: bx0, y0: by0, nx, ny, grid: grid2, regions, bends: B, anchor: anchor2, thickness, warnings };
+  return { cell, x0: bx0, y0: by0, nx, ny, grid: grid3, regions, bends: B, anchor: anchor2, thickness, warnings };
 }
 function foldPoint(m, x, y, z2 = 0) {
   const i = Math.floor((x - m.x0) / m.cell), j = Math.floor((y - m.y0) / m.cell);
@@ -165787,8 +165787,8 @@ function schNets2(doc2) {
     const labels = /* @__PURE__ */ new Set();
     let best = "", rank2 = 0;
     for (const t of n3.terms) {
-      const key4 = t.key || "";
-      const m = /^(global|hier|local):(.*)$/.exec(key4);
+      const key5 = t.key || "";
+      const m = /^(global|hier|local):(.*)$/.exec(key5);
       if (m) {
         const rk = m[1] === "global" ? 3 : m[1] === "hier" ? 2 : 1;
         labels.add(m[2]);
@@ -166370,9 +166370,9 @@ async function runChecks(input) {
     if (doc2.type === "sch") throw new ToolError("The off-grid check is for the board; schematic items are always on the 1.27 mm grid (apply_changes align_to_grid moves stray ones).");
     const o = typeof input.off_grid === "object" ? input.off_grid : {};
     const g2 = typeof input.off_grid === "number" ? input.off_grid : o.grid;
-    const grid2 = Array.isArray(g2) ? [Number(g2[0]), Number(g2[1] ?? g2[0])] : typeof g2 === "number" ? [g2, g2] : null;
-    if (!grid2 || !(grid2[0] > 0) || !(grid2[1] > 0)) throw new ToolError("off_grid needs the grid in mm: off_grid: 0.5, or {grid: 0.5 | [x, y], tolerance?, graphics?, footprints?, vias?, tracks?}");
-    const rep = PCB3().offGrid.offGridReport(doc2, { grid: grid2, tolerance: o.tolerance, graphics: o.graphics === true, footprints: o.footprints, vias: o.vias, tracks: o.tracks });
+    const grid3 = Array.isArray(g2) ? [Number(g2[0]), Number(g2[1] ?? g2[0])] : typeof g2 === "number" ? [g2, g2] : null;
+    if (!grid3 || !(grid3[0] > 0) || !(grid3[1] > 0)) throw new ToolError("off_grid needs the grid in mm: off_grid: 0.5, or {grid: 0.5 | [x, y], tolerance?, graphics?, footprints?, vias?, tracks?}");
+    const rep = PCB3().offGrid.offGridReport(doc2, { grid: grid3, tolerance: o.tolerance, graphics: o.graphics === true, footprints: o.footprints, vias: o.vias, tracks: o.tracks });
     return {
       document: path2,
       check: "Off-Grid Items",
@@ -166519,8 +166519,8 @@ async function boardInfo() {
     }
     if (it.kind === "via") {
       const sz = k.kid(it.node, "size"), dr = k.kid(it.node, "drill");
-      const key4 = `${sz ? r38(k.num(sz[1])) : "?"}/${dr ? r38(k.num(dr[1])) : "?"}`;
-      vias2.set(key4, (vias2.get(key4) || 0) + 1);
+      const key5 = `${sz ? r38(k.num(sz[1])) : "?"}/${dr ? r38(k.num(dr[1])) : "?"}`;
+      vias2.set(key5, (vias2.get(key5) || 0) + 1);
     }
   }
   let unrouted = 0;
@@ -166869,11 +166869,11 @@ async function findDatasheets(input) {
     const ds = (f5.Datasheet || "").trim();
     const part = {};
     for (const [n3, v] of Object.entries(f5)) if (PART_FIELD.test(n3) && v && v !== "~") part[n3] = v;
-    const key4 = [it.value, doc2.type === "sch" ? it.lib : it.lib, ds, JSON.stringify(part)].join("\0");
-    let g2 = groups.get(key4);
+    const key5 = [it.value, doc2.type === "sch" ? it.lib : it.lib, ds, JSON.stringify(part)].join("\0");
+    let g2 = groups.get(key5);
     if (!g2) {
       g2 = { refs: [], value: it.value || "", [doc2.type === "sch" ? "lib_id" : "footprint"]: it.lib || "", footprint: doc2.type === "sch" ? f5.Footprint || "" : it.lib || "", datasheet: usableUrl(ds) ? ds : null, part_fields: Object.keys(part).length ? part : void 0 };
-      groups.set(key4, g2);
+      groups.set(key5, g2);
     }
     if (!g2.refs.includes(it.ref)) g2.refs.push(it.ref);
   }
@@ -166985,6 +166985,10 @@ function fieldHidden(k, p) {
   const eh = k.kid(ef, "hide");
   return !!eh && k.str(eh[1]) !== "no";
 }
+function fieldFixed(k, p) {
+  const fixed2 = k.kid(p, "do_not_autoplace");
+  return p.includes("do_not_autoplace") || !!fixed2 && k.str(fixed2[1]) !== "no";
+}
 function pieces2(doc2) {
   const s2 = SCH5(), k = K6();
   const list = [];
@@ -167014,7 +167018,7 @@ function pieces2(doc2) {
       }
       for (const g2 of it.geom || []) {
         if (g2.t !== "text" || g2.noBox) continue;
-        const field5 = shown2.get(g2.raw || g2.text) || shown2.get(g2.text) || (it.ref && String(g2.text).startsWith(it.ref) && String(g2.text).length <= it.ref.length + 1 ? "Reference" : "");
+        const field5 = g2.field || shown2.get(g2.raw || g2.text) || shown2.get(g2.text) || (it.ref && String(g2.text).startsWith(it.ref) && String(g2.text).length <= it.ref.length + 1 ? "Reference" : "");
         if (!field5) continue;
         add5({ owner: it.id, name: `${who} ${field5 === "Reference" ? "reference" : field5 === "Value" ? "value" : field5}`, kind: "text", box: textBox(g2), field: field5 });
       }
@@ -167043,11 +167047,199 @@ function pieces2(doc2) {
         add5({ owner: it.id, name: "frame", kind: "frame", seg: sg, box: [Math.min(sg[0], sg[2]), Math.min(sg[1], sg[3]), Math.max(sg[0], sg[2]), Math.max(sg[1], sg[3])] });
     } else if (it.kind === "sheet") {
       if (it.bbox) add5({ owner: it.id, name: `sheet ${it.name || ""}`.trim(), kind: "body", box: it.bbox.slice(), part: true });
+    } else if (isDivider(it)) {
+      const pts2 = k.ptsOf(it.node);
+      for (let i = 1; i < pts2.length; i++) {
+        const a = pts2[i - 1], b = pts2[i];
+        add5({
+          owner: it.id,
+          name: "section divider",
+          kind: "frame",
+          seg: [a[0], a[1], b[0], b[1]],
+          box: [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])]
+        });
+      }
     } else if (it.kind === "polyline" || it.kind === "circle" || it.kind === "arc" || it.kind === "bezier") {
       if (it.bbox) full3.set(it.id, grow5(full3.get(it.id) || null, it.bbox.slice()));
     } else if (it.bbox && (it.kind === "junction" || it.kind === "no_connect" || it.kind === "bus_entry")) full3.set(it.id, grow5(full3.get(it.id) || null, it.bbox.slice()));
   }
   return { list, full: full3 };
+}
+function isDivider(it) {
+  if (it.kind !== "polyline") return false;
+  const k = K6(), pts2 = k.ptsOf(it.node), stroke = k.kid(it.node, "stroke");
+  return pts2.length >= 2 && !!stroke && k.str(k.kid(stroke, "type")?.[1]) === "dash" && pts2.every(([x, y], i) => i === 0 || pts2[i - 1][0] === x || pts2[i - 1][1] === y);
+}
+function dividerSpans(line3, obstacles, shared2 = []) {
+  const vertical = line3[0] === line3[2], axis = vertical ? 1 : 0, cross5 = 1 - axis;
+  const at7 = line3[cross5], start = Math.min(line3[axis], line3[axis + 2]), end = Math.max(line3[axis], line3[axis + 2]);
+  const blocked = obstacles.find((b) => at7 >= b[cross5] - 0.2 && at7 <= b[cross5 + 2] + 0.2 && start <= b[axis + 2] + 0.2 && end >= b[axis] - 0.2);
+  if (blocked) throw new ToolError(`Divider ${line3} intersects visible content at ${blocked.map(r22)}. Resize the rectangular section or move its circuit, leaving 2.54 mm clear.`);
+  const holes = shared2.map((b) => [b[axis], b[axis + 2]]).sort((a, b) => a[0] - b[0]);
+  const result = [];
+  let pos2 = start;
+  function emit(stop) {
+    if (stop - pos2 > 1e-6) result.push(vertical ? [at7, pos2, at7, stop] : [pos2, at7, stop, at7]);
+  }
+  for (const [a, b] of holes) {
+    if (a >= end) break;
+    if (b <= pos2) continue;
+    emit(a);
+    pos2 = b;
+  }
+  emit(end);
+  return result;
+}
+function cellContents(doc2, full3, cell) {
+  const members = [], texts = [];
+  let content = null;
+  for (const [id, b] of full3) {
+    const it = doc2.items.get(id);
+    if (it.kind === "rectangle" || isDivider(it)) continue;
+    const x = (b[0] + b[2]) / 2, y = (b[1] + b[3]) / 2;
+    if (x < cell[0] || x > cell[2] || y < cell[1] || y > cell[3]) continue;
+    if (it.kind === "text" || it.kind === "text_box") texts.push(it);
+    else {
+      members.push(id);
+      content = grow5(content, b);
+    }
+  }
+  texts.sort((a, b) => full3.get(a.id)[1] - full3.get(b.id)[1]);
+  const notes = texts.slice(1).reduce((n3, it) => n3 + K6().str(it.node[1]).split("\n").length, 0);
+  const available = [cell[0], cell[1] + (texts.length ? 10.16 : 0), cell[2], cell[3] - (notes ? 3.81 + 2.286 * notes : 0)];
+  const parts = members.map((id) => doc2.items.get(id)).filter((o) => o.kind === "symbol" && !/^#/.test(o.ref)).map((o) => o.ref);
+  return { content, members, parts, texts, available };
+}
+function decouplingCaps(doc2) {
+  const caps = /* @__PURE__ */ new Set(), connections2 = /* @__PURE__ */ new Map();
+  const k = K6();
+  for (const it of doc2.items.values()) {
+    if (it.kind === "symbol" && /^C\d+$/i.test(it.ref) && /(?:^|:)(?:CP?|Capacitor)(?:_|$)/i.test(k.str(k.kid(it.node, "lib_id")?.[1]))) connections2.set(it.ref, []);
+  }
+  if (!connections2.size) return caps;
+  const ground = /^(?:[ADP]?GND|VSS|0V)(?:_\w+)?$/i;
+  const supply = /^(?:[+-]?(?:\d+(?:\.\d+)?V|\d+V\d+)|[AD]?V(?:CC|DD)[AD]?|V(?:BUS|USB|BAT|SYS|IN))(?:_\w+)?$/i;
+  const control = /_(?:EN|PG|OK|SENSE|FB|MODE|BYPASS|MON|DET|ADC|DIV)(?:_|$)/i;
+  for (const net of schNets2(doc2)) {
+    for (const { ref } of net.pins) connections2.get(ref)?.push(net.name.replace(/^\/+/, ""));
+  }
+  for (const [ref, names2] of connections2) {
+    if (names2.length === 2 && !names2.some((n3) => control.test(n3)) && names2.some((n3) => ground.test(n3)) && names2.some((n3) => supply.test(n3) && !ground.test(n3))) caps.add(ref);
+  }
+  return caps;
+}
+function isDecouplingCell(title, parts, caps) {
+  if (/\b(?:filter|load|timing|snubber)\b/i.test(title)) return false;
+  if (/\bbypass\b/i.test(title) && /\b(?:mode|path|signal|switch|routing|enable|operation)\b/i.test(title)) return false;
+  return parts.length > 0 && parts.every((ref) => caps.has(ref));
+}
+function sectionBoxes(doc2, list) {
+  const k = K6(), boxes = [], edges = list.filter((p) => p.kind === "frame");
+  for (const it of doc2.items.values()) {
+    if (it.kind === "rectangle") {
+      const a = k.kid(it.node, "start"), b = k.kid(it.node, "end");
+      if (a && b) boxes.push([Math.min(+a[1], +b[1]), Math.min(+a[2], +b[2]), Math.max(+a[1], +b[1]), Math.max(+a[2], +b[2])]);
+    }
+  }
+  if (!edges.some((p) => isDivider(doc2.items.get(p.owner)))) return boxes;
+  const { area: area4 } = pageAreas(doc2.page || [297, 210]);
+  const reached2 = area4.map((v, i) => edges.some((p) => Math.abs(p.box[i] - v) < 1e-5));
+  for (const it of doc2.items.values()) {
+    if (it.kind !== "text") continue;
+    const [x, y] = k.atOf(it.node);
+    let l = -Infinity, r = Infinity, t = -Infinity, b = Infinity;
+    for (const { box: [x0, y0, x1, y1] } of edges) {
+      if (y >= y0 && y <= y1 && x0 === x1) {
+        if (x0 < x) l = Math.max(l, x0);
+        else r = Math.min(r, x0);
+      }
+      if (x >= x0 && x <= x1 && y0 === y1) {
+        if (y0 < y) t = Math.max(t, y0);
+        else b = Math.min(b, y0);
+      }
+    }
+    const box4 = [l, t, r, b].map((v, i) => !Number.isFinite(v) && reached2[i] ? area4[i] : v);
+    if (box4.every(Number.isFinite) && !boxes.some((existing) => inside3(box4, existing))) boxes.push(box4);
+  }
+  return boxes;
+}
+function closedCell(b, edges, area4) {
+  if (!inside3(b, area4) || b[0] >= b[2] || b[1] >= b[3]) return false;
+  const eps = 1e-5;
+  if (edges.some((edge) => hit3(edge, shrink(b, eps)))) return false;
+  return b.every((at7, i) => {
+    if (Math.abs(at7 - area4[i]) < eps) return true;
+    const cross5 = i % 2, along3 = 1 - cross5;
+    const spans2 = edges.filter((e) => Math.abs(e[cross5] - at7) < eps && Math.abs(e[cross5 + 2] - at7) < eps).sort((a, c) => a[along3] - c[along3]);
+    let end = b[along3];
+    for (const span of spans2) {
+      if (span[along3] > end + eps) break;
+      end = Math.max(end, span[along3 + 2]);
+    }
+    return end >= b[along3 + 2] - eps;
+  });
+}
+function checkSections(doc2, list, full3, cells2, area4, titleBlock) {
+  const k = K6(), frames = list.filter((p) => p.kind === "frame"), edges = frames.map((p) => p.box);
+  const assigned = /* @__PURE__ */ new Set();
+  const errors = [], warnings = [];
+  const sizes2 = /* @__PURE__ */ new Set();
+  const caps = cells2.length ? decouplingCaps(doc2) : /* @__PURE__ */ new Set();
+  for (const box4 of cells2) {
+    const { members, parts, texts, content, available } = cellContents(doc2, full3, box4);
+    const head3 = texts[0], title = head3 ? k.str(head3.node[1]) : "";
+    const problem = (issue, warn = false) => (warn ? warnings : errors).push({ title, box: box4, issue });
+    if (!content && !head3) continue;
+    if (title !== "Decoupling" && isDecouplingCell(title, parts, caps))
+      problem('Use "Decoupling" for a supply capacitor section. Reserve "Bypass" for an actual bypass path or operating mode.');
+    if (!closedCell(box4, edges, area4)) problem("Complete all four straight sides to their corners. Remove stepped or broken borders.");
+    if (hit3(box4, titleBlock)) problem("Resize the section to leave the title block clear.");
+    for (const it of texts) {
+      assigned.add(it.id);
+      if (!inside3(full3.get(it.id), box4)) problem("Keep the heading and all notes completely inside their section.");
+    }
+    if (!head3 || !title || head3.kind !== "text") problem("Give this circuit a short, centered heading.");
+    else {
+      const [x, y] = k.atOf(head3.node);
+      const font = k.kid(k.kid(head3.node, "effects") || [], "font") || [];
+      const size2 = k.num(k.kid(font, "size")?.[2]);
+      sizes2.add(size2);
+      if (size2 < 3 || size2 > 4 || Math.abs(x - (box4[0] + box4[2]) / 2) > 0.1 || y - box4[1] > 7.62)
+        problem("Center a 3 to 4 mm heading above this circuit in the top of its own section.");
+    }
+    if (!content) {
+      problem("A section should contain its circuit. Check the heading and remove unused space.", true);
+      continue;
+    }
+    for (const id of members) assigned.add(id);
+    const margin = available.map((v, i) => (content[i] - v) * (i < 2 ? 1 : -1));
+    if (!inside3(content, box4) || margin.some((n3) => n3 < -0.01))
+      problem("Move the circuit clear of the borders, heading strip and notes.");
+    else if (margin.some((n3) => n3 < 2.53))
+      problem("Leave two grid steps (2.54 mm) of padding where practical.", true);
+    const dx = (margin[2] - margin[0]) / 2, dy = (margin[3] - margin[1]) / 2;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) > 0.65)
+      problem(`Center the whole circuit including fields and wires. Target shift (${r22(dx)}, ${r22(dy)}) mm, snapped to 1.27 mm.`);
+    if (Math.min(margin[0], margin[2]) > Math.max(12.7, (content[2] - content[0]) / 2) || Math.min(margin[1], margin[3]) > Math.max(12.7, (content[3] - content[1]) / 2))
+      problem("Consider a smaller cell to use the page more efficiently.", true);
+  }
+  if (sizes2.size > 1) warnings.push({ title: "", box: area4, issue: "Use a consistent heading size across equivalent sections." });
+  for (const [id, box4] of full3) {
+    const it = doc2.items.get(id);
+    if (isDivider(it)) continue;
+    if (it.kind === "rectangle") {
+      if (!cells2.some((b) => inside3(b, box4) && inside3(box4, b))) continue;
+      const stroke = k.kid(it.node, "stroke") || [], color2 = k.kid(stroke, "color") || [];
+      if (k.kid(stroke, "type")?.[1] !== "dash" || k.num(k.kid(stroke, "width")?.[1]) !== 0.13 || color2.slice(1, 4).join(",") !== "159,58,51")
+        errors.push({ title: "", box: box4, issue: "Use a 0.13 mm dashed #9F3A33 section border." });
+      continue;
+    }
+    if (!assigned.has(id) && (it.kind === "symbol" && !/^#/.test(it.ref) || it.kind === "text" && it.geom?.some((g2) => g2.t === "text" && g2.size >= 3)))
+      errors.push({ title: it.ref || k.str(it.node[1]), box: box4, issue: "Place this item inside a complete rectangular section with a heading." });
+    if (frames.some((p) => hit3(p.box, [box4[0] - 0.1, box4[1] - 0.1, box4[2] + 0.1, box4[3] + 0.1])))
+      errors.push({ title: it.ref || it.kind, box: box4, issue: "A divider touches visible content. Resize the section or move the circuit." });
+  }
+  return { ready: !errors.length, errors, warnings };
 }
 function fieldShifts(doc2, input = {}) {
   const { list } = pieces2(doc2);
@@ -167055,10 +167247,10 @@ function fieldShifts(doc2, input = {}) {
   const want2 = input.refs && input.refs.length ? new Set(input.refs.map((r) => r.toLowerCase())) : null;
   const within = input.within && input.within.length === 4 ? input.within : null;
   const T = 0.2, B = 0.3, G5 = 1.27;
-  const blocked = (me3, box3) => {
-    const t = shrink(box3, T);
+  const blocked = (me3, box4) => {
+    const t = shrink(box4, T);
     for (const o of list) {
-      if (o === me3 || o.box[0] > box3[2] || o.box[2] < box3[0] || o.box[1] > box3[3] || o.box[3] < box3[1]) continue;
+      if (o === me3 || o.box[0] > box4[2] || o.box[2] < box4[0] || o.box[1] > box4[3] || o.box[3] < box4[1]) continue;
       if (o.kind === "text") {
         if (hit3(t, shrink(o.box, T))) return true;
       } else if (o.kind === "body") {
@@ -167077,6 +167269,8 @@ function fieldShifts(doc2, input = {}) {
     if (want2 ? !want2.has(String(it.ref || "").toLowerCase()) : !input.power && /^#/.test(it.ref || "")) continue;
     if (within && !(it.x >= within[0] && it.x <= within[2] && it.y >= within[1] && it.y <= within[3])) continue;
     if (!blocked(p, p.box)) continue;
+    const k = K6(), prop3 = k.kids(it.node, "property").find((q6) => k.str(q6[1]) === p.field);
+    if (!prop3 || fieldFixed(k, prop3) || SCH5()._.isLockedNode(it.node)) continue;
     for (const [dx, dy] of steps) {
       const b = [p.box[0] + dx, p.box[1] + dy, p.box[2] + dx, p.box[3] + dy];
       if (blocked(p, b)) continue;
@@ -167087,51 +167281,65 @@ function fieldShifts(doc2, input = {}) {
   }
   return out2;
 }
-function snugFieldShifts(doc2, input = {}) {
-  const s2 = SCH5();
-  const { list } = pieces2(doc2);
-  const out2 = [];
-  const want2 = input.refs && input.refs.length ? new Set(input.refs.map((r) => r.toLowerCase())) : null;
-  const within = input.within && input.within.length === 4 ? input.within : null;
-  const GAP = 0.6;
+function passiveFieldShifts(doc2, input = {}, mode) {
+  const s2 = SCH5(), k = K6(), { list } = pieces2(doc2), out2 = [];
+  const want2 = input.refs?.length ? new Set(input.refs.map((r) => r.toLowerCase())) : null;
+  const within = input.within?.length === 4 ? input.within : null;
+  const { area: area4, title } = pageAreas(doc2.page || [297, 210]);
+  const round2 = (n3) => Math.abs(n3) < 51e-6 ? 0 : Math.round(n3 * 1e4) / 1e4;
   for (const it of doc2.items.values()) {
-    if (it.kind !== "symbol" || /^#/.test(it.ref || "")) continue;
-    if (want2 && !want2.has(String(it.ref || "").toLowerCase())) continue;
+    if (it.kind !== "symbol" || input.ids && !input.ids.has(it.id) || !it.ref || /^#/.test(it.ref) || s2._.isLockedNode(it.node)) continue;
+    if (want2 && !want2.has(it.ref.toLowerCase())) continue;
     if (within && !(it.x >= within[0] && it.x <= within[2] && it.y >= within[1] && it.y <= within[3])) continue;
     const pins2 = s2._.symbolPins(doc2, it);
-    if (pins2.length !== 2 || Math.abs(pins2[0].x - pins2[1].x) > 1e-3) continue;
-    const body = list.find((p) => p.id === it.id && p.kind === "body");
-    if (!body) continue;
-    for (const p of list) {
-      if (p.id !== it.id || !p.field) continue;
-      let dx = 0;
-      if (p.box[0] >= body.box[2] - 0.05) dx = body.box[2] + GAP - p.box[0];
-      else if (p.box[2] <= body.box[0] + 0.05) dx = body.box[0] - GAP - p.box[2];
-      if (Math.abs(dx) > 0.05) out2.push({ id: it.id, field: p.field, dx: r22(dx), dy: 0 });
+    if (pins2.length !== 2 || pins2.some((p) => p.hidden || p.type !== "passive")) continue;
+    const horizontal = Math.abs(pins2[0].y - pins2[1].y) < 1e-3, vertical = Math.abs(pins2[0].x - pins2[1].x) < 1e-3;
+    if (horizontal === vertical || (horizontal ? mode === "snug" : mode === "inline")) continue;
+    if (vertical ? !/^[RCL](?:\d|\?)/i.test(it.ref) : /^(?:J|P|CN|CON)(?:\d|\?)/i.test(it.ref)) continue;
+    const props2 = k.kids(it.node, "property").filter((p) => ["Reference", "Value"].includes(k.str(p[1])));
+    if (props2.length !== 2 || props2.some((p) => fieldHidden(k, p) || fieldFixed(k, p))) continue;
+    const own = list.filter((p) => p.id === it.id);
+    const body = own.find((p) => p.kind === "body")?.box, ref = own.find((p) => p.field === "Reference"), val = own.find((p) => p.field === "Value");
+    if (!body || !ref || !val) continue;
+    const rw = ref.box[2] - ref.box[0], rh = ref.box[3] - ref.box[1], vw = val.box[2] - val.box[0], vh = val.box[3] - val.box[1];
+    const x = (body[0] + body[2]) / 2, y = (body[1] + body[3]) / 2;
+    const onPage = inside3(body, area4);
+    const clear = (b) => {
+      if (onPage && (!inside3(b, area4) || hit3(b, title))) return false;
+      const pad2 = [b[0] - 0.1, b[1] - 0.1, b[2] + 0.1, b[3] + 0.1];
+      return !list.some((p) => p !== ref && p !== val && (p.seg ? segHits(p.seg, pad2) : hit3(p.box, pad2)));
+    };
+    const tryPair = (rx, ry, vx, vy) => {
+      const r = [rx, ry, rx + rw, ry + rh], v = [vx, vy, vx + vw, vy + vh];
+      if (hit3(r, v) || !clear(r) || !clear(v)) return false;
+      for (const [piece, box4] of [[ref, r], [val, v]]) {
+        const dx = round2(box4[0] - piece.box[0]), dy = round2(box4[1] - piece.box[1]);
+        if (dx || dy) out2.push({ id: it.id, field: piece.field, dx, dy });
+        piece.box = box4;
+      }
+      return true;
+    };
+    if (horizontal) {
+      const bottom = pins2[0].y - 0.35;
+      if (tryPair(body[0] - 0.4 - rw, bottom - rh, body[2] + 0.4, bottom - vh)) continue;
+      if (tryPair(x - rw / 2, body[1] - 0.4 - rh, x - vw / 2, body[3] + 0.4)) continue;
+      const top2 = body[1] - 0.4 - rh - 0.35 - vh;
+      tryPair(x - rw / 2, top2, x - vw / 2, top2 + rh + 0.35);
+    } else {
+      const top2 = y - (rh + 0.35 + vh) / 2;
+      for (const offset of [0, -1.27, 1.27]) {
+        const ry = top2 + offset, vy = ry + rh + 0.35;
+        if (tryPair(body[2] + 0.6, ry, body[2] + 0.6, vy) || tryPair(body[0] - 0.6 - rw, ry, body[0] - 0.6 - vw, vy)) break;
+      }
     }
   }
   return out2;
 }
-function inlineFieldShifts(doc2, refs) {
-  const s2 = SCH5();
-  const { list } = pieces2(doc2);
-  const out2 = [];
-  const want2 = new Set(refs.map((r) => r.toLowerCase()));
-  for (const it of doc2.items.values()) {
-    if (it.kind !== "symbol" || !want2.has(String(it.ref || "").toLowerCase())) continue;
-    const pins2 = s2._.symbolPins(doc2, it);
-    if (pins2.length !== 2 || Math.abs(pins2[0].y - pins2[1].y) > 1e-3) continue;
-    const y = pins2[0].y, xl = Math.min(pins2[0].x, pins2[1].x), xr = Math.max(pins2[0].x, pins2[1].x);
-    const body = list.find((p) => p.id === it.id && p.kind === "body");
-    if (!body) continue;
-    const bl2 = Math.max(body.box[0], xl), br = Math.min(body.box[2], xr);
-    for (const p of list) {
-      if (p.id !== it.id || !p.field) continue;
-      if (p.field === "Reference") out2.push({ id: it.id, field: p.field, dx: r22(bl2 - 0.4 - p.box[2]), dy: r22(y - 0.35 - p.box[3]) });
-      else if (p.field === "Value") out2.push({ id: it.id, field: p.field, dx: r22(br + 0.4 - p.box[0]), dy: r22(y - 0.35 - p.box[3]) });
-    }
-  }
-  return out2;
+function snugFieldShifts(doc2, input = {}) {
+  return passiveFieldShifts(doc2, input, "snug");
+}
+function inlineFieldShifts(doc2, refs, within) {
+  return passiveFieldShifts(doc2, { refs, within }, "inline");
 }
 function pageAreas(page) {
   const w = page[0] || 297, h3 = page[1] || 210;
@@ -167151,9 +167359,9 @@ function overlapsOf(doc2, list, full3) {
   const seen = /* @__PURE__ */ new Set();
   const say = (what, a, b, at7) => {
     const bn = typeof b === "string" ? b : b.name;
-    const key4 = [what, a.owner, a.name, typeof b === "string" ? b : b.owner + b.name].join("|");
-    if (seen.has(key4)) return;
-    seen.add(key4);
+    const key5 = [what, a.owner, a.name, typeof b === "string" ? b : b.owner + b.name].join("|");
+    if (seen.has(key5)) return;
+    seen.add(key5);
     out2.push({ what, a: a.name, b: bn, at: at7 });
   };
   const order = list.map((p, i) => i).sort((i, j) => list[i].box[0] - list[j].box[0]);
@@ -167200,7 +167408,8 @@ function overlapsOf(doc2, list, full3) {
           return true;
         }
         if (x.kind === "frame" && y.kind === "frame") {
-          if (segsCross2(x.seg, y.seg)) say("frames cross", x, y, mid(x.box, y.box));
+          if (segsCross2(x.seg, y.seg) && !(isDivider(doc2.items.get(x.owner)) && isDivider(doc2.items.get(y.owner))))
+            say("frames cross", x, y, mid(x.box, y.box));
           return true;
         }
         return false;
@@ -167245,7 +167454,7 @@ function surroundings(doc2, refs) {
   const s2 = SCH5(), k = K6();
   const want2 = new Set(refs.map((r) => r.toLowerCase()));
   const ids = /* @__PURE__ */ new Set();
-  const key4 = (x, y) => `${Math.round(x * 100)},${Math.round(y * 100)}`;
+  const key5 = (x, y) => `${Math.round(x * 100)},${Math.round(y * 100)}`;
   const at7 = /* @__PURE__ */ new Map();
   const put5 = (kx, v) => {
     const l = at7.get(kx);
@@ -167258,19 +167467,19 @@ function surroundings(doc2, refs) {
       const mine = want2.has(String(it.ref || "").toLowerCase()), power = /^#/.test(it.ref || "");
       if (mine) ids.add(it.id);
       for (const p of s2._.symbolPins(doc2, it)) {
-        const kx = key4(p.x, p.y);
+        const kx = key5(p.x, p.y);
         if (mine) start.push(kx);
         else put5(kx, { id: it.id, stop: !power });
       }
     } else if (it.kind === "wire" || it.kind === "bus") {
       const pts2 = k.ptsOf(it.node);
       if (pts2.length < 2) continue;
-      const a = key4(pts2[0][0], pts2[0][1]), b = key4(pts2[pts2.length - 1][0], pts2[pts2.length - 1][1]);
+      const a = key5(pts2[0][0], pts2[0][1]), b = key5(pts2[pts2.length - 1][0], pts2[pts2.length - 1][1]);
       put5(a, { id: it.id, other: b });
       put5(b, { id: it.id, other: a });
     } else if (it.kind === "label" || it.kind === "global_label" || it.kind === "hierarchical_label" || it.kind === "junction" || it.kind === "no_connect") {
       const [x, y] = k.atOf(it.node);
-      put5(key4(x, y), { id: it.id });
+      put5(key5(x, y), { id: it.id });
     }
   }
   const seen = /* @__PURE__ */ new Set();
@@ -167356,11 +167565,8 @@ async function checkLayout(input) {
   const cap = Math.max(1, Math.min(200, input.limit || 40));
   const k = K6();
   const sections = [];
-  for (const it of doc2.items.values()) {
-    if (it.kind !== "rectangle") continue;
-    const sa = k.kid(it.node, "start"), se = k.kid(it.node, "end");
-    if (!sa || !se) continue;
-    const b = [Math.min(k.num(sa[1]), k.num(se[1])), Math.min(k.num(sa[2]), k.num(se[2])), Math.max(k.num(sa[1]), k.num(se[1])), Math.max(k.num(sa[2]), k.num(se[2]))];
+  const cells2 = sectionBoxes(doc2, list);
+  for (const b of cells2) {
     let head3 = "", top2 = Infinity;
     const parts = [];
     for (const o of doc2.items.values()) {
@@ -167372,11 +167578,18 @@ async function checkLayout(input) {
         }
       } else if (o.kind === "symbol" && o.ref && !/^#/.test(o.ref) && o.x >= b[0] && o.x <= b[2] && o.y >= b[1] && o.y <= b[3] && !parts.includes(o.ref)) parts.push(o.ref);
     }
-    sections.push({ title: head3, box: b.map(r22), parts: parts.sort((x, y) => x.localeCompare(y, void 0, { numeric: true })) });
+    const { content } = cellContents(doc2, full3, b);
+    sections.push({
+      title: head3,
+      box: b.map(r22),
+      content: content?.map(r22) ?? null,
+      parts: parts.sort((x, y) => x.localeCompare(y, void 0, { numeric: true }))
+    });
   }
   sections.sort((x, y) => x.box[1] - y.box[1] || x.box[0] - y.box[0]);
   return {
     sections,
+    section_checks: checkSections(doc2, list, full3, cells2, area4, title),
     document: path2,
     page: (doc2.page || []).map(r22),
     paper: doc2.paper || "A4",
@@ -167392,12 +167605,12 @@ async function checkLayout(input) {
     wrapped: Array.isArray(input.wrap) ? input.wrap.map((q6) => wrapText2(String(q6.text || ""), q6.size || 1.27, q6.width || 60)) : void 0
   };
 }
-function itemsWithin(doc2, box3) {
+function itemsWithin(doc2, box4) {
   const { full: full3 } = pieces2(doc2);
   const out2 = [];
   for (const it of doc2.items.values()) {
     const b = full3.get(it.id) || it.bbox;
-    if (b && inside3(b, box3)) out2.push(it.id);
+    if (b && inside3(b, box4)) out2.push(it.id);
   }
   return out2;
 }
@@ -167764,12 +167977,12 @@ function smartGuideSettings(v) {
   s2.thresholdPx = Math.max(1, Math.min(30, +s2.thresholdPx || SMART_GUIDE_DEFAULTS.thresholdPx));
   return s2;
 }
-function features(axis, box3, courtyard, points2, s2, target2, outline, vertices) {
+function features(axis, box4, courtyard, points2, s2, target2, outline, vertices) {
   const out2 = [], o = axis === 0 ? 1 : 0;
-  if (box3) {
-    const lo = box3[o], hi = box3[o + 2];
-    if (s2.edges) out2.push({ v: box3[axis], kind: "edge", lo, hi, target: target2 }, { v: box3[axis + 2], kind: "edge", lo, hi, target: target2 });
-    if (s2.centers) out2.push({ v: (box3[axis] + box3[axis + 2]) / 2, kind: "center", lo, hi, target: target2 });
+  if (box4) {
+    const lo = box4[o], hi = box4[o + 2];
+    if (s2.edges) out2.push({ v: box4[axis], kind: "edge", lo, hi, target: target2 }, { v: box4[axis + 2], kind: "edge", lo, hi, target: target2 });
+    if (s2.centers) out2.push({ v: (box4[axis] + box4[axis + 2]) / 2, kind: "center", lo, hi, target: target2 });
   }
   if (!outline && courtyard && s2.courtyard) {
     const lo = courtyard[o], hi = courtyard[o + 2];
@@ -168037,7 +168250,7 @@ var init_smart_guides = __esm({
             for (let i = lowerBound(idx, f5.v - 1e-4); i < idx.length && idx[i].v <= f5.v + 1e-4; i++) {
               const t = idx[i];
               if (!matches2(f5.kind, t.kind)) continue;
-              const key4 = `${cls(t.kind)}${t.v.toFixed(4)}`, ex = byAt.get(key4);
+              const key5 = `${cls(t.kind)}${t.v.toFixed(4)}`, ex = byAt.get(key5);
               const lo = Math.min(f5.lo, t.lo), hi = Math.max(f5.hi, t.hi);
               const kind = f5.kind === "handle" || rank[t.kind] < rank[f5.kind] ? t.kind : f5.kind;
               const line3 = ex || { axis: axis === 0 ? "x" : "y", at: t.v, from: lo, to: hi, kind, marks: [] };
@@ -168045,7 +168258,7 @@ var init_smart_guides = __esm({
               line3.to = Math.max(line3.to, hi);
               if (rank[kind] < rank[line3.kind]) line3.kind = kind;
               for (const p of [f5.p, t.p]) if (p && !line3.marks.some((q6) => Math.abs(q6[0] - p[0]) < EPS2 && Math.abs(q6[1] - p[1]) < EPS2)) line3.marks.push([p[0], p[1]]);
-              byAt.set(key4, line3);
+              byAt.set(key5, line3);
               aligned.add(t.target);
             }
           }
@@ -168114,6 +168327,310 @@ var init_smart_guides = __esm({
       "group_center_y"
     ];
     at5 = (b, axis, w) => b[axis] + (b[axis + 2] - b[axis]) * w;
+  }
+});
+
+// web/domains/pcb/ai/schematic-format.ts
+function straighten(doc2, replace) {
+  const k = K6(), { full: full3 } = pieces2(doc2);
+  const ends = /* @__PURE__ */ new Map(), edges = [];
+  for (const it of doc2.items.values()) {
+    if (it.kind !== "wire" || locked(it.node)) continue;
+    const pts2 = k.ptsOf(it.node);
+    if (pts2.length !== 2) continue;
+    const [a, b] = pts2;
+    if (a[0] === b[0] === (a[1] === b[1])) continue;
+    const edge = { id: it.id, a, b, style: k.serialize(k.kid(it.node, "stroke") || ["stroke"]) };
+    edges.push(edge);
+    for (const p of pts2) {
+      const group = ends.get(key4(p)) || [];
+      group.push(edge);
+      ends.set(key4(p), group);
+    }
+  }
+  const free = (b, except, pad2) => {
+    for (const [id, o] of full3) {
+      if (!except.has(id) && o[0] <= b[2] + pad2 && o[2] >= b[0] - pad2 && o[1] <= b[3] + pad2 && o[3] >= b[1] - pad2) return false;
+    }
+    return true;
+  };
+  const seen = /* @__PURE__ */ new Set();
+  for (const edge of edges) {
+    if (seen.has(edge.id)) continue;
+    const chain3 = /* @__PURE__ */ new Set([edge.id]);
+    const walk2 = (start) => {
+      let p = start;
+      while (chain3.size < 64) {
+        const neighbours = ends.get(key4(p));
+        if (neighbours.length !== 2) break;
+        const next = neighbours.find((n3) => !chain3.has(n3.id));
+        if (!next || next.style !== edge.style || seen.has(next.id) || !free(box(p, p), new Set(neighbours.map((n3) => n3.id)), 1e-3)) break;
+        chain3.add(next.id);
+        p = key4(next.a) === key4(p) ? next.b : next.a;
+      }
+      return p;
+    };
+    const first = walk2(edge.a), last4 = walk2(edge.b);
+    for (const id of chain3) seen.add(id);
+    if (chain3.size < 2 || key4(first) === key4(last4)) continue;
+    const straight = first[0] === last4[0] || first[1] === last4[1];
+    if (!straight && chain3.size < 3) continue;
+    const clear = (a, b, margin) => {
+      const span = box(a, b);
+      for (const [id, other] of full3) {
+        if (chain3.has(id)) continue;
+        const x0 = Math.max(span[0], other[0] - margin), x1 = Math.min(span[2], other[2] + margin);
+        const y0 = Math.max(span[1], other[1] - margin), y1 = Math.min(span[3], other[3] + margin);
+        if (x0 > x1 || y0 > y1) continue;
+        if (![first, last4].some(([x, y]) => Math.max(Math.abs(x0 - x), Math.abs(x1 - x), Math.abs(y0 - y), Math.abs(y1 - y)) <= margin + 1e-3)) return false;
+      }
+      return true;
+    };
+    if (![...chain3].every((id) => {
+      const [a, b] = k.ptsOf(doc2.items.get(id).node);
+      return clear(a, b, 0);
+    })) continue;
+    const candidates = straight ? [[first, last4]] : [[first, [first[0], last4[1]], last4], [first, [last4[0], first[1]], last4]];
+    const path2 = candidates.find((row3) => row3.slice(1).every((end, i2) => clear(row3[i2], end, 0.15)));
+    if (!path2) continue;
+    let i = 0;
+    for (const id of chain3) {
+      if (i + 1 >= path2.length) {
+        replace(id, null);
+        full3.delete(id);
+        continue;
+      }
+      const node2 = k.cloneNode(doc2.items.get(id).node);
+      k.kid(node2, "pts").splice(1, 2, ["xy", ...path2[i]], ["xy", ...path2[i + 1]]);
+      full3.set(id, box(path2[i], path2[i + 1]));
+      replace(id, node2);
+      i++;
+    }
+  }
+}
+function formatSections(doc2, replace) {
+  const k = K6(), { list, full: full3 } = pieces2(doc2);
+  const boxes = sectionBoxes(doc2, list);
+  const caps = boxes.length ? decouplingCaps(doc2) : /* @__PURE__ */ new Set();
+  const set2 = (parent, tag, ...values) => {
+    const child2 = k.kid(parent, tag);
+    if (child2) child2.splice(1, child2.length - 1, ...values);
+    else parent.push([tag, ...values]);
+  };
+  for (const it of [...doc2.items.values()]) {
+    if (locked(it.node)) continue;
+    if (isDivider(it) || it.kind === "rectangle" && k.kid(k.kid(it.node, "stroke") || [], "type")?.[1] === "dash") {
+      const node2 = k.cloneNode(it.node), stroke = k.kid(node2, "stroke");
+      set2(stroke, "width", 0.13);
+      set2(stroke, "color", 159, 58, 51, 1);
+      replace(it.id, node2);
+    } else if (it.kind === "text") {
+      const node2 = k.cloneNode(it.node), [x, y, angle] = k.atOf(node2);
+      const effects = k.kid(node2, "effects"), font = effects && k.kid(effects, "font");
+      if (!font || angle || +(k.kid(font, "size")?.[2] || 0) < 2.5) continue;
+      const frame2 = boxes.find(([l2, t2, r5, b]) => x >= l2 && x <= r5 && y >= t2 && y < Math.min(b, t2 + 7.62));
+      if (!frame2) continue;
+      const [l, t, r] = frame2;
+      const { parts, texts } = cellContents(doc2, full3, frame2);
+      if (texts[0]?.id === it.id && isDecouplingCell(k.str(node2[1]), parts, caps)) node2[1] = "Decoupling";
+      set2(node2, "at", +((l + r) / 2).toFixed(4), +(t + 5.08).toFixed(4), 0);
+      const j = k.kid(effects, "justify");
+      if (j) effects.splice(effects.indexOf(j), 1);
+      set2(font, "size", 3.5, 3.5);
+      set2(font, "bold", "yes");
+      set2(font, "thickness", 0.7);
+      set2(font, "color", 0, 0, 0, 1);
+      const probe2 = k.addItem({ ...doc2, items: /* @__PURE__ */ new Map() }, node2, it.id);
+      const bounds = probe2.bbox;
+      if (!bounds || bounds[0] <= l || bounds[2] >= r || bounds[1] <= t || bounds[3] >= frame2[3]) continue;
+      if ([...full3].some(([id, b]) => id !== it.id && doc2.items.get(id).kind !== "rectangle" && !isDivider(doc2.items.get(id)) && bounds[0] < b[2] && bounds[2] > b[0] && bounds[1] < b[3] && bounds[3] > b[1])) continue;
+      replace(it.id, node2);
+      full3.set(it.id, bounds);
+    }
+  }
+}
+function centerCircuits(doc2, replace) {
+  const k = K6(), sch = window.CollabTools.sch._;
+  const { list, full: full3 } = pieces2(doc2), { area: area4, title } = pageAreas(doc2.page || [297, 210]);
+  const edges = list.filter((p) => p.kind === "frame").map((p) => p.box);
+  const snap2 = (d) => +(Math.round(d / 1.27) * 1.27).toFixed(4);
+  const overlaps2 = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+  const movable = /* @__PURE__ */ new Set(["wire", "bus", "bus_entry", "junction", "no_connect", "symbol", "label", "global_label", "hierarchical_label", "sheet"]);
+  for (const cell of sectionBoxes(doc2, list)) {
+    if (!closedCell(cell, edges, area4) || overlaps2(cell, title)) continue;
+    const { content: b, members, texts, available: a } = cellContents(doc2, full3, cell);
+    if (!b || !texts.length || !texts[0].geom?.some((g2) => g2.t === "text" && g2.size >= 3)) continue;
+    if (members.some((id) => {
+      const it = doc2.items.get(id);
+      return !movable.has(it.kind) || locked(it.node) || it.locked;
+    })) continue;
+    if (b[0] <= cell[0] || b[1] <= cell[1] || b[2] >= cell[2] || b[3] >= cell[3]) continue;
+    const dx = snap2((a[0] + a[2] - b[0] - b[2]) / 2), dy = snap2((a[1] + a[3] - b[1] - b[3]) / 2);
+    if (!dx && !dy) continue;
+    const target2 = [b[0] + dx - 0.2, b[1] + dy - 0.2, b[2] + dx + 0.2, b[3] + dy + 0.2];
+    if (target2[0] < a[0] || target2[1] < a[1] || target2[2] > a[2] || target2[3] > a[3]) continue;
+    const moving = new Set(members);
+    if ([...full3].some(([id, other]) => !moving.has(id) && doc2.items.get(id).kind !== "rectangle" && !isDivider(doc2.items.get(id)) && (overlaps2(target2, other) || overlaps2(b, other)))) continue;
+    for (const id of members) {
+      const it = doc2.items.get(id), node2 = k.cloneNode(it.node);
+      sch.shiftNode(it.kind, node2, dx, dy);
+      replace(id, node2);
+    }
+  }
+}
+function electricalState(doc2) {
+  const k = K6();
+  const symbols = [...doc2.items.values()].filter((it) => it.kind === "symbol").map((it) => [
+    it.id,
+    it.ref,
+    it.libId,
+    k.kids(it.node, "property").map((p) => [k.str(p[1]), k.str(p[2])])
+  ]).sort();
+  const nets2 = schNets2(doc2).map((n3) => JSON.stringify([n3.board, [...n3.labels].sort(), n3.pins.map((p) => [p.ref, p.number]).sort()])).sort();
+  return JSON.stringify([symbols, nets2]);
+}
+function formatSchematic(original) {
+  const k = K6(), sch = window.CollabTools.sch._;
+  const doc2 = { ...original, items: new Map(original.items), lib: new Map(original.lib) };
+  const nodes = /* @__PURE__ */ new Map();
+  function replace(id, node2) {
+    if (node2) k.addItem(doc2, node2, id);
+    else doc2.items.delete(id);
+    nodes.set(id, node2);
+  }
+  const before = electricalState(original);
+  straighten(doc2, replace);
+  formatSections(doc2, replace);
+  for (const it of original.items.values()) {
+    if (it.kind !== "symbol" || locked(it.node) || !sch.expectedPowerValue(doc2, it)) continue;
+    const node2 = sch.autoplaceNode(doc2, it, { manual: true, compactPower: true });
+    if (node2) replace(it.id, node2);
+  }
+  for (const getShifts of [passiveFieldShifts, fieldShifts]) {
+    const shifts = getShifts(doc2, { power: true });
+    for (const m of shifts) {
+      const it = doc2.items.get(m.id);
+      if (!it || locked(it.node)) continue;
+      const node2 = k.cloneNode(it.node);
+      const p = k.kids(node2, "property").find((q6) => k.str(q6[1]) === m.field);
+      const at7 = p && k.kid(p, "at");
+      if (!at7 || k.kid(p, "do_not_autoplace")?.[1] === "yes") continue;
+      at7[1] = +(k.num(at7[1]) + m.dx).toFixed(4);
+      at7[2] = +(k.num(at7[2]) + m.dy).toFixed(4);
+      replace(m.id, node2);
+    }
+  }
+  centerCircuits(doc2, replace);
+  if (before !== electricalState(doc2)) throw new ToolError("Formatting would alter a net, symbol, value or footprint. Nothing was applied.");
+  for (const [id, node2] of nodes) if (node2 && k.serialize(node2) === k.serialize(original.items.get(id).node)) nodes.delete(id);
+  return nodes;
+}
+var key4, locked, box;
+var init_schematic_format = __esm({
+  "web/domains/pcb/ai/schematic-format.ts"() {
+    "use strict";
+    init_design();
+    init_layout();
+    key4 = ([x, y]) => x + "," + y;
+    locked = (n3) => K6().kid(n3, "locked")?.[1] === "yes" || n3.includes("locked");
+    box = (a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])];
+  }
+});
+
+// web/domains/pcb/ai/optimize-symbol.ts
+function connections(doc2) {
+  return JSON.stringify(schNets2(doc2).map((n3) => [n3.board, [...n3.labels].sort(), n3.pins]));
+}
+function withoutAlias(node2) {
+  const k = K6(), copy = k.cloneNode(node2);
+  const at7 = copy.findIndex((child2) => Array.isArray(child2) && child2[0] === "lib_name");
+  if (at7 >= 0) copy.splice(at7, 1);
+  return k.serialize(copy);
+}
+function pinDefinitions(lib) {
+  const k = K6();
+  return JSON.stringify(k.kids(lib, "symbol").map((sub6) => [k.str(sub6[1]).slice(-4), k.kids(sub6, "pin").map((pin) => k.serialize(pin))]));
+}
+function optimizeSymbol(doc2, it) {
+  const k = K6(), s2 = window.CollabTools.sch._;
+  if (doc2.type !== "sch" || it.kind !== "symbol" || !/^U[0-9?]/i.test(it.ref || "") || s2.isLockedNode(it.node)) return null;
+  const original = it.node, [x, y, angle] = k.atOf(original);
+  if (!it.geom?.length || angle || k.kid(original, "mirror") || k.num(k.kid(original, "unit")?.[1], 1) !== 1) return null;
+  const id = k.str(k.kid(original, "lib_id")?.[1]);
+  const lib = doc2.lib.get(k.str(k.kid(original, "lib_name")?.[1]) || id);
+  if (!lib || !id || k.kid(lib, "extends") || k.kid(lib, "power")) return null;
+  const entry2 = k.cloneNode(lib), subs3 = k.kids(entry2, "symbol");
+  if (!subs3.length || subs3.some((sub6) => !/_[01]_[01]$/.test(k.str(sub6[1])))) return null;
+  const shapes2 = subs3.flatMap((sub6) => sub6.slice(2).filter(Array.isArray));
+  if (shapes2.some((g2) => !["pin", "rectangle", "unit_name"].includes(k.str(g2[0])))) return null;
+  const rects = shapes2.filter((g2) => g2[0] === "rectangle");
+  if (rects.length !== 1 || k.kid(rects[0], "private")) return null;
+  const [a, b] = ["start", "end"].map((tag) => k.kid(rects[0], tag));
+  if (!a || !b) return null;
+  const start = [k.num(a[1]), k.num(a[2])], end = [k.num(b[1]), k.num(b[2])];
+  const lo = [Math.min(start[0], end[0]), Math.min(start[1], end[1])];
+  const hi = [Math.max(start[0], end[0]), Math.max(start[1], end[1])];
+  const pins2 = s2.symbolPins(doc2, it);
+  if (pins2.length < 2 || pins2.length !== shapes2.filter((g2) => g2[0] === "pin").length || new Set(pins2.map((p) => p.number)).size !== pins2.length || new Set(pins2.map((p) => String(p.root))).size !== pins2.length) return null;
+  const free = [true, true], keepLo = [Infinity, Infinity], keepHi = [-Infinity, -Infinity];
+  for (const p of pins2) {
+    if (!p.number || p.hidden || p.shape !== "line" || !(p.len > 0)) return null;
+    const root8 = [r44(p.root[0] - x), r44(y - p.root[1])];
+    const axis2 = p.side === "left" || p.side === "right" ? 0 : 1, perp = 1 - axis2;
+    const edge = p.side === "left" || p.side === "bottom" ? lo[axis2] : hi[axis2];
+    if (root8[axis2] !== edge || root8[perp] < lo[perp] || root8[perp] > hi[perp]) return null;
+    free[axis2] = false;
+    keepLo[perp] = Math.min(keepLo[perp], root8[perp] - 2 * grid);
+    keepHi[perp] = Math.max(keepHi[perp], root8[perp] + 2 * grid);
+  }
+  const axis = free.indexOf(true);
+  if (axis < 0) return null;
+  const intersects2 = (box4) => box4[0] < x + hi[0] && box4[2] > x + lo[0] && box4[1] < y - lo[1] && box4[3] > y - hi[1];
+  for (const other of doc2.items.values()) if (other.id !== it.id && other.bbox && intersects2(other.bbox)) return null;
+  const pad2 = grid + Math.max(0, k.num(k.kid(k.kid(rects[0], "stroke") || [], "width")?.[1])) / 2;
+  for (const g2 of it.geom) {
+    if (g2.t !== "text") continue;
+    const box4 = k.geomBox(g2);
+    if (!box4) return null;
+    const near2 = axis ? y - box4[3] : box4[0] - x, far = axis ? y - box4[1] : box4[2] - x;
+    if (far <= lo[axis]) keepLo[axis] = lo[axis];
+    else if (near2 >= hi[axis]) keepHi[axis] = hi[axis];
+    else if (intersects2(box4)) {
+      keepLo[axis] = Math.min(keepLo[axis], near2 - pad2);
+      keepHi[axis] = Math.max(keepHi[axis], far + pad2);
+    }
+  }
+  const low = Math.max(lo[axis], r44(Math.floor(r44(keepLo[axis]) / grid) * grid));
+  const high = Math.min(hi[axis], r44(Math.ceil(r44(keepHi[axis]) / grid) * grid));
+  const reduction = r44(hi[axis] - lo[axis] - (high - low));
+  if (!(reduction >= grid && high - low >= 4 * grid)) return null;
+  a[axis + 1] = start[axis] < end[axis] ? low : high;
+  b[axis + 1] = start[axis] < end[axis] ? high : low;
+  const stem4 = id.split(":").pop();
+  let suffix = 1;
+  while (doc2.lib.has(stem4 + "_" + suffix)) suffix++;
+  const name = stem4 + "_" + suffix;
+  entry2[1] = name;
+  for (const sub6 of subs3) sub6[1] = name + k.str(sub6[1]).slice(-4);
+  const node2 = k.cloneNode(original), alias2 = k.kid(node2, "lib_name");
+  if (alias2) alias2[1] = name;
+  else node2.splice(node2.indexOf(k.kid(node2, "lib_id")), 0, ["lib_name", name]);
+  const view = { ...doc2, items: new Map(doc2.items), lib: new Map(doc2.lib) };
+  view.lib.set(name, entry2);
+  const sexpr = k.serializeItem(view, { kind: "symbol", node: node2 });
+  view.lib.delete(name);
+  const applied = k.applyChange(view, { kind: "MODIFIED", id: it.id, typeName: "SCH_SYMBOL", sexpr }, 1e4);
+  const updated = view.items.get(it.id), saved = view.lib.get(name);
+  if (!applied || !updated || !saved || k.serialize(saved) !== k.serialize(entry2) || pinDefinitions(saved) !== pinDefinitions(lib) || withoutAlias(updated.node) !== withoutAlias(original) || JSON.stringify(s2.symbolPins(view, updated)) !== JSON.stringify(pins2) || connections(view) !== connections(doc2)) throw new ToolError("Symbol data or connectivity changed during verification. Nothing was applied.");
+  return { sexpr, summary: `Reduce ${it.ref} body ${axis ? "height" : "width"} by ${reduction} mm on a schematic-only copy, ${pins2.length} pins unchanged` };
+}
+var grid, r44;
+var init_optimize_symbol = __esm({
+  "web/domains/pcb/ai/optimize-symbol.ts"() {
+    "use strict";
+    init_design();
+    grid = 1.27;
+    r44 = (x) => Math.round(x * 1e4) / 1e4;
   }
 });
 
@@ -168256,8 +168773,8 @@ var init_appstore = __esm({
           S8 = Object.assign({}, S8, patch);
           notify();
         },
-        slice(key4, patch) {
-          S8 = Object.assign({}, S8, { [key4]: Object.assign({}, S8[key4], patch) });
+        slice(key5, patch) {
+          S8 = Object.assign({}, S8, { [key5]: Object.assign({}, S8[key5], patch) });
           notify();
         },
         subscribe(fn) {
@@ -168633,9 +169150,9 @@ function ensure() {
   });
   stage.appendChild(el);
 }
-function fit3(box3) {
-  const s2 = Math.min((W10 - 2 * PAD) / box3[2], (H - 2 * PAD) / box3[3]);
-  return { s: s2, ox: PAD + (W10 - 2 * PAD - box3[2] * s2) / 2 - box3[0] * s2, oy: PAD + (H - 2 * PAD - box3[3] * s2) / 2 - box3[1] * s2 };
+function fit3(box4) {
+  const s2 = Math.min((W10 - 2 * PAD) / box4[2], (H - 2 * PAD) / box4[3]);
+  return { s: s2, ox: PAD + (W10 - 2 * PAD - box4[2] * s2) / 2 - box4[0] * s2, oy: PAD + (H - 2 * PAD - box4[3] * s2) / 2 - box4[1] * s2 };
 }
 function boxNow() {
   const b = contentBoxMm();
@@ -168671,13 +169188,13 @@ function paintPicture() {
   pic = pic || document.createElement("canvas");
   pic.width = el.width;
   pic.height = el.height;
-  const box3 = boxNow();
-  picBox = box3;
-  const f5 = fit3(box3);
+  const box4 = boxNow();
+  picBox = box4;
+  const f5 = fit3(box4);
   const ctx = pic.getContext("2d");
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, pic.width, pic.height);
-  const view = { ppm: f5.s, zoom: 1, panX: f5.ox + box3[0] * f5.s, panY: f5.oy + box3[1] * f5.s, x0: box3[0], y0: box3[1], dpr };
+  const view = { ppm: f5.s, zoom: 1, panX: f5.ox + box4[0] * f5.s, panY: f5.oy + box4[1] * f5.s, x0: box4[0], y0: box4[1], dpr };
   try {
     const opts2 = Object.assign({}, E.renderOpts || {}, { frame: isSch() ? void 0 : false, hidden: E.hiddenLayers, grid: 0, gridY: 0, selected: null, highlight: null, markers: void 0, flip: false, viewRot: 0 });
     KiCadCanvas.render(doc2, ctx, view, opts2);
@@ -168994,9 +169511,9 @@ function loadBundle(src) {
   return p;
 }
 function cadOffNote(doc2, kind, toPcb) {
-  const box3 = document.createElement("div");
-  box3.dataset.cadOff = doc2.docId;
-  box3.style.cssText = "max-width:460px;margin:72px auto;padding:0 16px;display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center;color:var(--ink)";
+  const box4 = document.createElement("div");
+  box4.dataset.cadOff = doc2.docId;
+  box4.style.cssText = "max-width:460px;margin:72px auto;padding:0 16px;display:flex;flex-direction:column;align-items:center;gap:12px;text-align:center;color:var(--ink)";
   const icon2 = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   icon2.setAttribute("viewBox", "0 0 24 24");
   icon2.setAttribute("width", "32");
@@ -169035,10 +169552,10 @@ function cadOffNote(doc2, kind, toPcb) {
   const note3 = document.createElement("p");
   note3.style.cssText = "margin:0;color:var(--ink-3);font-size:var(--fs-sm)";
   note3.textContent = "It can be turned off again in the account menu or the Junction menu.";
-  box3.append(icon2, title, text7, button2);
-  if (toPcb) box3.append(back);
-  box3.append(note3);
-  return box3;
+  box4.append(icon2, title, text7, button2);
+  if (toPcb) box4.append(back);
+  box4.append(note3);
+  return box4;
 }
 function closeHostedDoc() {
   const was = open2;
@@ -169298,9 +169815,9 @@ function noteAway(cid, p, now = Date.now()) {
 function noteMoved(cid, was, now, peers, t = Date.now()) {
   const a = was && was.state && was.state.cursor, b = now && now.state && now.state.cursor;
   if (!Array.isArray(b) || Array.isArray(a) && a[0] === b[0] && a[1] === b[1] && movedAt.has(cid)) return false;
-  const mine = movedAt.get(cid) ?? 0, key4 = personKey(cid, now);
+  const mine = movedAt.get(cid) ?? 0, key5 = personKey(cid, now);
   let switched = false;
-  for (const [other, q6] of Object.entries(peers)) if (other !== cid && q6 && personKey(other, q6) === key4 && (movedAt.get(other) ?? 0) >= mine) switched = true;
+  for (const [other, q6] of Object.entries(peers)) if (other !== cid && q6 && personKey(other, q6) === key5 && (movedAt.get(other) ?? 0) >= mine) switched = true;
   movedAt.set(cid, t);
   return switched;
 }
@@ -169324,39 +169841,39 @@ function groupPeers(peers, now = Date.now()) {
     if (!p || isOwnSession(p.user)) continue;
     const away = p.state?.away === true;
     if (away && awayFor(cid, p, now) >= AWAY_GONE_MS2) continue;
-    const key4 = personKey(cid, p);
-    let g2 = byKey.get(key4);
-    if (!g2) byKey.set(key4, g2 = { cids: [], front: null });
+    const key5 = personKey(cid, p);
+    let g2 = byKey.get(key5);
+    if (!g2) byKey.set(key5, g2 = { cids: [], front: null });
     g2.cids.push(cid);
     if (!away && g2.front === null) g2.front = cid;
   }
   const out2 = [];
-  for (const [key4, g2] of byKey) out2.push({ key: key4, cid: g2.front ?? g2.cids[0], cids: g2.cids, away: g2.front === null });
+  for (const [key5, g2] of byKey) out2.push({ key: key5, cid: g2.front ?? g2.cids[0], cids: g2.cids, away: g2.front === null });
   return out2;
 }
 function drawsSession(cid, peers, now = Date.now()) {
   const p = peers[cid];
   if (!p || isOwnSession(p.user)) return false;
   if (p.state?.away !== true) {
-    const key5 = personKey(cid, p), mine = movedAt.get(cid) ?? 0;
+    const key6 = personKey(cid, p), mine = movedAt.get(cid) ?? 0;
     for (const [other, q6] of Object.entries(peers)) {
-      if (other === cid || !q6 || q6.state?.away === true || personKey(other, q6) !== key5) continue;
+      if (other === cid || !q6 || q6.state?.away === true || personKey(other, q6) !== key6) continue;
       const theirs = movedAt.get(other) ?? 0;
       if (theirs > mine || theirs === mine && other < cid) return false;
     }
     return true;
   }
   if (awayFor(cid, p, now) >= AWAY_CURSOR_MS) return false;
-  const key4 = personKey(cid, p);
+  const key5 = personKey(cid, p);
   for (const [other, q6] of Object.entries(peers)) {
-    if (other === cid || !q6 || personKey(other, q6) !== key4) continue;
+    if (other === cid || !q6 || personKey(other, q6) !== key5) continue;
     if (q6.state?.away !== true || other < cid) return false;
   }
   return true;
 }
 function personColor(cid, peers) {
-  const p = peers[cid], key4 = personKey(cid, p);
-  const first = Object.keys(peers).sort().find((k) => personKey(k, peers[k]) === key4 && !isOwnSession(peers[k]?.user));
+  const p = peers[cid], key5 = personKey(cid, p);
+  const first = Object.keys(peers).sort().find((k) => personKey(k, peers[k]) === key5 && !isOwnSession(peers[k]?.user));
   const src = first && peers[first] || p;
   return src && src.user && src.user.color || "#4477ee";
 }
@@ -169397,17 +169914,17 @@ async function load() {
       for (const p of d.peers || []) {
         if (!p || p.clientId === E.myClientId || /(^|:)room-[a-z0-9]+$/.test(p.clientId)) continue;
         if (isOwnSession(p)) continue;
-        const entry2 = { user: p }, key4 = personKey(p.clientId, entry2);
+        const entry2 = { user: p }, key5 = personKey(p.clientId, entry2);
         if (d.docId === state.docId) {
-          here.add(key4);
+          here.add(key5);
           continue;
         }
-        if (side || where2.has(key4)) continue;
-        where2.set(key4, { cid: p.clientId, name: p.name || p.login || "peer", color: p.color || "#4477ee", docId: d.docId, path: d.path });
+        if (side || where2.has(key5)) continue;
+        where2.set(key5, { cid: p.clientId, name: p.name || p.login || "peer", color: p.color || "#4477ee", docId: d.docId, path: d.path });
       }
     }
     const inDoc = new Set(Object.entries(E.peerState).map(([cid, e]) => personKey(cid, e)));
-    const out2 = Array.from(where2.entries()).filter(([key4]) => !here.has(key4) && !inDoc.has(key4)).map(([, p]) => p);
+    const out2 = Array.from(where2.entries()).filter(([key5]) => !here.has(key5) && !inDoc.has(key5)).map(([, p]) => p);
     out2.sort((a, b) => a.path.localeCompare(b.path) || a.name.localeCompare(b.name));
     publish(out2);
   } catch (e) {
@@ -170017,12 +170534,12 @@ function setHotkeyFeedback(on2) {
 }
 function hotkeyCyclePopup(title, items, selection) {
   if (typeof document === "undefined" || !feedback) return;
-  if (!box) {
-    box = document.createElement("div");
-    box.className = "khotkey-cycle";
-    box.style.cssText = "position:fixed;z-index:450;padding:6px 8px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-2);box-shadow:var(--shadow);font:var(--fs-sm)/1.4 var(--font);color:var(--ink);pointer-events:none;min-width:120px";
-    box.setAttribute("role", "status");
-    document.body.appendChild(box);
+  if (!box2) {
+    box2 = document.createElement("div");
+    box2.className = "khotkey-cycle";
+    box2.style.cssText = "position:fixed;z-index:450;padding:6px 8px;background:var(--panel);border:1px solid var(--line);border-radius:var(--r-2);box-shadow:var(--shadow);font:var(--fs-sm)/1.4 var(--font);color:var(--ink);pointer-events:none;min-width:120px";
+    box2.setAttribute("role", "status");
+    document.body.appendChild(box2);
   }
   const head3 = document.createElement("div");
   head3.style.cssText = "font-weight:600;margin-bottom:4px";
@@ -170037,18 +170554,18 @@ function hotkeyCyclePopup(title, items, selection) {
     if (on2) row3.setAttribute("aria-current", "true");
     list.appendChild(row3);
   });
-  box.replaceChildren(head3, list);
+  box2.replaceChildren(head3, list);
   const host6 = document.getElementById("stage") || document.getElementById("canvas"), r = host6 ? host6.getBoundingClientRect() : null;
-  box.style.visibility = "hidden";
-  box.style.display = "block";
-  const w = box.offsetWidth, h3 = box.offsetHeight;
+  box2.style.visibility = "hidden";
+  box2.style.display = "block";
+  const w = box2.offsetWidth, h3 = box2.offsetHeight;
   const cx = r ? r.left + r.width / 2 : window.innerWidth / 2, cy = r ? r.top + r.height / 2 : window.innerHeight / 2;
-  box.style.left = Math.round(cx - w / 2) + "px";
-  box.style.top = Math.round(cy - h3 / 2) + "px";
-  box.style.visibility = "visible";
+  box2.style.left = Math.round(cx - w / 2) + "px";
+  box2.style.top = Math.round(cy - h3 / 2) + "px";
+  box2.style.visibility = "visible";
   if (timer2) clearTimeout(timer2);
   timer2 = setTimeout(() => {
-    if (box) box.style.display = "none";
+    if (box2) box2.style.display = "none";
     timer2 = null;
   }, SHOW_TIME_MS);
 }
@@ -170088,12 +170605,12 @@ function chainPopup(prefix, rows3) {
 function hideChainPopup() {
   if (chainBox) chainBox.style.display = "none";
 }
-var SHOW_TIME_MS, box, timer2, feedback, chainBox;
+var SHOW_TIME_MS, box2, timer2, feedback, chainBox;
 var init_hotkey_popup = __esm({
   "web/domains/pcb/editor/hotkey-popup.ts"() {
     "use strict";
     SHOW_TIME_MS = 1e3;
-    box = null;
+    box2 = null;
     timer2 = null;
     feedback = true;
     if (typeof window !== "undefined") window.kcHotkeyCyclePopup = hotkeyCyclePopup;
@@ -170984,10 +171501,10 @@ function evalExpr(text7, defUnit, vars = /* @__PURE__ */ new Map()) {
       const u2 = UNIT_RE.exec(src.slice(i));
       if (u2) {
         i += u2[0].length;
-        const key4 = u2[0].toLowerCase();
-        if (key4 === "\xB0" || key4 === "deg") return defUnit ? NaN : v2;
+        const key5 = u2[0].toLowerCase();
+        if (key5 === "\xB0" || key5 === "deg") return defUnit ? NaN : v2;
         if (!defUnit) return NaN;
-        v2 = v2 / scale2 * UNIT_MM2[key4];
+        v2 = v2 / scale2 * UNIT_MM2[key5];
       }
       return v2;
     }
@@ -171000,10 +171517,10 @@ function evalExpr(text7, defUnit, vars = /* @__PURE__ */ new Map()) {
     const u = /^(mm|cm|um|µm|inch|in|"|mils|mil|thou|°|deg)/i.exec(src.slice(i));
     if (u) {
       i += u[0].length;
-      const key4 = u[0].toLowerCase();
-      if (key4 === "\xB0" || key4 === "deg") return defUnit ? NaN : v;
+      const key5 = u[0].toLowerCase();
+      if (key5 === "\xB0" || key5 === "deg") return defUnit ? NaN : v;
       if (!defUnit) return NaN;
-      return v * UNIT_MM2[key4];
+      return v * UNIT_MM2[key5];
     }
     return v * scale2;
   }
@@ -171448,7 +171965,7 @@ function checkField(v, label, opts2) {
     input.checked = x;
   } };
 }
-function box2(title, ...children) {
+function box3(title, ...children) {
   return h2("div", { class: "pd-box" }, h2("div", { class: "hd" }, title), ...children);
 }
 function radioBox(title, choices, v, opts2) {
@@ -171549,39 +172066,39 @@ function treeBook(groups, start, opts2) {
   };
   let cur2 = "", filtering = false;
   const ARROW2 = '<svg viewBox="0 0 8 8" aria-hidden="true"><path d="M2.5 1l4 3-4 3z" fill="currentColor"/></svg>';
-  const setOpen = (key4, open6, remember = true) => {
-    const f5 = folders.get(key4);
+  const setOpen = (key5, open6, remember = true) => {
+    const f5 = folders.get(key5);
     if (!f5) return;
     f5.row.classList.toggle("open", open6);
     f5.row.setAttribute("aria-expanded", String(open6));
     f5.kids.hidden = !open6;
     if (remember) {
-      saved[key4] = open6;
+      saved[key5] = open6;
       save3();
     }
   };
-  const folder = (key4, row3, kids9, openByDefault, onName) => {
+  const folder = (key5, row3, kids9, openByDefault, onName) => {
     const tw = h2("span", { class: "tw", title: "Expand or collapse" });
     tw.innerHTML = ARROW2;
     row3.prepend(tw);
-    folders.set(key4, { row: row3, kids: kids9 });
+    folders.set(key5, { row: row3, kids: kids9 });
     tw.addEventListener("click", (ev) => {
       ev.stopPropagation();
-      setOpen(key4, kids9.hidden);
+      setOpen(key5, kids9.hidden);
     });
     row3.addEventListener("click", () => {
       if (onName) {
-        setOpen(key4, true);
+        setOpen(key5, true);
         onName();
-      } else setOpen(key4, kids9.hidden);
+      } else setOpen(key5, kids9.hidden);
     });
     row3.addEventListener("dblclick", (ev) => {
       if (onName) {
         ev.preventDefault();
-        setOpen(key4, kids9.hidden);
+        setOpen(key5, kids9.hidden);
       }
     });
-    setOpen(key4, key4 in saved ? !!saved[key4] : openByDefault, false);
+    setOpen(key5, key5 in saved ? !!saved[key5] : openByDefault, false);
   };
   const show6 = (label2, force) => {
     const pg = specs.get(label2);
@@ -171657,7 +172174,7 @@ function treeBook(groups, start, opts2) {
     const q6 = find.value.trim().toLowerCase();
     filtering = !!q6;
     let any = false;
-    for (const [key4, f5] of folders) {
+    for (const [key5, f5] of folders) {
       const name = (f5.row.querySelector(":scope > .nm")?.textContent || "").toLowerCase(), whole2 = !!q6 && name.includes(q6);
       f5.row.dataset.whole = whole2 ? "1" : "";
       mark(f5.row, q6);
@@ -171669,15 +172186,15 @@ function treeBook(groups, start, opts2) {
       mark(leaf, q6);
       if (hit5 && q6) any = true;
     }
-    for (const [key4, f5] of folders) {
+    for (const [key5, f5] of folders) {
       if (!q6) {
         f5.row.hidden = false;
-        setOpen(key4, key4 in saved ? !!saved[key4] : key4.startsWith("g:"), false);
+        setOpen(key5, key5 in saved ? !!saved[key5] : key5.startsWith("g:"), false);
         continue;
       }
       const shown2 = Array.from(f5.kids.querySelectorAll(".leaf:not(.fam)")).some((x) => !x.hidden) || f5.row.dataset.whole === "1";
       f5.row.hidden = !shown2;
-      setOpen(key4, shown2, false);
+      setOpen(key5, shown2, false);
     }
     if (!q6) for (const k of parents.get(cur2) || []) setOpen(k, true, false);
     none.hidden = !q6 || any;
@@ -171763,7 +172280,7 @@ function swatch(css3) {
   sw.append(i);
   return sw;
 }
-function grid(columns, rows3, opts2) {
+function grid2(columns, rows3, opts2) {
   let data = rows3, sel = -1, anchor2 = -1;
   const more = /* @__PURE__ */ new Set();
   const table4 = h2("table"), wrap = h2("div", { class: "pd-grid", style: opts2 && opts2.height ? `max-height:${opts2.height}` : null, "data-k": opts2 && opts2.key }, table4);
@@ -171973,7 +172490,7 @@ function listDialog(title, headers, items, onPick, opts2) {
     return o;
   });
   let shown2 = items.slice();
-  const g2 = grid(cols, toRows2(shown2), { height: "300px" });
+  const g2 = grid2(cols, toRows2(shown2), { height: "300px" });
   const filter = h2("input", { type: "text", placeholder: "Filter", "data-k": "filter", style: "width:100%;margin-bottom:6px" });
   const wild = (pat) => new RegExp("^" + pat.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$");
   filter.addEventListener("input", () => {
@@ -172117,8 +172634,8 @@ function reportPanel(height, opts2) {
   const draw2 = () => {
     list.replaceChildren();
     for (const l of lines) {
-      const key4 = l.severity === "error" ? "Errors" : l.severity === "warning" ? "Warnings" : l.severity === "action" ? "Actions" : "Infos";
-      if (!filters3.All.get() && !filters3[key4].get()) continue;
+      const key5 = l.severity === "error" ? "Errors" : l.severity === "warning" ? "Warnings" : l.severity === "action" ? "Actions" : "Infos";
+      if (!filters3.All.get() && !filters3[key5].get()) continue;
       list.append(l.busy ? h2("div", { class: "ln busy " + l.severity }, h2("span", { class: "pd-busy" }), l.text) : h2("div", { class: "ln " + l.severity }, l.text));
     }
     if (!list.childElementCount) list.append(h2("div", { class: "ln info" }, lines.length ? "" : opts2 && opts2.empty !== void 0 ? opts2.empty : "No changes to be made."));
@@ -174056,10 +174573,10 @@ function turnMats() {
   const t = viewTurn();
   if (!t) return null;
   const b = E.kdoc.bbox || [0, 0, 0, 0];
-  const key4 = [t.flip, t.viewRot, t.viewRotAt ? t.viewRotAt.join(",") : "", b.join(",")].join("|");
-  if (!turnCache || turnCache.key !== key4) {
+  const key5 = [t.flip, t.viewRot, t.viewRotAt ? t.viewRotAt.join(",") : "", b.join(",")].join("|");
+  if (!turnCache || turnCache.key !== key5) {
     const m = KiCadCanvas.viewMatrix(E.kdoc, t);
-    turnCache = { key: key4, m, inv: KiCadCanvas.matInv(m) };
+    turnCache = { key: key5, m, inv: KiCadCanvas.matInv(m) };
   }
   return turnCache;
 }
@@ -174623,7 +175140,7 @@ function syncPeerCursors(specs) {
   const now = performance.now(), keep = /* @__PURE__ */ new Set();
   for (const sp of specs) {
     keep.add(sp.cid);
-    const key4 = `${sp.name}\0${sp.color}\0${sp.note}\0${sp.say || ""}\0${sp.following ? 1 : 0}\0${sp.activity || ""}\0${sp.away ? 1 : 0}`;
+    const key5 = `${sp.name}\0${sp.color}\0${sp.note}\0${sp.say || ""}\0${sp.following ? 1 : 0}\0${sp.activity || ""}\0${sp.away ? 1 : 0}`;
     let c = cursors.get(sp.cid);
     if (!c) {
       const g2 = document.createElementNS(NS2, "g");
@@ -174635,8 +175152,8 @@ function syncPeerCursors(specs) {
     } else {
       sample(c, sp.at[0], sp.at[1], sp.ts, now);
     }
-    if (c.key !== key4) {
-      c.key = key4;
+    if (c.key !== key5) {
+      c.key = key5;
       build(c, sp);
     }
   }
@@ -174793,15 +175310,15 @@ function build(c, sp) {
     }
     if (cur2) lines.push(cur2);
     const lh = th * 1.3, ny = cy + th + 2 * pad2 + 3, nh = lines.length * lh + 2 * pad2;
-    const box3 = document.createElementNS(NS2, "rect"), txt = document.createElementNS(NS2, "text");
-    box3.setAttribute("x", String(cx));
-    box3.setAttribute("y", String(ny));
-    box3.setAttribute("height", String(nh));
-    box3.setAttribute("rx", "2");
-    box3.setAttribute("fill", "#16161a");
-    box3.setAttribute("fill-opacity", "0.94");
-    box3.setAttribute("stroke", color2);
-    box3.setAttribute("stroke-width", "1");
+    const box4 = document.createElementNS(NS2, "rect"), txt = document.createElementNS(NS2, "text");
+    box4.setAttribute("x", String(cx));
+    box4.setAttribute("y", String(ny));
+    box4.setAttribute("height", String(nh));
+    box4.setAttribute("rx", "2");
+    box4.setAttribute("fill", "#16161a");
+    box4.setAttribute("fill-opacity", "0.94");
+    box4.setAttribute("stroke", color2);
+    box4.setAttribute("stroke-width", "1");
     txt.setAttribute("font-size", String(th));
     txt.setAttribute("font-family", "system-ui, sans-serif");
     txt.setAttribute("fill", "#f2f2f4");
@@ -174815,7 +175332,7 @@ function build(c, sp) {
     });
     const note3 = document.createElementNS(NS2, "g");
     note3.setAttribute("class", "ai-note");
-    note3.appendChild(box3);
+    note3.appendChild(box4);
     note3.appendChild(txt);
     g2.appendChild(note3);
     let nw = 0;
@@ -174824,7 +175341,7 @@ function build(c, sp) {
     } catch {
     }
     if (!(nw > 0)) nw = Math.max(...lines.map((l) => l.length)) * 0.55 * th;
-    box3.setAttribute("width", String(nw + 2 * pad2));
+    box4.setAttribute("width", String(nw + 2 * pad2));
     below = ny + nh + 3;
   }
   if (sp.say) {
@@ -174838,12 +175355,12 @@ function build(c, sp) {
     }
     if (cur2) lines.push(cur2);
     const fs2 = th + 2, lh = fs2 * 1.3, bp = pad2 + 3, bh = lines.length * lh + 2 * bp;
-    const box3 = document.createElementNS(NS2, "rect"), txt = document.createElementNS(NS2, "text");
-    box3.setAttribute("x", String(cx));
-    box3.setAttribute("y", String(below));
-    box3.setAttribute("height", String(bh));
-    box3.setAttribute("rx", String(Math.min(12, bh / 2)));
-    box3.setAttribute("fill", color2);
+    const box4 = document.createElementNS(NS2, "rect"), txt = document.createElementNS(NS2, "text");
+    box4.setAttribute("x", String(cx));
+    box4.setAttribute("y", String(below));
+    box4.setAttribute("height", String(bh));
+    box4.setAttribute("rx", String(Math.min(12, bh / 2)));
+    box4.setAttribute("fill", color2);
     txt.setAttribute("font-size", String(fs2));
     txt.setAttribute("font-family", "system-ui, sans-serif");
     txt.setAttribute("fill", brightness(color2) > 0.5 ? "#000" : "#fff");
@@ -174857,7 +175374,7 @@ function build(c, sp) {
     });
     const say = document.createElementNS(NS2, "g");
     say.setAttribute("class", "peer-say");
-    say.appendChild(box3);
+    say.appendChild(box4);
     say.appendChild(txt);
     g2.appendChild(say);
     let sw = 0;
@@ -174866,7 +175383,7 @@ function build(c, sp) {
     } catch {
     }
     if (!(sw > 0)) sw = Math.max(...lines.map((l) => l.length)) * 0.55 * fs2;
-    box3.setAttribute("width", String(sw + 2 * bp));
+    box4.setAttribute("width", String(sw + 2 * bp));
   }
   tag.addEventListener("click", (ev) => {
     ev.stopPropagation();
@@ -174972,10 +175489,10 @@ function breakFollow() {
 function renderPeers() {
   const want2 = E.pendingFollow;
   if (want2) {
-    const key4 = Object.keys(E.peerState).find((k) => k === want2 || k.endsWith(":" + want2));
-    if (key4) {
+    const key5 = Object.keys(E.peerState).find((k) => k === want2 || k.endsWith(":" + want2));
+    if (key5) {
       E.pendingFollow = null;
-      followAction(key4);
+      followAction(key5);
       return;
     }
   }
@@ -174986,8 +175503,8 @@ function renderPeers() {
     return { cid: g2.cid, name: peerName(p), color: personColor(g2.cid, E.peerState), presenting, activity: peerActivityText(p.state), editing: editing ? `${editing.id}|${editing.field}` : void 0 };
   });
   if (E.followPeer && !list.some((r) => r.cid === E.followPeer)) {
-    const p = E.peerState[E.followPeer], key4 = p ? personKey(E.followPeer, p) : null;
-    const now = key4 ? list.find((r) => personKey(r.cid, E.peerState[r.cid]) === key4) : void 0;
+    const p = E.peerState[E.followPeer], key5 = p ? personKey(E.followPeer, p) : null;
+    const now = key5 ? list.find((r) => personKey(r.cid, E.peerState[r.cid]) === key5) : void 0;
     if (now) E.followPeer = now.cid;
   }
   const peers = { elsewhere: store.get().peers.elsewhere, list, follow: E.followPeer, followCursor: E.followCursor, presenting: E.presenting };
@@ -175107,10 +175624,10 @@ function sendPresence(mmPos, ghostSegs) {
 }
 function cachedSelection(picked) {
   const moving = presenceMoving();
-  const key4 = [...picked].join("\0");
-  if (!moving && selCache && selCache.key === key4 && selCache.doc === E.kdoc && performance.now() - selCache.at < 250) return selCache.sel;
+  const key5 = [...picked].join("\0");
+  if (!moving && selCache && selCache.key === key5 && selCache.doc === E.kdoc && performance.now() - selCache.at < 250) return selCache.sel;
   const sel = presenceSelection2(E.kdoc, picked, E.IU, moving);
-  selCache = moving ? null : { key: key4, doc: E.kdoc, at: performance.now(), sel };
+  selCache = moving ? null : { key: key5, doc: E.kdoc, at: performance.now(), sel };
   return sel;
 }
 function fitPresence(st) {
@@ -175140,9 +175657,9 @@ function fitPresence(st) {
     delete out2.ghost;
     size2 = sizeOf(out2);
   }
-  for (const key4 of ["selectionParts", "highlight", "highlightNets"]) {
-    while (size2 > PRESENCE_LIMIT && out2[key4]?.length) {
-      out2[key4] = out2[key4].slice(0, Math.floor(out2[key4].length / 2));
+  for (const key5 of ["selectionParts", "highlight", "highlightNets"]) {
+    while (size2 > PRESENCE_LIMIT && out2[key5]?.length) {
+      out2[key5] = out2[key5].slice(0, Math.floor(out2[key5].length / 2));
       size2 = sizeOf(out2);
     }
   }
@@ -175156,8 +175673,8 @@ function anchorMm(it) {
     const a = K23.atOf(n3);
     return a ? [a[0], a[1]] : null;
   }
-  for (const key4 of ["start", "center"]) {
-    const p = K23.kid(n3, key4);
+  for (const key5 of ["start", "center"]) {
+    const p = K23.kid(n3, key5);
     if (p) return [K23.num(p[1]), K23.num(p[2])];
   }
   const pts2 = K23.ptsOf(n3);
@@ -175350,7 +175867,7 @@ function saveUserHotkeys(user2) {
 function allHotkeyActions() {
   return Object.entries(ACTIONS);
 }
-function userTouchedKey(key4) {
+function userTouchedKey(key5) {
   if (!TOUCHED) {
     TOUCHED = /* @__PURE__ */ new Set();
     for (const a of Object.values(ACTIONS)) {
@@ -175359,7 +175876,7 @@ function userTouchedKey(key4) {
       for (const k of was) if (!now.includes(k)) TOUCHED.add(k);
     }
   }
-  return TOUCHED.has(normKey(key4));
+  return TOUCHED.has(normKey(key5));
 }
 function menuMeta(editor3, id) {
   if (editor3) {
@@ -175368,8 +175885,8 @@ function menuMeta(editor3, id) {
   }
   return ACTIONS[`ACTIONS::${id}`] || (editor3 ? null : ACTIONS[`SCH_ACTIONS::${id}`] || ACTIONS[`PCB_ACTIONS::${id}`] || null);
 }
-function normKey(key4) {
-  const s2 = splitKey(key4), k = kicadKeyName(s2.key);
+function normKey(key5) {
+  const s2 = splitKey(key5), k = kicadKeyName(s2.key);
   const mods2 = [s2.ctrl ? "Ctrl" : "", s2.shift ? "Shift" : "", s2.alt ? "Alt" : "", s2.meta ? "Meta" : "", s2.super ? "Win" : "", s2.altGr ? "AltGr" : ""].filter(Boolean);
   return [...mods2, k.length === 1 ? k.toUpperCase() : k].join("+");
 }
@@ -175385,7 +175902,7 @@ function chainBindings(editor3) {
   }
   return l;
 }
-function hotkeyOwners(editor3, key4) {
+function hotkeyOwners(editor3, key5) {
   let m = OWNERS[editor3];
   if (!m) {
     m = /* @__PURE__ */ new Map();
@@ -175402,7 +175919,7 @@ function hotkeyOwners(editor3, key4) {
     }
     OWNERS[editor3] = m;
   }
-  return m.get(normKey(key4)) || [];
+  return m.get(normKey(key5)) || [];
 }
 var G4, raw, ACTIONS, CLASS, HOTKEYS_STORE, TOUCHED, OWNERS, CHAINS;
 var init_menuspec = __esm({
@@ -175533,7 +176050,7 @@ function comboBox(input, options, cfg2 = {}) {
   let source = typeof options === "function" ? options : () => options, lazy = typeof options === "function";
   const read3 = () => filtered ? sorted(source()) : source().slice();
   let all2 = read3(), list = all2.slice();
-  let pop = null, box3 = null, filt = null, hi = -1, undo = [];
+  let pop = null, box4 = null, filt = null, hi = -1, undo = [];
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = "btn kcombo-btn";
@@ -175569,14 +176086,14 @@ function comboBox(input, options, cfg2 = {}) {
   };
   sync2();
   new MutationObserver(sync2).observe(input, { attributes: true, attributeFilter: ["disabled"] });
-  const rows3 = () => box3 ? Array.from(box3.querySelectorAll(".ksel-opt")) : [];
+  const rows3 = () => box4 ? Array.from(box4.querySelectorAll(".ksel-opt")) : [];
   const highlight = (i) => {
     hi = i;
     rows3().forEach((r5, k) => r5.classList.toggle("hi", k === i));
     const r = rows3()[i];
-    if (r && box3) {
-      if (r.offsetTop < box3.scrollTop) box3.scrollTop = r.offsetTop;
-      else if (r.offsetTop + r.offsetHeight > box3.scrollTop + box3.clientHeight) box3.scrollTop = r.offsetTop + r.offsetHeight - box3.clientHeight;
+    if (r && box4) {
+      if (r.offsetTop < box4.scrollTop) box4.scrollTop = r.offsetTop;
+      else if (r.offsetTop + r.offsetHeight > box4.scrollTop + box4.clientHeight) box4.scrollTop = r.offsetTop + r.offsetHeight - box4.clientHeight;
       input.setAttribute("aria-activedescendant", r.id);
     }
   };
@@ -175594,7 +176111,7 @@ function comboBox(input, options, cfg2 = {}) {
     if (!pop) return;
     pop.remove();
     pop = null;
-    box3 = null;
+    box4 = null;
     filt = null;
     undo.forEach((f5) => f5());
     undo = [];
@@ -175603,8 +176120,8 @@ function comboBox(input, options, cfg2 = {}) {
     input.removeAttribute("aria-activedescendant");
   }
   const fillRows = () => {
-    if (!box3 || !pop) return;
-    box3.replaceChildren(...list.map((t, i) => {
+    if (!box4 || !pop) return;
+    box4.replaceChildren(...list.map((t, i) => {
       const r = document.createElement("div");
       r.className = "ksel-opt" + (t === input.value ? " on" : "");
       r.dataset.i = String(i);
@@ -175627,7 +176144,7 @@ function comboBox(input, options, cfg2 = {}) {
     const p = pop;
     if (!p) return;
     p.style.maxHeight = "";
-    if (box3 && filtered) box3.style.maxHeight = "";
+    if (box4 && filtered) box4.style.maxHeight = "";
     const r = el5.getBoundingClientRect(), vw = window.innerWidth, vh = window.innerHeight, M = 4;
     p.style.minWidth = r.width + "px";
     p.style.maxWidth = Math.max(160, vw - 2 * M) + "px";
@@ -175636,7 +176153,7 @@ function comboBox(input, options, cfg2 = {}) {
     p.style.maxHeight = h3 + "px";
     p.style.top = (up ? Math.max(M, r.top - 2 - h3) : Math.min(r.bottom + 2, vh - M - h3)) + "px";
     p.style.left = Math.max(M, Math.min(r.left, vw - M - p.offsetWidth)) + "px";
-    if (box3 && filtered) box3.style.maxHeight = Math.max(20, h3 - (box3.offsetTop - p.clientTop) - 4) + "px";
+    if (box4 && filtered) box4.style.maxHeight = Math.max(20, h3 - (box4.offsetTop - p.clientTop) - 4) + "px";
   }
   function open6() {
     if (pop || input.disabled) return;
@@ -175668,7 +176185,7 @@ function comboBox(input, options, cfg2 = {}) {
       b.id = p.id + "-list";
       b.setAttribute("role", "listbox");
       p.append(lab, f5, b);
-      box3 = b;
+      box4 = b;
       filt = f5;
       f5.addEventListener("beforeinput", (ev) => {
         const d = ev.data;
@@ -175686,7 +176203,7 @@ function comboBox(input, options, cfg2 = {}) {
       });
     } else {
       p.setAttribute("role", "listbox");
-      box3 = p;
+      box4 = p;
     }
     fillRows();
     p.addEventListener("pointerdown", (ev) => {
@@ -175702,7 +176219,7 @@ function comboBox(input, options, cfg2 = {}) {
     });
     document.body.append(p);
     place3();
-    menuScroller(box3, { combo: true });
+    menuScroller(box4, { combo: true });
     const cur2 = list.indexOf(input.value);
     highlight(filtered ? cur2 : Math.max(0, cur2));
     if (filt) filt.focus();
@@ -175841,14 +176358,14 @@ function focusHit(hit5) {
   const P5 = PT5();
   if (!doc2 || !P5) return;
   clearSelection();
-  let center = null, box3 = null;
+  let center = null, box4 = null;
   if (hit5.kind === "item") {
     const it = doc2.items.get(hit5.id);
     if (!it) return;
     toolCtx().setSelection([hit5.id]);
-    if (it.bbox) box3 = [it.bbox[0], it.bbox[1], it.bbox[2] - it.bbox[0], it.bbox[3] - it.bbox[1]];
+    if (it.bbox) box4 = [it.bbox[0], it.bbox[1], it.bbox[2] - it.bbox[0], it.bbox[3] - it.bbox[1]];
     const at7 = it.kind === "zone" || !it.bbox ? null : KiCadCanvas.atOf(it.node);
-    center = at7 ? [at7[0], at7[1]] : box3 ? [box3[0] + box3[2] / 2, box3[1] + box3[3] / 2] : null;
+    center = at7 ? [at7[0], at7[1]] : box4 ? [box4[0] + box4[2] / 2, box4[1] + box4[3] / 2] : null;
   } else if (hit5.kind === "marker") {
     center = [hit5.x, hit5.y];
   } else if (hit5.name) {
@@ -175872,7 +176389,7 @@ function focusHit(hit5) {
         }
       }
       if (x0 < Infinity) {
-        box3 = [x0, y0, x1 - x0, y1 - y0];
+        box4 = [x0, y0, x1 - x0, y1 - y0];
         center = [(x0 + x1) / 2, (y0 + y1) / 2];
       }
     }
@@ -175882,14 +176399,14 @@ function focusHit(hit5) {
     return;
   }
   focusOnLocation2(center[0], center[1]);
-  if (box3 && box3[2] > 0 && box3[3] > 0) {
+  if (box4 && box4[2] > 0 && box4[3] > 0) {
     const ppm = stage.clientWidth / mmW(), vw = stage.clientWidth / (ppm * E.zoom), vh = stage.clientHeight / (ppm * E.zoom);
-    const scale2 = Math.min(vw / 2 / box3[2], vh / 2 / box3[3]);
+    const scale2 = Math.min(vw / 2 / box4[2], vh / 2 / box4[3]);
     if (scale2 < 1) {
       E.zoom *= scale2;
       E.viewTouched = true;
       applyView();
-      focusOnLocation2(box3[0] + box3[2] / 2, box3[1] + box3[3] / 2);
+      focusOnLocation2(box4[0] + box4[2] / 2, box4[1] + box4[3] / 2);
     }
   }
   toolCtx().requestRender();
@@ -176001,13 +176518,13 @@ function openBoardFind() {
           search(true);
         }
       });
-      const chk = (label, key4, id) => {
-        const box3 = h2("input", { type: "checkbox", id, checked: O[key4] });
-        box3.addEventListener("change", () => {
-          O[key4] = box3.checked;
-          if (key4 !== "wrap") upToDate = false;
+      const chk = (label, key5, id) => {
+        const box4 = h2("input", { type: "checkbox", id, checked: O[key5] });
+        box4.addEventListener("change", () => {
+          O[key5] = box4.checked;
+          if (key5 !== "wrap") upToDate = false;
         });
-        return h2("label", { class: "kd-chk", style: "display:flex;align-items:center;gap:6px;margin:3px 0;white-space:nowrap" }, box3, label);
+        return h2("label", { class: "kd-chk", style: "display:flex;align-items:center;gap:6px;margin:3px 0;white-space:nowrap" }, box4, label);
       };
       const btn = (label, id, fn, primary = false) => h2("button", { class: "btn" + (primary ? " primary" : ""), type: "button", id, style: "width:120px", onclick: fn }, label);
       const left = h2(
@@ -176452,8 +176969,8 @@ function compute() {
     proSeen = E.proSettings;
     proGen++;
   }
-  const key4 = `${projectKey()}|${cur2.docId}|${docGen}|${loadedVer}|${topKey}|${proGen}`;
-  if (computed && computed.key === key4) return computed;
+  const key5 = `${projectKey()}|${cur2.docId}|${docGen}|${loadedVer}|${topKey}|${proGen}`;
+  if (computed && computed.key === key5) return computed;
   const files = /* @__PURE__ */ new Map(), docs = /* @__PURE__ */ new Map();
   for (const d of schDocs()) {
     if (d.docId === cur2.docId) {
@@ -176478,7 +176995,7 @@ function compute() {
   const tops = topLevelSchematics().map((t) => ({ sheet: files.get(t.doc.path), name: t.name, uuid: t.uuid })).filter((t) => !!t.sheet);
   const nl = NL().buildNetlist(tops.length > 1 ? tops : rootFile, resolve2, { symbolPins: h3.symbolPins, isPower: (d, it) => h3.isPowerSymbol(d, String((KiCadCanvas.kid(it.node, "lib_id") || [])[1])) }, project5, NL().netlistOptions(E.proSettings || null));
   const map = nl.netMap || /* @__PURE__ */ new Map(), instances = nl.instances || [];
-  computed = { map, instances, index: SN().nameIndex(map), rootName: stem4, docs, key: key4, netclassLabels: nl.netclassLabels };
+  computed = { map, instances, index: SN().nameIndex(map), rootName: stem4, docs, key: key5, netclassLabels: nl.netclassLabels };
   return computed;
 }
 function netMap() {
@@ -176568,8 +177085,8 @@ function nameOfPick(pick2) {
       }
     }
   }
-  const key4 = inst2.index + "|" + it.id + (pin !== void 0 ? "#pin:" + pin : "");
-  return { name: c.index.get(key4) || null, inst: inst2.index, id: it.id, pin };
+  const key5 = inst2.index + "|" + it.id + (pin !== void 0 ? "#pin:" + pin : "");
+  return { name: c.index.get(key5) || null, inst: inst2.index, id: it.id, pin };
 }
 function syncInstancePath() {
   const doc2 = E.kdoc;
@@ -176975,14 +177492,14 @@ function findSchItems(items) {
   };
   const cache9 = /* @__PURE__ */ new Map();
   const fullyWanted = (u) => {
-    const key4 = u.join("/");
-    if (cache9.has(key4)) return cache9.get(key4);
+    const key5 = u.join("/");
+    if (cache9.has(key5)) return cache9.get(key5);
     const done2 = (v) => {
-      cache9.set(key4, v);
+      cache9.set(key5, v);
       return v;
     };
-    for (const ch of c.instances) if (ch.uuidPath.length === u.length + 1 && ch.uuidPath.slice(0, u.length).join("/") === key4 && !fullyWanted(ch.uuidPath)) return done2(false);
-    const inst2 = c.instances.find((i) => i.uuidPath.join("/") === key4);
+    for (const ch of c.instances) if (ch.uuidPath.length === u.length + 1 && ch.uuidPath.slice(0, u.length).join("/") === key5 && !fullyWanted(ch.uuidPath)) return done2(false);
+    const inst2 = c.instances.find((i) => i.uuidPath.join("/") === key5);
     if (!inst2) return done2(false);
     const refs = symbolsOf(inst2);
     if (!refs.length) return done2(false);
@@ -177278,14 +177795,14 @@ var init_cad_links = __esm({
     drawnFor = "";
     store.subscribe(() => {
       const s2 = store.get(), d = s2.document;
-      const key4 = d.hasDoc && d.docType === "kicad_pcb" && d.docId ? d.docId : "";
-      if (key4 === drawnFor) return;
-      drawnFor = key4;
-      if (!key4) return;
-      const p = takeProbe("pcb", [key4]);
+      const key5 = d.hasDoc && d.docType === "kicad_pcb" && d.docId ? d.docId : "";
+      if (key5 === drawnFor) return;
+      drawnFor = key5;
+      if (!key5) return;
+      const p = takeProbe("pcb", [key5]);
       if (!p) return;
       window.setTimeout(() => {
-        if (!E.kdoc || isSch() || state.docId !== key4) return;
+        if (!E.kdoc || isSch() || state.docId !== key5) return;
         void receiveProbe({ from: "sch", items: p.refs.map((r) => ({ footprint: r })), explicit: p.explicit, window: "cad" });
       }, 80);
     });
@@ -177404,7 +177921,7 @@ function linkDialog(pid, base4, old) {
 function syncDialog(pid, base4, info) {
   const where2 = h2("div", { style: "white-space:pre-wrap" }, `${info.url}
 Branch ${info.branch}${info.subdir ? `, folder ${info.subdir}` : ""}`);
-  const key4 = info.auth === "ssh" && info.publicKey ? h2(
+  const key5 = info.auth === "ssh" && info.publicKey ? h2(
     "div",
     { style: "margin-top:8px" },
     h2("div", null, "Deploy key (add it to the repository, with write access to push):"),
@@ -177476,7 +177993,7 @@ Branch ${info.branch}${info.subdir ? `, folder ${info.subdir}` : ""}`);
       } }
     ],
     build(el5) {
-      el5.append(h2("div", null, where2, key4, summary, list, form2([["Commit message:", message.el]])));
+      el5.append(h2("div", null, where2, key5, summary, list, form2([["Commit message:", message.el]])));
       void check4();
     },
     ok: () => true
@@ -177754,7 +178271,7 @@ function stackupCavitiesBox() {
     m = null;
   }
   if (!m || !m.cavities.length) return null;
-  return box2(
+  return box3(
     "Cavities (Place > Embedded Components)",
     h2("div", { class: "pd-grid", style: "max-height:120px", "data-k": "stackupCavities" }, h2(
       "table",
@@ -177972,8 +178489,8 @@ function colorPicker(current2, allowOpacity, done2, def = null) {
     setEdit("sat", true);
     drawAll();
   } });
-  const vslider = (key4, max, init, onChange) => {
-    const track = h2("div", { "data-k": key4, tabindex: "0", style: "position:relative;width:6px;flex:1 1 auto;min-height:150px;margin:0 22px 0 8px;border-radius:3px;background:var(--line);cursor:default" });
+  const vslider = (key5, max, init, onChange) => {
+    const track = h2("div", { "data-k": key5, tabindex: "0", style: "position:relative;width:6px;flex:1 1 auto;min-height:150px;margin:0 22px 0 8px;border-radius:3px;background:var(--line);cursor:default" });
     const thumb = h2("div", { style: "position:absolute;left:-5px;width:16px;height:10px;border-radius:2px;background:var(--panel);border:1px solid var(--line-2);box-sizing:border-box" });
     const label = h2("div", { style: "position:absolute;left:16px;font-size:11px;color:var(--ink-2);white-space:nowrap;transform:translateY(-50%)" });
     track.append(thumb, label);
@@ -178120,7 +178637,7 @@ function colorPicker(current2, allowOpacity, done2, def = null) {
     setEdit("all", false);
     drawAll();
   };
-  const box3 = (title, ...children) => h2("fieldset", { style: "border:1px solid var(--line);border-radius:var(--r-2);margin:0;padding:4px 8px 8px;min-width:0;flex:1 1 0" }, h2("legend", { style: "padding:0 4px;color:var(--ink)" }, title), ...children);
+  const box4 = (title, ...children) => h2("fieldset", { style: "border:1px solid var(--line);border-radius:var(--r-2);margin:0;padding:4px 8px 8px;min-width:0;flex:1 1 0" }, h2("legend", { style: "padding:0 4px;color:var(--ink)" }, title), ...children);
   const spinGrid = (labels, spins) => {
     const g2 = h2("div", { style: `display:grid;grid-template-columns:repeat(${labels.length}, minmax(0, 1fr));gap:2px 8px;margin-top:6px` });
     for (const l of labels) g2.append(h2("label", null, l));
@@ -178146,8 +178663,8 @@ function colorPicker(current2, allowOpacity, done2, def = null) {
           p.append(h2(
             "div",
             { style: "display:flex;gap:10px;padding-top:6px" },
-            box3("RGB", rgbCanvas, spinGrid(["Red:", "Green:", "Blue:"], [red.el, green.el, blue.el])),
-            box3("HSV", h2(
+            box4("RGB", rgbCanvas, spinGrid(["Red:", "Green:", "Blue:"], [red.el, green.el, blue.el])),
+            box4("HSV", h2(
               "div",
               { style: "display:flex;gap:4px" },
               h2("div", { style: "flex:1 1 auto;min-width:0" }, hsvCanvas, spinGrid(["Hue:", "Saturation:"], [hueSpin.el, satSpin.el])),
@@ -178830,10 +179347,10 @@ function show(fab, ctx, focus) {
       const side = h2(
         "div",
         { class: "fab-side" },
-        box2("Manufacturer", presetField.el, blurb, orderStatus, details),
-        box2("Gerber options", opt.aux.el, opt.silk.el, opt.tent.el, opt.ref.el, opt.val.el),
-        box2("Drill, placement and BOM", opt.merge.el, opt.place.el, opt.bom.el, opt.dnp.el),
-        box2("Layers", layerBox)
+        box3("Manufacturer", presetField.el, blurb, orderStatus, details),
+        box3("Gerber options", opt.aux.el, opt.silk.el, opt.tent.el, opt.ref.el, opt.val.el),
+        box3("Drill, placement and BOM", opt.merge.el, opt.place.el, opt.bom.el, opt.dnp.el),
+        box3("Layers", layerBox)
       );
       const main = h2("div", { class: "fab-main" }, files, view, summary, report5.el);
       body.append(h2("div", { class: "fab-cols" }, side, main));
@@ -181672,7 +182189,7 @@ function embeddedFileBytes(fp, name, boardFiles2) {
 }
 function embeddedFilesPanel(opts2) {
   const rows3 = opts2.names.map((n3) => ({ name: n3, ref: "kicad-embed://" + n3 }));
-  const g2 = grid([{ label: "Filename", key: "name", readOnly: () => true }, { label: "Embedded Reference", key: "ref", readOnly: () => true }], rows3, { ro: true, height: opts2.height || "260px", key: "embeddedFiles" });
+  const g2 = grid2([{ label: "Filename", key: "name", readOnly: () => true }, { label: "Embedded Reference", key: "ref", readOnly: () => true }], rows3, { ro: true, height: opts2.height || "260px", key: "embeddedFiles" });
   const added2 = /* @__PURE__ */ new Map();
   const bytesOf = (n3) => added2.has(n3) ? added2.get(n3).bytes : opts2.bytes(n3);
   const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
@@ -181814,7 +182331,7 @@ function drillChartPage(ctx) {
     const size2 = lenField(p.size, { ro: ctx.roBoard, key: "symbolSize" }), width = lenField(p.width, { ro: ctx.roBoard, key: "symbolWidth" });
     const freeze = checkField(p.freeze, "Keep existing symbol assignments when holes change", { ro: ctx.roBoard, key: "freeze" });
     const edit = h2("button", { type: "button", class: "btn", disabled: true, title: "The drill groups are edited in the desktop application." }, "Close and Edit Drill Groups...");
-    put2(el5, box2("Symbols", form2([
+    put2(el5, box3("Symbols", form2([
       ["Group holes by:", h2("div", { class: "pd-list", style: "padding:4px 8px" }, ...checks.map((c) => c.f.el))],
       ["Default marks:", marks.el],
       ["Symbol size:", size2.el, unitLabel()],
@@ -181894,7 +182411,7 @@ function viaStacksPage(ctx) {
       fill: p.filled ? "yes" : "no",
       pitch: p.staggered ? fmtLen(p.pitch) + " " + unitName2() : "-"
     }));
-    const g2 = grid(
+    const g2 = grid2(
       [{ label: "Name", key: "name" }, { label: "Type", key: "type", type: "ro" }, { label: "Layers", key: "layers", type: "ro" }, { label: "Diameter / Hole", key: "size", type: "ro" }, { label: "Fill", key: "fill", type: "ro" }, { label: "Pitch", key: "pitch", type: "ro" }],
       toRows2(),
       { ro: ctx.roPro, height: "360px", key: "viaStacks", onChange: () => {
@@ -181997,10 +182514,10 @@ function zonesPage(ctx) {
       const o = had.get(r.name) || [0, 0];
       return { layer: r.userName || r.name, name: r.name, id: r.id, x: o[0], y: o[1] };
     });
-    const offGrid = grid([{ label: "Layer", key: "layer", type: "ro" }, { label: "X Offset", key: "x", type: "len" }, { label: "Y Offset", key: "y", type: "len" }], offRows, { ro: ctx.roBoard, height: "220px", key: "hatchOffsets" });
+    const offGrid = grid2([{ label: "Layer", key: "layer", type: "ro" }, { label: "X Offset", key: "x", type: "len" }, { label: "Y Offset", key: "y", type: "len" }], offRows, { ro: ctx.roBoard, height: "220px", key: "hatchOffsets" });
     const proto = checkField(prototypeZoneFill(), "Use solid fills for hatched zones", { key: "prototypeZoneFills" });
     proto.input.title = "Prototype zone fill mode fills hatched zones as solid to improve performance on large boards. This local setting takes effect the next time zones are filled.";
-    put2(el5, box2("Default Properties for New Zones", panel3.el), box2("Zone Hatched Fill Offsets", h2("div", null, offGrid.el, h2("div", { style: "margin-top:8px" }, proto.el))));
+    put2(el5, box3("Default Properties for New Zones", panel3.el), box3("Zone Hatched Fill Offsets", h2("div", null, offGrid.el, h2("div", { style: "margin-top:8px" }, proto.el))));
     ctx.register("Zones", () => {
       setPrototypeZoneFill(proto.get());
       if (!ctx.roBoard) {
@@ -182128,18 +182645,18 @@ function tuningPatternsPage(ctx) {
   return (el5) => {
     const t = obj2(ctx.ds.tuning_pattern_settings), ro = ctx.roPro;
     const sets = [];
-    const one2 = (key4, title, d, legend, legendH) => {
-      const s2 = obj2(t[key4]);
+    const one2 = (key5, title, d, legend, legendH) => {
+      const s2 = obj2(t[key5]);
       const f5 = {
-        min: lenField(numOr2(s2.min_amplitude, d.min), { ro, key: key4 + "-min" }),
-        max: lenField(numOr2(s2.max_amplitude, d.max), { ro, key: key4 + "-max" }),
-        spacing: lenField(numOr2(s2.spacing, d.spacing), { ro, key: key4 + "-spacing" }),
-        corner: selectField(numOr2(s2.corner_style, 1), [[0, "Chamfer"], [1, "Fillet"]], { ro, key: key4 + "-corner" }),
-        radius: numField(numOr2(s2.corner_radius_percentage, 80), { ro, key: key4 + "-radius", digits: 0 }),
-        single: checkField(boolOr(s2.single_sided, false), "Single-sided", { ro, key: key4 + "-single" })
+        min: lenField(numOr2(s2.min_amplitude, d.min), { ro, key: key5 + "-min" }),
+        max: lenField(numOr2(s2.max_amplitude, d.max), { ro, key: key5 + "-max" }),
+        spacing: lenField(numOr2(s2.spacing, d.spacing), { ro, key: key5 + "-spacing" }),
+        corner: selectField(numOr2(s2.corner_style, 1), [[0, "Chamfer"], [1, "Fillet"]], { ro, key: key5 + "-corner" }),
+        radius: numField(numOr2(s2.corner_radius_percentage, 80), { ro, key: key5 + "-radius", digits: 0 }),
+        single: checkField(boolOr(s2.single_sided, false), "Single-sided", { ro, key: key5 + "-single" })
       };
-      sets.push({ key: key4, title, f: f5 });
-      return box2(title, h2("div", { style: "display:flex;gap:16px;align-items:flex-start" }, staticBitmap(legend, 250, legendH, "flex:none;margin:0 15px"), form2([
+      sets.push({ key: key5, title, f: f5 });
+      return box3(title, h2("div", { style: "display:flex;gap:16px;align-items:flex-start" }, staticBitmap(legend, 250, legendH, "flex:none;margin:0 15px"), form2([
         ["Minimum amplitude (A):", f5.min.el, unitLabel()],
         ["Maximum amplitude (A):", f5.max.el, unitLabel()],
         ["Spacing (s):", f5.spacing.el, unitLabel(), "Minimum spacing between adjacent tuning segments. The resulting spacing may be greater based on design rules."],
@@ -182221,7 +182738,7 @@ function tuningProfilesPage(ctx) {
         gl.refresh();
       };
       const runBtn = (col) => ({ icon: "small_refresh", title: "", run: calc(col) });
-      const gl = grid([
+      const gl = grid2([
         { label: "Signal Layer", key: "signal", type: "select", options: lopts.slice(1) },
         { label: "Top Reference", key: "top", type: "select", options: lopts },
         { label: "Bottom Reference", key: "bottom", type: "select", options: lopts },
@@ -182241,18 +182758,18 @@ function tuningProfilesPage(ctx) {
       type.input.addEventListener("change", showGap);
       const vias2 = arr2(p.via_overrides).map(obj2).map((v) => ({ sf: strOr(v.signal_layer_from, ""), st: strOr(v.signal_layer_to, ""), vf: strOr(v.via_layer_from, ""), vt: strOr(v.via_layer_to, ""), delay: numOr2(v.delay, 0) / 1e6 }));
       const vopts = [["", ""], ...lopts.slice(1)];
-      const gv = grid([{ label: "Signal Layer From", key: "sf", type: "select", options: vopts }, { label: "Signal Layer To", key: "st", type: "select", options: vopts }, { label: "Via Layer From", key: "vf", type: "select", options: vopts }, { label: "Via Layer To", key: "vt", type: "select", options: vopts }, { label: "Delay", key: "delay", type: "num" }], vias2, { ro, height: "110px" });
+      const gv = grid2([{ label: "Signal Layer From", key: "sf", type: "select", options: vopts }, { label: "Signal Layer To", key: "st", type: "select", options: vopts }, { label: "Via Layer From", key: "vf", type: "select", options: vopts }, { label: "Via Layer To", key: "vt", type: "select", options: vopts }, { label: "Delay", key: "delay", type: "num" }], vias2, { ro, height: "110px" });
       const unitTxt = unitLabel("ps/cm");
       host6.append(
         form2([["Name:", name.el], ["Type:", type.el], ["Target impedance:", imp.el, unitLabel("ohms")], ["Frequency:", h2("span", { class: "pd-inline" }, freq.el, freqU.el)]]),
         td.el,
         mask.el,
-        box2("Net Chain Bridge Propagation", form2([["Global unit delay:", bridge.el, unitLabel("ps/cm")]])),
-        box2("Track Propagation", gl.el, gridButtons(gl, () => {
+        box3("Net Chain Bridge Propagation", form2([["Global unit delay:", bridge.el, unitLabel("ps/cm")]])),
+        box3("Track Propagation", gl.el, gridButtons(gl, () => {
           const rs = gl.rows();
           return { ...newTrackRowLayers(cu(), rs.length ? String(rs[rs.length - 1].signal) : null), width: 0, gap: 0, delay: 0 };
         }, { ro })),
-        box2("Via Propagation", form2([["Global unit delay:", via.el, unitTxt]]), h2("div", { class: "pd-lbl" }, "Via delay overrides:"), gv.el, gridButtons(gv, () => ({ sf: "", st: "", vf: "", vt: "", delay: NaN }), { ro }))
+        box3("Via Propagation", form2([["Global unit delay:", via.el, unitTxt]]), h2("div", { class: "pd-lbl" }, "Via delay overrides:"), gv.el, gridButtons(gv, () => ({ sf: "", st: "", vf: "", vt: "", delay: NaN }), { ro }))
       );
       name.input.addEventListener("change", () => {
         bar.children[i].textContent = name.get() || "(unnamed)";
@@ -183027,21 +183544,21 @@ function buildOptions(b) {
 function resolveFabOptions(vendor, kind, picks, prefer) {
   const all2 = FAB_STACKUPS.filter((b) => b.vendor === vendor && b.type === kind);
   const opts2 = new Map(all2.map((b) => [b, buildOptions(b)]));
-  const varies = (key4) => new Set(all2.map((b) => opts2.get(b)[key4][0])).size > 1;
+  const varies = (key5) => new Set(all2.map((b) => opts2.get(b)[key5][0])).size > 1;
   let pool = all2;
   const dims = [];
-  for (const [key4, label] of OPTION_KEYS) {
+  for (const [key5, label] of OPTION_KEYS) {
     if (!pool.length) break;
     const seen = /* @__PURE__ */ new Map();
     for (const b of pool) {
-      const [v, s2] = opts2.get(b)[key4];
+      const [v, s2] = opts2.get(b)[key5];
       if (!seen.has(v)) seen.set(v, s2);
     }
     const values = [...seen.keys()].sort((a, c) => seen.get(a) - seen.get(c) || (a < c ? -1 : a > c ? 1 : 0));
-    const want2 = picks[key4] !== void 0 && seen.has(picks[key4]) ? picks[key4] : prefer && prefer[key4] !== void 0 && seen.has(prefer[key4]) ? prefer[key4] : values[0];
-    pool = pool.filter((b) => opts2.get(b)[key4][0] === want2);
+    const want2 = picks[key5] !== void 0 && seen.has(picks[key5]) ? picks[key5] : prefer && prefer[key5] !== void 0 && seen.has(prefer[key5]) ? prefer[key5] : values[0];
+    pool = pool.filter((b) => opts2.get(b)[key5][0] === want2);
     if (values.length === 1 && values[0] === "") continue;
-    if (key4 === "build" ? values.length > 1 : ALWAYS.includes(key4) || varies(key4)) dims.push({ key: key4, label, values, value: want2 });
+    if (key5 === "build" ? values.length > 1 : ALWAYS.includes(key5) || varies(key5)) dims.push({ key: key5, label, values, value: want2 });
   }
   return { dims, build: pool[0] || null, builds: all2 };
 }
@@ -183050,15 +183567,15 @@ function matchFabOptions(vendor, kind, given) {
   if (!v) return { error: `vendor is one of ${VENDORS.map((x) => x.name).join(", ")}` };
   const norm7 = (s2) => s2.toLowerCase().replace(/\s+/g, "").replace(/layers?$|mm$|oz$|%$|µm$|um$/, "");
   const picks = {};
-  for (const [key4, label] of OPTION_KEYS) {
-    const want2 = given[key4];
+  for (const [key5, label] of OPTION_KEYS) {
+    const want2 = given[key5];
     if (want2 === void 0 || want2 === null || want2 === "") continue;
     const { dims } = resolveFabOptions(v.name, kind, picks);
-    const dim = dims.find((d) => d.key === key4);
+    const dim = dims.find((d) => d.key === key5);
     const values = dim ? dim.values : [];
     const hit5 = values.find((x) => x.toLowerCase() === String(want2).toLowerCase()) || values.find((x) => norm7(x) === norm7(String(want2))) || (typeof want2 === "number" || /^[\d.]+$/.test(String(want2).trim()) ? values.find((x) => !x.includes("/") && parseFloat(x) === Number(want2)) : void 0);
     if (!hit5) return { error: `${label.toLowerCase()} ${want2} is not offered by ${v.name} (${kind})${values.length ? ` with the options before it; choose ${values.join(", ")}` : ""}` };
-    picks[key4] = hit5;
+    picks[key5] = hit5;
   }
   const r = resolveFabOptions(v.name, kind, picks);
   if (!r.builds.length) return { error: `${v.name} publishes no ${kind} stackup` };
@@ -183615,7 +184132,7 @@ function parseCondition(expr) {
 }
 function constraintClauses(r) {
   const t = typeById(r.type), v = r.v;
-  const bnd = (k, key4) => v[key4] === null || v[key4] === void 0 ? "" : ` (${k} ${mm3(v[key4])})`;
+  const bnd = (k, key5) => v[key5] === null || v[key5] === void 0 ? "" : ` (${k} ${mm3(v[key5])})`;
   const mmm = (code, a, b, c) => `(constraint ${code}${bnd("min", a)}${bnd("opt", b)}${bnd("max", c)})`;
   switch (t.panel) {
     case "num":
@@ -184277,7 +184794,7 @@ var init_constraint_rules = __esm({
       solder_paste_margin: "solder_paste_abs_margin"
     };
     rulesCanOverride = (setting) => OVERRIDES[setting] || null;
-    netclassValue = (c, key4) => typeof c[key4] === "number" && isFinite(c[key4]) ? c[key4] : null;
+    netclassValue = (c, key5) => typeof c[key5] === "number" && isFinite(c[key5]) ? c[key5] : null;
     CLAIMS = [
       ["ROUTING_DIFF_PAIR", ["track_width", "diff_pair_gap"], ["diff_pair_uncoupled", "skew"]],
       ["VIA_STYLE", ["via_diameter", "hole_size"], []],
@@ -184967,16 +185484,16 @@ function constraintRulesPage(ctx, section) {
     }
     let timer7 = 0;
     if (defaults.length) {
-      const grid2 = h2("div", { class: "crp-defaults", "data-k": "defaults" });
+      const grid3 = h2("div", { class: "crp-defaults", "data-k": "defaults" });
       for (const c of defaults) {
-        grid2.append(h2("label", null, c.label), h2("span", { class: "fld" }, c.f.el, c.warn.el), h2("span", { class: "unit" }, c.count ? "" : unitName2()));
+        grid3.append(h2("label", null, c.label), h2("span", { class: "fld" }, c.f.el, c.warn.el), h2("span", { class: "unit" }, c.count ? "" : unitName2()));
         c.f.input.addEventListener("input", () => {
           if (timer7) clearTimeout(timer7);
           timer7 = window.setTimeout(updateWarnings, 250);
         });
         c.f.input.addEventListener("change", updateWarnings);
       }
-      el5.append(grid2, h2("div", { class: "crp-note" }, "Used where no rule below matches. Kept with the board, not in the rules file."), h2("hr", { class: "crp-sep" }));
+      el5.append(grid3, h2("div", { class: "crp-note" }, "Used where no rule below matches. Kept with the board, not in the rules file."), h2("hr", { class: "crp-sep" }));
     }
     if (defaults.length || section.netclass) {
       const row3 = h2("div", { class: "crp-rulesrow" });
@@ -185003,8 +185520,8 @@ function constraintRulesPage(ctx, section) {
     });
     empty2 = h2("div", { class: "crp-empty", "data-k": "emptyLabel" }, "No rules yet.");
     const TIP = "Rules are read from top to bottom and the last one that matches decides the value, so a rule lower down wins.";
-    const btn = (label, icon2, tip, fn, key4) => {
-      const b = h2("button", { type: "button", class: "btn", title: tip, "data-k": key4 }, kicadIcon(icon2, 16), " " + label);
+    const btn = (label, icon2, tip, fn, key5) => {
+      const b = h2("button", { type: "button", class: "btn", title: tip, "data-k": key5 }, kicadIcon(icon2, 16), " " + label);
       b.addEventListener("click", fn);
       return b;
     };
@@ -185862,8 +186379,8 @@ async function openBoardSetup(ctx, startPage) {
       mfg.replaceChildren(h2("div", { class: "pd-row" }, h2("label", null, "Manufacturer"), vendor.el, h2("label", null, "Board type"), type.el), builds);
       showBuilds();
     }
-    const colorField = (key4, list, tip) => {
-      const f5 = selectField(list[0], list.map((c) => [c, colorLabel(c)]), { key: key4, swatches: Object.fromEntries(list.map((c) => [c, colorCss2(c)])) });
+    const colorField = (key5, list, tip) => {
+      const f5 = selectField(list[0], list.map((c) => [c, colorLabel(c)]), { key: key5, swatches: Object.fromEntries(list.map((c) => [c, colorCss2(c)])) });
       f5.input.title = tip;
       return f5;
     };
@@ -185874,7 +186391,7 @@ async function openBoardSetup(ctx, startPage) {
       const prefer = { layers: `${cu} layers`, thickness: "1.6 mm", outer: "1 oz", inner: "0.5 oz" };
       const r = resolveFabOptions(name, kind, picks, prefer);
       const choices = r.builds;
-      const grid2 = h2("div", { class: "pd-form", style: "grid-template-columns: max-content minmax(120px, 210px) max-content minmax(120px, 210px)" });
+      const grid3 = h2("div", { class: "pd-form", style: "grid-template-columns: max-content minmax(120px, 210px) max-content minmax(120px, 210px)" });
       for (const d of r.dims) {
         const f5 = selectField(d.value, d.values.map((x) => [x, x]), {
           key: `stackup-opt-${d.key}`,
@@ -185886,7 +186403,7 @@ async function openBoardSetup(ctx, startPage) {
           }
         });
         f5.input.title = d.values.length < 2 ? `${name} offers only ${d.value} here` : `${d.label}: what ${name} offers with the options before it`;
-        grid2.append(h2("label", null, d.label), d.key === "build" ? h2("div", { style: "grid-column: span 3; display: grid" }, f5.el) : f5.el);
+        grid3.append(h2("label", null, d.label), d.key === "build" ? h2("div", { style: "grid-column: span 3; display: grid" }, f5.el) : f5.el);
       }
       const list = { get: () => r.build ? r.build.id : "" };
       const flexy = kind === "flex" || kind === "rigid-flex";
@@ -185934,7 +186451,7 @@ async function openBoardSetup(ctx, startPage) {
         showSource();
       };
       builds.replaceChildren(
-        choices.length ? grid2 : "",
+        choices.length ? grid3 : "",
         h2("div", { class: "pd-row" }, apply4, source ? h2("a", { href: source, target: "_blank", rel: "noopener" }, "Manufacturer specs") : ""),
         h2("div", { class: "pd-row" }, h2("label", null, flexy ? "Coverlay" : "Solder mask"), flexy ? cov.el : mask.el, ...kind === "rigid-flex" ? [h2("label", null, "Solder mask"), mask.el] : [], h2("label", null, "Silkscreen"), silk.el),
         hint,
@@ -186166,7 +186683,7 @@ Board thickness: ${fmtLenU(BS().stackupLayersThickness(stack2 || []))}
     showSource();
     put2(
       el5,
-      box2("Stackup source", sourceRow, mfg),
+      box3("Stackup source", sourceRow, mfg),
       h2("div", { class: "pd-row" }, h2("label", null, "Copper layers:"), count3.el, impedance.el, h2("span", { style: "flex:1" }), addBtn, removeBtn),
       host6,
       h2("div", { class: "pd-row" }, h2("label", null, "Board thickness from stackup:"), total2, h2("span", { style: "flex:1" }), h2("button", { type: "button", class: "btn", disabled: roBoard, onclick: adjust }, "Adjust Dielectric Thickness"), h2("button", { type: "button", class: "btn", onclick: exportClip }, "Export to Clipboard")),
@@ -186211,7 +186728,7 @@ Board thickness: ${fmtLenU(BS().stackupLayersThickness(stack2 || []))}
       if (cleared) enableVias();
       updateViaPreview();
     };
-    const vc = (v, label, tip, key4) => checkField(v, label, { ro: roBoard, key: key4, tip, onChange: onVia });
+    const vc = (v, label, tip, key5) => checkField(v, label, { ro: roBoard, key: key5, tip, onChange: onVia });
     const PLUG = "Plugged: the hole is partly filled from this side.", TENT = "Tented: vias are covered with solder mask.\nNot tented: vias are not covered with solder mask.", COVER = "Covered: a second coat is applied over the via on this side.";
     const fillV = vc(v0.fill, "", "Filled: the hole is completely filled.", "fillVias"), capV = vc(v0.cap, "", "Capped: copper is plated over the filled hole, giving a flat solderable surface.", "capVias");
     const plugF = vc(v0.plugFront, "front", PLUG, "plugViasFront"), plugB = vc(v0.plugBack, "back", PLUG, "plugViasBack");
@@ -186293,8 +186810,8 @@ Board thickness: ${fmtLenU(BS().stackupLayersThickness(stack2 || []))}
       el5,
       note2("Consult your PCB manufacturer's specifications for solder mask expansion, web width, and clearance settings."),
       note2("If no specifications are provided, setting these values to zero is recommended."),
-      box2("Solder Mask Settings", form2([["Solder mask expansion:", exp2.el, unitLabel(), MASK_TIPS.exp], ["Solder mask minimum web width:", web.el, unitLabel(), MASK_TIPS.web], ["Solder mask to copper clearance:", toCu.el, unitLabel(), MASK_TIPS.toCu], bridges.el])),
-      box2("Solder Paste Settings", form2([["Solder paste clearance:", paste.el, unitLabel(), MASK_TIPS.paste], ["Solder paste relative clearance:", ratio.el, unitLabel("%"), MASK_TIPS.ratio]])),
+      box3("Solder Mask Settings", form2([["Solder mask expansion:", exp2.el, unitLabel(), MASK_TIPS.exp], ["Solder mask minimum web width:", web.el, unitLabel(), MASK_TIPS.web], ["Solder mask to copper clearance:", toCu.el, unitLabel(), MASK_TIPS.toCu], bridges.el])),
+      box3("Solder Paste Settings", form2([["Solder paste clearance:", paste.el, unitLabel(), MASK_TIPS.paste], ["Solder paste relative clearance:", ratio.el, unitLabel("%"), MASK_TIPS.ratio]])),
       roBoard ? null : note2("The solder mask to copper clearance is stored in the project file. The other values: " + BOARD_NOTE.replace("Stored", "stored"))
     );
     validate("Solder Mask/Paste", () => {
@@ -186339,7 +186856,7 @@ Board thickness: ${fmtLenU(BS().stackupLayersThickness(stack2 || []))}
       };
     });
     const noText = (r) => !r.text;
-    const g2 = grid([
+    const g2 = grid2([
       { label: "", key: "label", type: "ro", width: "120px" },
       { label: "Line Thickness", key: "line", type: "len" },
       { label: "Text Width", key: "w", type: "len", readOnly: noText },
@@ -186361,8 +186878,8 @@ Board thickness: ${fmtLenU(BS().stackupLayersThickness(stack2 || []))}
     const dExt = lenField(numOr3(dim.extension_offset, Number(dd.extension_offset)) / 1e6, { ro: roPro, key: "dimensionExtensionOffset" });
     put2(
       el5,
-      box2("Default Properties for New Graphics and Text", g2.el),
-      box2("Default Properties for New Dimension Objects", h2(
+      box3("Default Properties for New Graphics and Text", g2.el),
+      box3("Default Properties for New Dimension Objects", h2(
         "div",
         { class: "pd-cols3" },
         form2([["Units:", dUnits.el], ["Text position:", dPos.el, null, "Where to position the dimension text relative to the dimension line"]]),
@@ -186376,7 +186893,7 @@ Board thickness: ${fmtLenU(BS().stackupLayersThickness(stack2 || []))}
         const stem4 = String(r.stem);
         if (isFinite(Number(r.line))) out2.push({ path: [...P5, `${stem4}_line_width`], value: Number(r.line) });
         if (!r.text) continue;
-        for (const [k, key4] of [["w", "text_size_h"], ["ht", "text_size_v"], ["th", "text_thickness"]]) if (isFinite(Number(r[k]))) out2.push({ path: [...P5, `${stem4}_${key4}`], value: Number(r[k]) });
+        for (const [k, key5] of [["w", "text_size_h"], ["ht", "text_size_v"], ["th", "text_thickness"]]) if (isFinite(Number(r[k]))) out2.push({ path: [...P5, `${stem4}_${key5}`], value: Number(r[k]) });
         out2.push({ path: [...P5, `${stem4}_text_italic`], value: !!r.italic }, { path: [...P5, `${stem4}_text_upright`], value: !!r.upright });
       }
       out2.push(
@@ -186417,8 +186934,8 @@ Board thickness: ${fmtLenU(BS().stackupLayersThickness(stack2 || []))}
     const checks = FP2.map(([k, label]) => ({ k, f: checkField(boolOr2(defaults[k], false), label, { ro: roPro, key: k }) }));
     put2(
       el5,
-      box2("Dashed Lines", form2([["Dash length:", dash.el], ["Gap length:", gap.el]]), note2("Dash and dot lengths are ratios of the line width.")),
-      box2("When Adding Footprints to Board", ...checks.map((c) => c.f.el))
+      box3("Dashed Lines", form2([["Dash length:", dash.el], ["Gap length:", gap.el]]), note2("Dash and dot lengths are ratios of the line width.")),
+      box3("When Adding Footprints to Board", ...checks.map((c) => c.f.el))
     );
     validate("Formatting", () => {
       const now = { dash: dash.get(), gap: gap.get() };
@@ -186430,7 +186947,7 @@ Board thickness: ${fmtLenU(BS().stackupLayersThickness(stack2 || []))}
   const variablesPage = (el5) => {
     const vars = obj3(pro.text_variables);
     const rows3 = Object.keys(vars).map((k) => ({ name: k, value: String(vars[k] ?? "") }));
-    const g2 = grid([{ label: "Variable Name", key: "name", width: "40%" }, { label: "Text Substitution", key: "value" }], rows3, { ro: roPro, height: "380px", key: "textVars" });
+    const g2 = grid2([{ label: "Variable Name", key: "name", width: "40%" }, { label: "Text Substitution", key: "value" }], rows3, { ro: roPro, height: "380px", key: "textVars" });
     put2(el5, g2.el, gridButtons(g2, () => ({ name: "", value: "" }), { ro: roPro }));
     register2("Text Variables", { edits: () => {
       const out2 = {};
@@ -186455,17 +186972,17 @@ Board thickness: ${fmtLenU(BS().stackupLayersThickness(stack2 || []))}
   const constraintsPage = (el5) => {
     const fields = [];
     const label = (text7, bitmap2) => h2("span", { class: "pd-bmplabel" }, bitmap2 ? staticBitmap(bitmap2, 24) : h2("span", { class: "pd-bitmap", style: "width:24px" }), text7);
-    const len = (key4, text7, tip, bitmap2 = null) => {
-      const f5 = lenField(stagedValues.get(key4) ?? numOr3(rules[key4], Number(RULE_DEFAULTS[key4])), { ro: roPro, key: key4 });
-      fields.push({ key: key4, f: f5, warn: f5.warn });
+    const len = (key5, text7, tip, bitmap2 = null) => {
+      const f5 = lenField(stagedValues.get(key5) ?? numOr3(rules[key5], Number(RULE_DEFAULTS[key5])), { ro: roPro, key: key5 });
+      fields.push({ key: key5, f: f5, warn: f5.warn });
       f5.input.title = tip;
-      const badge = pageEditingDefault(key4) || rulesCanOverride(key4) ? overrideIcon(() => overridePopupRows(key4)) : null;
+      const badge = pageEditingDefault(key5) || rulesCanOverride(key5) ? overrideIcon(() => overridePopupRows(key5)) : null;
       return [label(text7, bitmap2), h2("span", { style: "display:inline-flex;align-items:center;width:100%" }, f5.el, f5.warn.el, badge), unitLabel(), tip];
     };
-    const chk = (key4, label2, tip, where2) => {
-      const src = where2 === "rules" ? rules[key4] : ds[key4];
-      const f5 = checkField(boolOr2(src, where2 === "rules" ? !!RULE_DEFAULTS[key4] : false), label2, { ro: roPro, key: key4, tip });
-      fields.push({ key: where2 === "top" ? "^" + key4 : key4, f: f5 });
+    const chk = (key5, label2, tip, where2) => {
+      const src = where2 === "rules" ? rules[key5] : ds[key5];
+      const f5 = checkField(boolOr2(src, where2 === "rules" ? !!RULE_DEFAULTS[key5] : false), label2, { ro: roPro, key: key5, tip });
+      fields.push({ key: where2 === "top" ? "^" + key5 : key5, f: f5 });
       return f5.el;
     };
     const spokes = spinField(stagedValues.get("min_resolved_spokes") ?? numOr3(rules.min_resolved_spokes, 2), { min: 0, max: 99, ro: roPro, key: "min_resolved_spokes" });
@@ -186480,7 +186997,7 @@ Board thickness: ${fmtLenU(BS().stackupLayersThickness(stack2 || []))}
       h2(
         "div",
         null,
-        box2("Copper", form2([
+        box3("Copper", form2([
           len("min_clearance", "Minimum clearance:", "The minimum clearance between copper items which do not belong to the same net. " + R4, "ps_diff_pair_gap"),
           len("min_track_width", "Minimum track width:", "The minimum track width. " + R4, "width_track"),
           len("min_connection", "Minimum connection width:", "The minimum copper width of connected copper items.", "width_conn"),
@@ -186490,11 +187007,11 @@ Board thickness: ${fmtLenU(BS().stackupLayersThickness(stack2 || []))}
           len("min_copper_edge_clearance", "Copper to edge clearance:", "The minimum clearance between the board edge and any copper item. " + R4, "edge_to_copper_clearance"),
           len("min_groove_width", "Minimum groove for creepage:", "The minimum slot width from DRC creepage checks")
         ])),
-        box2("Holes", form2([
+        box3("Holes", form2([
           len("min_through_hole_diameter", "Minimum drill size:", "The minimum drill size. " + R4, "via_hole_diameter"),
           len("min_hole_to_hole", "Hole to hole clearance:", "The minimum clearance between two drilled holes. " + R4 + " (Note: does not apply to milled holes.)", "hole_to_hole_clearance")
         ])),
-        box2("uVias", form2([
+        box3("uVias", form2([
           len("min_microvia_diameter", "Minimum uVia diameter:", "The minimum diameter for micro-vias. " + R4, "via_diameter"),
           len("min_microvia_drill", "Minimum uVia hole:", "The minimum micro-via hole size. " + R4, "via_hole_diameter")
         ]))
@@ -186502,19 +187019,19 @@ Board thickness: ${fmtLenU(BS().stackupLayersThickness(stack2 || []))}
       h2(
         "div",
         null,
-        box2("Silk", form2([
+        box3("Silk", form2([
           len("min_silk_clearance", "Minimum item clearance:", "Minimum clearance between two items on the same silkscreen layer. If set this can improve legibility.  (Note: does not apply to multiple shapes within a single footprint.)"),
           len("min_text_height", "Minimum text height:", ""),
           len("min_text_thickness", "Minimum text thickness:", "")
         ])),
-        box2("Arc/Circle Approximations", form2([maxErrorRow(len("max_error", "Maximum allowed deviation:", "The maximum allowed deviation between a true arc or circle and segments used to approximate it.  Smaller values produce smoother graphics at the expense of performance.")), slow])),
+        box3("Arc/Circle Approximations", form2([maxErrorRow(len("max_error", "Maximum allowed deviation:", "The maximum allowed deviation between a true arc or circle and segments used to approximate it.  Smaller values produce smoother graphics at the expense of performance.")), slow])),
         // m_filletBitmap (zone_fillet) beside the fillets option, m_spokeBitmap (thermal_spokes) beside the spoke count
-        box2(
+        box3(
           "Zone Fill Strategy",
           h2("div", { class: "pd-row", style: "align-items:center" }, staticBitmap("zone_fillet", 24), chk("zones_allow_external_fillets", "Allow fillets/chamfers outside zone outline", "", "top")),
           form2([[label("Minimum thermal relief spoke count:", "thermal_spokes"), h2("span", { style: "display:inline-flex;align-items:center" }, spokes.el, linkToPage(pageEditingDefault("min_resolved_spokes"), () => showSetupPage(pageEditingDefault("min_resolved_spokes"))))]])
         ),
-        box2("Length Tuning", chk("use_height_for_length_calcs", "Include stackup height in track length calculations", "When enabled, the distance between copper layers will be included in track length calculations for tracks with vias.  When disabled, via stackup height is ignored.", "rules"))
+        box3("Length Tuning", chk("use_height_for_length_calcs", "Include stackup height in track length calculations", "When enabled, the distance between copper layers will be included in track length calculations for tracks with vias.  When disabled, via stackup height is ignored.", "rules"))
       )
     ));
     const values = () => {
@@ -186565,9 +187082,9 @@ Board thickness: ${fmtLenU(BS().stackupLayersThickness(stack2 || []))}
     const tw = arr3(ds.track_widths).slice(1).map((v) => ({ width: numOr3(v, 0) }));
     const vd = arr3(ds.via_dimensions).slice(1).map((v) => ({ diameter: numOr3(obj3(v).diameter, 0), drill: numOr3(obj3(v).drill, 0) }));
     const dp = arr3(ds.diff_pair_dimensions).slice(1).map((v) => ({ width: numOr3(obj3(v).width, 0), gap: numOr3(obj3(v).gap, 0), via_gap: numOr3(obj3(v).via_gap, 0) }));
-    const gt = grid([{ label: "Width", key: "width", type: "len" }], tw, { ro: roPro, height: "330px", key: "trackWidths" });
-    const gv = grid([{ label: "Diameter", key: "diameter", type: "len" }, { label: "Hole", key: "drill", type: "len" }], vd, { ro: roPro, height: "330px", key: "viaSizes" });
-    const gd = grid([{ label: "Width", key: "width", type: "len" }, { label: "Gap", key: "gap", type: "len" }, { label: "Via Gap", key: "via_gap", type: "len" }], dp, { ro: roPro, height: "330px", key: "diffPairs" });
+    const gt = grid2([{ label: "Width", key: "width", type: "len" }], tw, { ro: roPro, height: "330px", key: "trackWidths" });
+    const gv = grid2([{ label: "Diameter", key: "diameter", type: "len" }, { label: "Hole", key: "drill", type: "len" }], vd, { ro: roPro, height: "330px", key: "viaSizes" });
+    const gd = grid2([{ label: "Width", key: "width", type: "len" }, { label: "Gap", key: "gap", type: "len" }, { label: "Via Gap", key: "via_gap", type: "len" }], dp, { ro: roPro, height: "330px", key: "diffPairs" });
     const fin = (v) => typeof v === "number" && isFinite(v);
     const sorter = (g2, keys) => () => {
       const rows3 = g2.rows().filter((r) => fin(r[keys[0]]));
@@ -186596,8 +187113,8 @@ Board thickness: ${fmtLenU(BS().stackupLayersThickness(stack2 || []))}
       const widths = gt.rows().filter((r) => fin(r.width) && Number(r.width) > 0).map((r) => Number(r.width)).sort((a, b) => a - b);
       const vias2 = gv.rows().filter((r) => fin(r.diameter) && fin(r.drill)).map((r) => ({ diameter: Number(r.diameter), drill: Number(r.drill) })).sort((a, b) => a.diameter - b.diameter || a.drill - b.drill);
       const pairs2 = gd.rows().filter((r) => fin(r.width)).map((r) => ({ gap: Number(r.gap) || 0, via_gap: Number(r.via_gap) || 0, width: Number(r.width) })).sort((a, b) => a.width - b.width || a.gap - b.gap);
-      const head3 = (key4, zero) => {
-        const l = arr3(ds[key4]);
+      const head3 = (key5, zero) => {
+        const l = arr3(ds[key5]);
         return l.length ? l[0] : zero;
       };
       return [
@@ -186623,7 +187140,7 @@ Board thickness: ${fmtLenU(BS().stackupLayersThickness(stack2 || []))}
     const sets = [];
     const one2 = (title, target2, span, sizeTip, d, bitmap2) => {
       const p = find(target2), ro = roPro;
-      const pct = (k, def, key4) => numField(+(numOr3(p[k], def) * 100).toFixed(2), { ro, key: target2 + "-" + key4 });
+      const pct = (k, def, key5) => numField(+(numOr3(p[k], def) * 100).toFixed(2), { ro, key: target2 + "-" + key5 });
       const bestL = pct("td_length_ratio", 0.5, "bestLength"), maxL = lenField(numOr3(p.td_maxlen, 1), { ro, key: target2 + "-maxLength" });
       const bestW = pct("td_height_ratio", 1, "bestWidth"), maxW = lenField(numOr3(p.td_maxheight, 2), { ro, key: target2 + "-maxWidth" });
       const zone = checkField(boolOr2(p.td_on_pad_in_zone, false) === false, "Prefer zone connection", { ro, key: target2 + "-preferZone", tip: "Do not create teardrops on tracks connected to pads that are also connected to a copper zone." });
@@ -186645,7 +187162,7 @@ Board thickness: ${fmtLenU(BS().stackupLayersThickness(stack2 || []))}
         td_on_pad_in_zone: !zone.get(),
         td_enabled: p.td_enabled === void 0 ? true : p.td_enabled
       }) });
-      return box2(title, h2("div", { style: "display:flex;gap:16px;align-items:flex-start" }, staticBitmap(bitmap2, 275, 130, "flex:none;margin:0 5px"), form2([
+      return box3(title, h2("div", { style: "display:flex;gap:16px;align-items:flex-start" }, staticBitmap(bitmap2, 275, 130, "flex:none;margin:0 5px"), form2([
         ["Best length (L):", bestL.el, ratio],
         ["Maximum length (L):", maxL.el, unitLabel()],
         ["Best width (W):", bestW.el, unitLabel(`%( ${d} )`)],
@@ -186701,7 +187218,7 @@ Board thickness: ${fmtLenU(BS().stackupLayersThickness(stack2 || []))}
     });
     const isDefault = (r) => r.name === "Default" && r.orig !== -1;
     const profiles = arr3(obj3(pro.tuning_profiles).tuning_profiles_impedance_geometric).map((p) => String(obj3(p).profile_name || "")).filter(Boolean);
-    const g2 = grid([
+    const g2 = grid2([
       { label: "Name", key: "name", width: "110px", readOnly: isDefault },
       { label: "Clearance", key: "clearance", type: "len", tip: "Minimum copper clearance" },
       { label: "Track Width", key: "track_width", type: "len", tip: "Optimum track width" },
@@ -186755,7 +187272,7 @@ Board thickness: ${fmtLenU(BS().stackupLayersThickness(stack2 || []))}
       }
       matching.append(h2("div", { class: "ln hd" }, `Nets matching '${pattern}':`), ...netNames2().filter(test).map((n3) => h2("div", { class: "ln" }, n3)));
     };
-    const gp = grid([{ label: "Pattern", key: "pattern" }, { label: "Net Class", key: "netclass", type: "select", width: "40%", options: classOpts() }], patterns, { ro: roPro, height: "130px", key: "assignmentGrid", onSelect: (i) => showMatches(i >= 0 && gp ? String(gp.rows()[i].pattern || "") : "") });
+    const gp = grid2([{ label: "Pattern", key: "pattern" }, { label: "Net Class", key: "netclass", type: "select", width: "40%", options: classOpts() }], patterns, { ro: roPro, height: "130px", key: "assignmentGrid", onSelect: (i) => showMatches(i >= 0 && gp ? String(gp.rows()[i].pattern || "") : "") });
     gp.el.addEventListener("input", (ev) => {
       const t = ev.target;
       if (t.dataset.col === "pattern") {
@@ -186777,7 +187294,7 @@ Board thickness: ${fmtLenU(BS().stackupLayersThickness(stack2 || []))}
     });
     put2(
       el5,
-      box2("Netclasses", g2.el, h2("div", { class: "pd-gridbar" }, ...Array.from(gridButtons(
+      box3("Netclasses", g2.el, h2("div", { class: "pd-gridbar" }, ...Array.from(gridButtons(
         g2,
         () => ({ name: "", orig: -1, clearance: NaN, track_width: NaN, via_diameter: NaN, via_drill: NaN, microvia_diameter: NaN, microvia_drill: NaN, diff_pair_width: NaN, diff_pair_gap: NaN, tuning_profile: "", pcb_color: "rgba(0, 0, 0, 0.000)", schematic_color: "rgba(0, 0, 0, 0.000)", wire_width: NaN, bus_width: NaN, line_style: -1 }),
         { ro: roPro, move: true, canDelete: (r) => {
@@ -186788,7 +187305,7 @@ Board thickness: ${fmtLenU(BS().stackupLayersThickness(stack2 || []))}
           return true;
         } }
       ).children), h2("span", { class: "pd-small", style: "flex:1;margin:0 8px" }, "Set color to transparent to use layer default color."), importColors)),
-      box2("Netclass Assignments", h2("div", { class: "pd-cols2", style: "grid-template-columns:3fr 2fr" }, h2("div", null, gp.el, gridButtons(gp, () => ({ pattern: "", netclass: "Default" }), { ro: roPro, onChange: () => {
+      box3("Netclass Assignments", h2("div", { class: "pd-cols2", style: "grid-template-columns:3fr 2fr" }, h2("div", null, gp.el, gridButtons(gp, () => ({ pattern: "", netclass: "Default" }), { ro: roPro, onChange: () => {
         gp.columns[1].options = classOpts();
         gp.refresh();
       } })), matching))
@@ -187569,9 +188086,9 @@ var init_board_setup2 = __esm({
 });
 
 // web/domains/pcb/editor/panels/core.ts
-function loadJson(key4, fallback) {
+function loadJson(key5, fallback) {
   try {
-    const v = localStorage.getItem(key4);
+    const v = localStorage.getItem(key5);
     if (v) {
       const j = JSON.parse(v);
       if (j && typeof j === "object") return j;
@@ -187580,9 +188097,9 @@ function loadJson(key4, fallback) {
   }
   return fallback;
 }
-function saveJson(key4, value) {
+function saveJson(key5, value) {
   try {
-    localStorage.setItem(key4, JSON.stringify(value));
+    localStorage.setItem(key5, JSON.stringify(value));
   } catch (e) {
   }
 }
@@ -187992,23 +188509,23 @@ function parseOne(src) {
 function clone5(n3) {
   return K9().cloneNode(n3);
 }
-function kid6(n3, key4) {
-  return K9().kid(n3, key4);
+function kid6(n3, key5) {
+  return K9().kid(n3, key5);
 }
-function kids4(n3, key4) {
-  return K9().kids(n3, key4);
+function kids4(n3, key5) {
+  return K9().kids(n3, key5);
 }
-function indexOfKid(n3, key4) {
+function indexOfKid(n3, key5) {
   for (let i = 1; i < n3.length; i++) {
     const c = n3[i];
-    if (isList9(c) && c[0] === key4) return i;
+    if (isList9(c) && c[0] === key5) return i;
   }
   return -1;
 }
-function dropKids(n3, key4) {
+function dropKids(n3, key5) {
   for (let i = n3.length - 1; i >= 1; i--) {
     const c = n3[i];
-    if (isList9(c) && c[0] === key4) n3.splice(i, 1);
+    if (isList9(c) && c[0] === key5) n3.splice(i, 1);
   }
 }
 function parseLibId(id) {
@@ -189292,8 +189809,8 @@ function officialLibraries(kind) {
   return p;
 }
 function officialIndex(kind, lib) {
-  const key4 = kind + ":" + lib;
-  let p = indexes.get(key4);
+  const key5 = kind + ":" + lib;
+  let p = indexes.get(key5);
   if (!p) {
     p = kind === "symbol" ? getJson2(`/api/libs/symbols/${encodeURIComponent(lib)}`).then((j) => j.symbols.map((s2) => ({
       id: `${lib}:${s2.n}`,
@@ -189317,8 +189834,8 @@ function officialIndex(kind, lib) {
       pads: f5.p,
       source: "official"
     })));
-    p.catch(() => indexes.delete(key4));
-    indexes.set(key4, p);
+    p.catch(() => indexes.delete(key5));
+    indexes.set(key5, p);
   }
   return p;
 }
@@ -189340,14 +189857,14 @@ function symbolUnitNames(symbol) {
   return out2;
 }
 function officialFetch(kind, id) {
-  const key4 = kind + ":" + id;
-  let p = fetched.get(key4);
+  const key5 = kind + ":" + id;
+  let p = fetched.get(key5);
   if (!p) {
     const { lib, name } = parseLibId(id);
     const url = `/api/libs/${seg(kind)}/${encodeURIComponent(lib)}/${encodeURIComponent(name)}`;
     p = kind === "symbol" ? getJson2(url).then((j) => ({ libId: j.libId, symbol: K10().serialize(flattenSymbol(j.symbol, j.parents)), parent: parentOf(j.parents || []) })) : getJson2(url).then((j) => ({ fpid: j.fpid, footprint: j.footprint }));
-    p.catch(() => fetched.delete(key4));
-    fetched.set(key4, p);
+    p.catch(() => fetched.delete(key5));
+    fetched.set(key5, p);
   }
   return p;
 }
@@ -190278,11 +190795,11 @@ var init_frame = __esm({
 });
 
 // web/domains/pcb/editor/pcbdialogs/track-via-model.ts
-function setChild(node2, key4, text7, order, parse2) {
+function setChild(node2, key5, text7, order, parse2) {
   let at7 = -1;
   for (let j = 1; j < node2.length; j++) {
     const c = node2[j];
-    if (isList11(c) && c[0] === key4) {
+    if (isList11(c) && c[0] === key5) {
       at7 = j;
       break;
     }
@@ -190296,7 +190813,7 @@ function setChild(node2, key4, text7, order, parse2) {
     node2[at7] = n3;
     return;
   }
-  const rank2 = order.indexOf(key4);
+  const rank2 = order.indexOf(key5);
   let ins = node2.length;
   if (rank2 >= 0) for (let j = 1; j < node2.length; j++) {
     const c = node2[j];
@@ -190309,8 +190826,8 @@ function setChild(node2, key4, text7, order, parse2) {
 }
 function backdrills(via) {
   const out2 = { front: null, back: null };
-  for (const key4 of ["backdrill", "tertiary_drill"]) {
-    const n3 = kid7(via, key4);
+  for (const key5 of ["backdrill", "tertiary_drill"]) {
+    const n3 = kid7(via, key5);
     if (!n3) continue;
     const ls = kid7(n3, "layers"), size2 = num20(kid7(n3, "size")), start = str12(ls, 1), end = str12(ls, 2);
     if (!(size2 > 0) || !end) continue;
@@ -190323,7 +190840,7 @@ function setBackdrills(via, front, back, parse2) {
   const cur2 = backdrills(via);
   const same = (a, b) => !a && !b || !!a && !!b && Math.abs(a.size - b.size) < 1e-9 && a.end === b.end;
   if (same(cur2.front, front) && same(cur2.back, back)) return;
-  const node2 = (key4, start, d) => `(${key4} (size ${f64(d.size)}) (layers ${quote7(start)} ${quote7(d.end)}))`;
+  const node2 = (key5, start, d) => `(${key5} (size ${f64(d.size)}) (layers ${quote7(start)} ${quote7(d.end)}))`;
   setChild(via, "backdrill", front ? node2("backdrill", "F.Cu", front) : null, VIA_ORDER, parse2);
   setChild(via, "tertiary_drill", back ? node2("tertiary_drill", "B.Cu", back) : null, VIA_ORDER, parse2);
 }
@@ -190332,11 +190849,11 @@ var init_track_via_model = __esm({
   "web/domains/pcb/editor/pcbdialogs/track-via-model.ts"() {
     "use strict";
     isList11 = Array.isArray;
-    kid7 = (n3, key4) => {
+    kid7 = (n3, key5) => {
       if (!n3) return null;
       for (let j = 1; j < n3.length; j++) {
         const c = n3[j];
-        if (isList11(c) && c[0] === key4) return c;
+        if (isList11(c) && c[0] === key5) return c;
       }
       return null;
     };
@@ -190428,8 +190945,8 @@ function normChain(seq2) {
   if (!parts.length || parts.some((p) => !p || /^(Ctrl|Shift|Alt|Meta|Cmd)\+/i.test(p))) return null;
   return parts.join(",");
 }
-function chainStep(bindings, pending4, key4) {
-  const seq2 = [...pending4, chainKey(key4)], s2 = seq2.join(",");
+function chainStep(bindings, pending4, key5) {
+  const seq2 = [...pending4, chainKey(key5)], s2 = seq2.join(",");
   const exact2 = bindings.filter(([b]) => b === s2);
   if (exact2.length) return { kind: "run", id: exact2[0][1], seq: seq2 };
   const pre = bindings.filter(([b]) => b.startsWith(s2 + ","));
@@ -190645,8 +191162,8 @@ function orderedOwners(owners) {
 function unshiftedCombo(combo2, bound2) {
   if (!combo2.includes("Shift+") || bound2(combo2)) return null;
   const parts = combo2.split("+");
-  const key4 = parts[parts.length - 1] === "" ? "+" : parts[parts.length - 1];
-  if (/^[A-Z]$/i.test(key4)) return null;
+  const key5 = parts[parts.length - 1] === "" ? "+" : parts[parts.length - 1];
+  if (/^[A-Z]$/i.test(key5)) return null;
   return combo2.replace("Shift+", "");
 }
 function runSpecHotkey(ev) {
@@ -190745,8 +191262,8 @@ function chainKeyDown(ev) {
     cancelChain();
     return true;
   }
-  const key4 = plainKeyOf(ev);
-  if (!key4) {
+  const key5 = plainKeyOf(ev);
+  if (!key5) {
     if (pendingChain.length && !/^(Shift|Control|Alt|Meta)$/.test(ev.key)) {
       cancelChain();
       return true;
@@ -190754,7 +191271,7 @@ function chainKeyDown(ev) {
     return false;
   }
   if (!pendingChain.length && E.hooks && E.hooks.busy && E.hooks.busy()) return false;
-  const step = chainStep(bindings, pendingChain, key4);
+  const step = chainStep(bindings, pendingChain, key5);
   if (step.kind === "none") return false;
   if (step.kind === "cancel") {
     cancelChain();
@@ -190888,13 +191405,13 @@ function groupRow(g2) {
     sites: String(g2.sites.length)
   };
 }
-function assignmentEdit(doc2, key4, a) {
+function assignmentEdit(doc2, key5, a) {
   const p = DM().cloneProfile(DM().boardProfile(doc2));
   const list = p.assignments || [];
-  const existing = list.find((x) => x.key === key4);
+  const existing = list.find((x) => x.key === key5);
   if (existing && existing.mode === a.mode && existing.shape === a.shape && existing.letter === a.letter && existing.descr === a.descr) return null;
-  const next = { key: key4, ...a };
-  p.assignments = list.filter((x) => x.key !== key4).concat([next]).sort((x, y) => x.key < y.key ? -1 : x.key > y.key ? 1 : 0);
+  const next = { key: key5, ...a };
+  p.assignments = list.filter((x) => x.key !== key5).concat([next]).sort((x, y) => x.key < y.key ? -1 : x.key > y.key ? 1 : 0);
   return p;
 }
 function generatedRefreshChanges(doc2) {
@@ -190940,7 +191457,7 @@ function showDrillGroups(ctx) {
   const shape2 = spinField(0, { min: 0, max: 63, ro, key: "shape" });
   const letter = textField("", { ro, key: "letter" }), descr = textField("", { ro, key: "description" });
   const flash = h2("button", { type: "button", "data-k": "flash" }, "Flash on Canvas");
-  const g2 = grid(
+  const g2 = grid2(
     [
       { label: "Symbol", key: "symbol", type: "ro" },
       { label: "Size", key: "size", type: "ro" },
@@ -191038,7 +191555,7 @@ function showDrillGroups(ctx) {
         h2("div", { class: "pd-row", style: "gap:6px" }, h2("span", null, "Profile:"), profileName),
         h2("div", { class: "pd-row" }, freeze.el),
         g2.el,
-        box2("Selected group", form2([["Mark:", mark.el], ["Shape:", shape2.el], ["Letter:", letter.el], ["Description:", descr.el]], true), h2("div", { class: "pd-row" }, flash))
+        box3("Selected group", form2([["Mark:", mark.el], ["Shape:", shape2.el], ["Letter:", letter.el], ["Description:", descr.el]], true), h2("div", { class: "pd-row" }, flash))
       );
     },
     cancel() {
@@ -191345,10 +191862,10 @@ function applyPaste(rows3, cells2, row3, col, blank) {
     const r = row3 + i;
     while (rows3.length <= r) rows3.push(blank());
     line3.forEach((v, j) => {
-      const key4 = TEXT_COLS[col + j];
-      if (!key4) return;
-      if (key4 === "enabled" || key4 === "visible") rows3[r][key4] = !/^(0|false|)$/i.test(v.trim());
-      else rows3[r][key4] = v;
+      const key5 = TEXT_COLS[col + j];
+      if (!key5) return;
+      if (key5 === "enabled" || key5 === "visible") rows3[r][key5] = !/^(0|false|)$/i.test(v.trim());
+      else rows3[r][key5] = v;
     });
   });
 }
@@ -191625,7 +192142,7 @@ function pickProjectPaths(title, paths, opts2) {
 function pluginOptionsDialog(nickname, options, choices, readOnly) {
   return new Promise((resolve2) => {
     const rows3 = [...parseOptions(options)].map(([option, value]) => ({ option, value }));
-    let grid2 = null;
+    let grid3 = null;
     let picked = -1;
     let settled = false;
     const finish = (v) => {
@@ -191643,7 +192160,7 @@ function pluginOptionsDialog(nickname, options, choices, readOnly) {
         const left = KD().staticBox(wrap, "Plugin Options");
         left.style.flex = "3";
         left.style.margin = "8px 0";
-        grid2 = KD().grid(
+        grid3 = KD().grid(
           left,
           [{ key: "option", label: "Option", width: 160 }, { key: "value", label: "Value", width: 220 }],
           rows3,
@@ -191658,12 +192175,12 @@ function pluginOptionsDialog(nickname, options, choices, readOnly) {
           help.innerHTML = picked >= 0 ? choices[picked][1].replace(/</g, "&lt;").replace(/&lt;(\/?)b>/g, "<$1b>") : "Select an <b>Option Choice</b> in the listbox above, and then click the <b>Append Selected Option</b> button.";
         };
         const append = () => {
-          if (picked < 0 || readOnly || !grid2) return;
+          if (picked < 0 || readOnly || !grid3) return;
           const name = choices[picked][0];
           if (!rows3.some((r) => r.option === name)) {
             rows3.push({ option: name, value: "" });
-            grid2.refresh();
-            grid2.select(rows3.length - 1);
+            grid3.refresh();
+            grid3.select(rows3.length - 1);
           }
         };
         choices.forEach(([name], i) => {
@@ -191860,8 +192377,8 @@ async function openLibTables(opts2) {
     const g2 = KD().grid(p.el, columns(p), p.rows, {
       height: 300,
       multiSelect: true,
-      onChange: (r, key4) => {
-        if (key4 === "uri") {
+      onChange: (r, key5) => {
+        if (key5 === "uri") {
           const path2 = projectPath(String(r.uri));
           const guess = path2 !== null ? guessFormat(kind, path2) : guessFormat(kind, String(r.uri));
           if (guess && guess !== r.type) {
@@ -191870,7 +192387,7 @@ async function openLibTables(opts2) {
           }
           refreshSubs();
         }
-        if (key4 === "enabled" || key4 === "uri" || key4 === "type") g2.refresh();
+        if (key5 === "enabled" || key5 === "uri" || key5 === "type") g2.refresh();
         markDirty(p);
       },
       onContextMenu: (ev, i) => {
@@ -192035,8 +192552,8 @@ The web editor cannot read ${r.type} libraries; migrate this one in KiCad.`);
     } }, { sep: true });
     const anyOn = sel.some((i) => p.rows[i].enabled), anyOff = sel.some((i) => !p.rows[i].enabled);
     const anyVis = sel.some((i) => p.rows[i].visible), anyHid = sel.some((i) => !p.rows[i].visible);
-    const setAll = (key4, v) => () => {
-      for (const i of sel) p.rows[i][key4] = v;
+    const setAll = (key5, v) => () => {
+      for (const i of sel) p.rows[i][key5] = v;
       g2.refresh();
       g2.selectRows(sel);
       markDirty(p);
@@ -192389,7 +192906,7 @@ function configurePaths(onOk) {
     }
     snap2();
   };
-  const g2 = grid(
+  const g2 = grid2(
     [{ label: "Name", key: "name", width: "220px", readOnly: ro }, { label: "Path", key: "path", readOnly: ro }],
     rows3,
     { height: "220px", key: "envVars", multi: true, onChange: cellChanged }
@@ -192426,7 +192943,7 @@ function configurePaths(onOk) {
       help.style.display = help.style.display === "none" ? "" : "none";
     } }],
     build(body) {
-      body.append(box2("Environment Variables", g2.el, bar), help);
+      body.append(box3("Environment Variables", g2.el, bar), help);
     },
     ok() {
       const a = document.activeElement;
@@ -192616,9 +193133,9 @@ function stepper(f5, step, onChange) {
     t.innerHTML = `<svg viewBox="0 0 8 5" width="8" height="5" aria-hidden="true"><path d="${d}" fill="currentColor"/></svg>`;
     return t.content.firstChild;
   };
-  const key4 = input.getAttribute("data-k") || "";
-  const up = h2("button", { type: "button", tabindex: "-1", "aria-label": "Increment", "data-k": key4 + "-up" }, arrow3("M0 5L4 0L8 5Z"));
-  const down = h2("button", { type: "button", tabindex: "-1", "aria-label": "Decrement", "data-k": key4 + "-down" }, arrow3("M0 0L8 0L4 5Z"));
+  const key5 = input.getAttribute("data-k") || "";
+  const up = h2("button", { type: "button", tabindex: "-1", "aria-label": "Increment", "data-k": key5 + "-up" }, arrow3("M0 5L4 0L8 5Z"));
+  const down = h2("button", { type: "button", tabindex: "-1", "aria-label": "Decrement", "data-k": key5 + "-down" }, arrow3("M0 0L8 0L4 5Z"));
   up.addEventListener("mousedown", (ev) => {
     ev.preventDefault();
     bump(1, ev.shiftKey);
@@ -192687,7 +193204,7 @@ function pick3DModel(o) {
     const folderFilter = h2("input", { type: "text", placeholder: "Filter", "data-k": "folderFilter" });
     const fileFilter = h2("input", { type: "text", placeholder: "Filter", "data-k": "fileFilter" });
     const folderRows = [], fileRows = [];
-    const folders = grid([{ label: "Folder", key: "name", type: "ro" }], folderRows, { height: "320px", key: "folders", onSelect: (i) => {
+    const folders = grid2([{ label: "Folder", key: "name", type: "ro" }], folderRows, { height: "320px", key: "folders", onSelect: (i) => {
       const r = folders.rows()[i];
       if (r && String(r.id) !== folder) {
         folder = String(r.id);
@@ -192695,7 +193212,7 @@ function pick3DModel(o) {
         listFiles();
       }
     } });
-    const files = grid([{ label: "File", key: "name", type: "ro" }], fileRows, { height: "320px", key: "files", onSelect: (i) => {
+    const files = grid2([{ label: "File", key: "name", type: "ro" }], fileRows, { height: "320px", key: "files", onSelect: (i) => {
       const r = files.rows()[i];
       if (r) {
         file = String(r.name);
@@ -192907,7 +193424,7 @@ function models3dPanel(o) {
       }
     });
   };
-  const modelGrid = grid([
+  const modelGrid = grid2([
     { label: "", key: "status", type: "icon", width: "22px", icon: status },
     { label: "3D Model(s)", key: "file", button: { icon: "small_refresh", title: "Select 3D Model", run: repick } },
     { label: "Show", key: "show", type: "check", width: "48px" }
@@ -192933,7 +193450,7 @@ function models3dPanel(o) {
     const unitSpan = (k) => unitLabel(k === "deg" ? "" : k);
     const units2 = () => currentUnits();
     const spin = (k) => stepper(mf[k], k[0] === "s" ? stepScale : k[0] === "r" ? stepRotation : (v, sg, fine) => stepOffset(v, sg, fine, units2()), updatePreview);
-    const xyz2 = (label, a, b, c, unit2) => box2(label, form2([["X:", spin(a), unitSpan(unit2)], ["Y:", spin(b), unitSpan(unit2)], ["Z:", spin(c), unitSpan(unit2)]]));
+    const xyz2 = (label, a, b, c, unit2) => box3(label, form2([["X:", spin(a), unitSpan(unit2)], ["Y:", spin(b), unitSpan(unit2)], ["Z:", spin(c), unitSpan(unit2)]]));
     const browse = () => {
       void pick3DModel({ start: pathChoice.get(), projectFiles: host6.projectModels ? host6.projectModels() : [], embedded: fpEmbedded2() }).then((p) => {
         if (!p) return;
@@ -193018,7 +193535,7 @@ function models3dPanel(o) {
     });
     for (const c of [exShow.input, exHeight.input, exStandoff.input, exLayer.input, exMaterial.input]) c.addEventListener("change", updatePreview);
     exSync();
-    const extrusionBox = box2(
+    const extrusionBox = box3(
       "Extruded 3D Body",
       h2("div", { class: "pd-row" }, exEnable.el, exShow.el),
       h2(
@@ -193038,7 +193555,7 @@ function models3dPanel(o) {
       h2(
         "div",
         { style: "display:flex;gap:8px;min-height:340px" },
-        h2("div", { style: "flex:none;width:220px;display:flex;flex-direction:column" }, xyz2("Scale", "sx", "sy", "sz", ""), xyz2("Rotation", "rx", "ry", "rz", "deg"), xyz2("Offset", "ox", "oy", "oz", unitName2()), box2("Opacity", opacity)),
+        h2("div", { style: "flex:none;width:220px;display:flex;flex-direction:column" }, xyz2("Scale", "sx", "sy", "sz", ""), xyz2("Rotation", "rx", "ry", "rz", "deg"), xyz2("Offset", "ox", "oy", "oz", unitName2()), box3("Opacity", opacity)),
         h2("div", { style: "flex:1;min-width:0;display:flex;flex-direction:column" }, h2("div", { class: "pd-lbl", style: "padding:4px 0" }, "Preview"), h2("div", { style: "flex:1;min-height:300px;display:flex" }, preview3.el))
       )
     );
@@ -193158,9 +193675,9 @@ var init_price_details = __esm({
 });
 
 // web/domains/pcb/library/pinned.ts
-function read2(key4) {
+function read2(key5) {
   try {
-    const v = JSON.parse(localStorage.getItem(key4) || "[]");
+    const v = JSON.parse(localStorage.getItem(key5) || "[]");
     return Array.isArray(v) ? v.filter((x) => typeof x === "string") : [];
   } catch {
     return [];
@@ -193461,8 +193978,8 @@ function filterMatches(e, filter) {
   if (!f5) return true;
   return e.label.toUpperCase().includes(f5) || hotkeyText(e.key).toUpperCase().includes(f5) || chainText(e.chain).toUpperCase().includes(f5);
 }
-function hotkeyText(key4) {
-  return key4 ? keyName(key4) : "";
+function hotkeyText(key5) {
+  return key5 ? keyName(key5) : "";
 }
 function chainText(chain3) {
   return splitChains(chain3).map((c) => c.split(",").join(", ")).join("  \xB7  ");
@@ -193492,8 +194009,8 @@ function toolNameOf(actionName) {
   const n3 = actionName.split(".").length - 1;
   return n3 === 1 ? actionName : n3 === 2 ? actionName.slice(0, actionName.lastIndexOf(".")) : "";
 }
-function keyConflict(sections, entry2, key4) {
-  const k = normKey(key4);
+function keyConflict(sections, entry2, key5) {
+  const k = normKey(key5);
   for (const s2 of sections) {
     if (!(s2.name === entry2.section || s2.name === "Common")) continue;
     for (const e of s2.rows) {
@@ -193757,34 +194274,34 @@ function hotkeysPanel(pg, staged) {
     }
     tb.replaceChildren(...rows3);
   };
-  const changeHotkey = (e, key4, alternate) => new Promise((resolve2) => {
+  const changeHotkey = (e, key5, alternate) => new Promise((resolve2) => {
     const cur2 = alternate ? e.alt : e.key;
     const set2 = () => {
-      if (alternate) e.alt = key4;
-      else e.key = key4;
+      if (alternate) e.alt = key5;
+      else e.key = key5;
       draw2();
       resolve2();
     };
-    if (cur2 === key4) {
+    if (cur2 === key5) {
       resolve2();
       return;
     }
-    if (!key4) {
+    if (!key5) {
       set2();
       return;
     }
-    if (!keyNameExists(key4)) {
+    if (!keyNameExists(key5)) {
       resolve2();
       return;
     }
-    const other = keyConflict(sections, e, key4);
+    const other = keyConflict(sections, e, key5);
     if (!other) {
       set2();
       return;
     }
     messageBox(
       "Hotkey conflict",
-      `'${hotkeyText(key4)}' is already assigned to '${other.label}' in section '${other.section}'.  Both bindings will be kept, but only one will run per key press.  Continue?`,
+      `'${hotkeyText(key5)}' is already assigned to '${other.label}' in section '${other.section}'.  Both bindings will be kept, but only one will run per key press.  Continue?`,
       [{ label: "Yes", fn: set2 }, { label: "No", fn: () => {
         draw2();
         resolve2();
@@ -193792,19 +194309,19 @@ function hotkeysPanel(pg, staged) {
       1
     );
   });
-  const resetItem = async (e, key4, alt) => {
-    await changeHotkey(e, key4, false);
+  const resetItem = async (e, key5, alt) => {
+    await changeHotkey(e, key5, false);
     await changeHotkey(e, alt, true);
     draw2();
   };
   const edit = async (e, alternate) => {
-    const key4 = await promptForKey(commandText(e), alternate ? e.alt : e.key);
-    if (key4 === null) return;
-    if (RESERVED.some((r) => normKey(r) === normKey(key4))) {
-      messageBox("Error", `'${hotkeyText(key4)}' is a reserved hotkey in KiCad and cannot be assigned.`);
+    const key5 = await promptForKey(commandText(e), alternate ? e.alt : e.key);
+    if (key5 === null) return;
+    if (RESERVED.some((r) => normKey(r) === normKey(key5))) {
+      messageBox("Error", `'${hotkeyText(key5)}' is a reserved hotkey in KiCad and cannot be assigned.`);
       return;
     }
-    await changeHotkey(e, key4, alternate);
+    await changeHotkey(e, key5, alternate);
   };
   const editChain = async (e) => {
     const got = await promptForChain(commandText(e));
@@ -193925,7 +194442,7 @@ var init_hotkeys_panel = __esm({
     init_keymaps();
     APP_SECTIONS = { common: "Common", kicad: "Project Manager", eeschema: "Schematic Editor", pcbnew: "PCB Editor", plEditor: "Drawing Sheet Editor", "3DViewer": "3D Viewer", gerbview: "Gerber Viewer" };
     APP_OF_CLASS = { ACTIONS: "common", SCH_ACTIONS: "eeschema", PCB_ACTIONS: "pcbnew" };
-    pseudo = (label, key4, alt = "") => ({ name: "", section: "", label, tip: "", key: key4, alt, chain: "", origChain: "", origKey: key4, origAlt: alt, defKey: key4, defAlt: alt, toolName: "" });
+    pseudo = (label, key5, alt = "") => ({ name: "", section: "", label, tip: "", key: key5, alt, chain: "", origChain: "", origKey: key5, origAlt: alt, defKey: key5, defAlt: alt, toolName: "" });
     isWindows = () => typeof navigator !== "undefined" && /Win/i.test(navigator.platform || navigator.userAgent || "");
     PLATFORM_COMMANDS = () => [...isWindows() ? [] : [pseudo("Close", "Ctrl+W")], pseudo("Quit", "Ctrl+Q")];
     GESTURES = () => [
@@ -194176,13 +194693,13 @@ var init_api = __esm({
 });
 
 // web/domains/pcb/dialogs/wakatime.ts
-function wakatimePage(pg, box3) {
+function wakatimePage(pg, box4) {
   let s2 = null;
-  let enabled = true, preset = "wakatime", url = "", key4 = "", touched = false;
-  const sb = box3(pg, "WakaTime");
+  let enabled = true, preset = "wakatime", url = "", key5 = "", touched = false;
+  const sb = box4(pg, "WakaTime");
   const status = h("div", { class: "kd-note", id: "kd-waka-status", style: "margin:8px 0 0", "aria-live": "polite" }, "Loading\u2026");
   sb.append(status);
-  const about = box3(pg, "How It Works");
+  const about = box4(pg, "How It Works");
   about.append(
     h(
       "p",
@@ -194238,7 +194755,7 @@ function wakatimePage(pg, box3) {
       placeholder: cur2.hasKey ? `Saved key ending in \u2026${cur2.hint} (type a new one to replace it)` : "waka_xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
     });
     keyIn.addEventListener("input", () => {
-      key4 = keyIn.value.trim();
+      key5 = keyIn.value.trim();
       touched = true;
     });
     const forget3 = h("button", { type: "button", class: "btn", id: "kd-waka-forget", disabled: !cur2.hasKey, onclick: async () => {
@@ -194247,7 +194764,7 @@ function wakatimePage(pg, box3) {
         enabled = true;
         preset = "wakatime";
         url = "";
-        key4 = "";
+        key5 = "";
         touched = false;
         render4();
       } catch (e) {
@@ -194300,10 +194817,10 @@ function wakatimePage(pg, box3) {
     async apply() {
       if (!s2 || !touched) return;
       const body = { enabled, apiUrl: preset === "custom" ? url : s2.presets.find((p) => p.id === preset)?.apiUrl ?? "" };
-      if (key4) body.apiKey = key4;
+      if (key5) body.apiKey = key5;
       s2 = await saveSettings2(body);
       touched = false;
-      key4 = "";
+      key5 = "";
     }
   };
   getSettings().then((r) => {
@@ -194326,8 +194843,8 @@ var init_wakatime = __esm({
 // web/domains/pcb/dialogs/preferences-sym.ts
 function symDisplayPage(pg, p) {
   const d = p.symDisplay;
-  const box3 = KD().staticBox(pg, "Appearance");
-  box3.append(
+  const box4 = KD().staticBox(pg, "Appearance");
+  box4.append(
     checkbox("Show hidden pins", d.showHiddenPins, (on2) => {
       d.showHiddenPins = on2;
     }, { id: "kd-pref-sym-hiddenpins" }),
@@ -194352,12 +194869,12 @@ function symEditingPage(pg, p) {
     f5.input.style.width = "90px";
     return f5.input;
   };
-  const grid2 = (...cells2) => h("div", { style: "display:grid;grid-template-columns:max-content max-content max-content;gap:6px 8px;align-items:center" }, ...cells2);
+  const grid3 = (...cells2) => h("div", { style: "display:grid;grid-template-columns:max-content max-content max-content;gap:6px 8px;align-items:center" }, ...cells2);
   const row3 = (label, ctl) => [h("label", null, label), ctl, h("span", { class: "ro" }, uname)];
   const L = h("div", { style: "flex:1;min-width:0" }), R4 = h("div", { style: "flex:1;min-width:0" });
   pg.append(h("div", { style: "display:flex;gap:16px" }, L, R4));
   const dn = KD().staticBox(L, "Defaults for New Objects");
-  dn.append(grid2(
+  dn.append(grid3(
     ...row3("Default line width:", len("kd-pref-sym-linewidth", e.lineWidth, (x) => {
       e.lineWidth = x;
     })),
@@ -194392,7 +194909,7 @@ function symEditingPage(pg, p) {
   } });
   pitch.input.id = "kd-pref-sym-pinpitch";
   pitch.input.style.width = "90px";
-  ri.append(grid2(...row3("Pitch of repeated pins:", pitch.input), h("label", null, "Label increment:"), inc, h("span")));
+  ri.append(grid3(...row3("Pitch of repeated pins:", pitch.input), h("label", null, "Label increment:"), inc, h("span")));
   const splitPins = h("input", { type: "number", id: "kd-pref-sym-splitpins", min: "8", max: "2000", step: "1", value: String(e.autoSplitPins), style: "width:70px", disabled: !e.autoSplitUnits });
   splitPins.addEventListener("change", () => {
     const x = Math.round(+splitPins.value);
@@ -194509,12 +195026,12 @@ function gridRangeMessage(label, mm6, u, ed) {
   if (v > 1e3) return `${label} must be less than ${formatLength2(1e3, u, scale2)}.`;
   return "";
 }
-function gridSettingsDialog(grid2, ed) {
+function gridSettingsDialog(grid3, ed) {
   return new Promise((resolve2) => {
     const u = units(), show6 = (mm6) => messageText(mm6, u, scaleOf3(ed), false).replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
-    const gy = grid2 ? grid2.my && grid2.my > 0 ? grid2.my : grid2.mm : 0, isLinked = !!grid2 && Math.abs(gy - grid2.mm) < 1e-9;
-    const name = h("input", { type: "text", id: "kd-grid-name", value: grid2 ? grid2.name : "" });
-    const x = h("input", { type: "text", id: "kd-grid-x", value: grid2 ? show6(grid2.mm) : "" }), y = h("input", { type: "text", id: "kd-grid-y", value: grid2 ? show6(gy) : "", disabled: isLinked });
+    const gy = grid3 ? grid3.my && grid3.my > 0 ? grid3.my : grid3.mm : 0, isLinked = !!grid3 && Math.abs(gy - grid3.mm) < 1e-9;
+    const name = h("input", { type: "text", id: "kd-grid-name", value: grid3 ? grid3.name : "" });
+    const x = h("input", { type: "text", id: "kd-grid-x", value: grid3 ? show6(grid3.mm) : "" }), y = h("input", { type: "text", id: "kd-grid-y", value: grid3 ? show6(gy) : "", disabled: isLinked });
     const linked = h("input", { type: "checkbox", id: "kd-grid-linked", checked: isLinked });
     linked.addEventListener("change", () => {
       if (!linked.checked) y.value = x.value;
@@ -194582,9 +195099,9 @@ function gridSettingsDialog(grid2, ed) {
     name.focus();
   });
 }
-function resetPage(key4, st) {
+function resetPage(key5, st) {
   const d = JSON.parse(JSON.stringify(DEFAULT_PREFS));
-  switch (key4) {
+  switch (key5) {
     case "Common/Common":
       st.uiMode = "system";
       st.p.common = d.common;
@@ -194633,13 +195150,13 @@ function resetPage(key4, st) {
     // nothing for a read-only theme
     case "PCB Editor/Colors":
     case "Footprint Editor/Colors": {
-      const id = boardThemeId(st.p, key4.startsWith("Footprint"));
+      const id = boardThemeId(st.p, key5.startsWith("Footprint"));
       if (isReadOnlyTheme(st.p, id)) break;
-      const prev = st.boardWork && st.boardWork[key4] && st.boardWork[key4].id === id ? st.boardWork[key4].colors : boardColorsOf(st.p, id);
-      const D2 = KiCadCanvas.boardThemeColors("default"), keys = key4.startsWith("Footprint") ? fpColorItems(prev).map(([k]) => k) : pcbColorItems().map(([k]) => k);
+      const prev = st.boardWork && st.boardWork[key5] && st.boardWork[key5].id === id ? st.boardWork[key5].colors : boardColorsOf(st.p, id);
+      const D2 = KiCadCanvas.boardThemeColors("default"), keys = key5.startsWith("Footprint") ? fpColorItems(prev).map(([k]) => k) : pcbColorItems().map(([k]) => k);
       const colors = { ...prev };
       for (const k of keys) if (D2[k] !== void 0) colors[k] = D2[k];
-      (st.boardWork || (st.boardWork = {}))[key4] = { id, colors };
+      (st.boardWork || (st.boardWork = {}))[key5] = { id, colors };
       break;
     }
     case "Footprint Editor/Display Options":
@@ -194864,15 +195381,15 @@ function openPreferences(page, staged) {
     const fb = KD().staticBox(R4, "Fast Grid Switching");
     fb.append(h("div", { style: "display:grid;grid-template-columns:max-content minmax(0,240px) max-content;gap:6px 10px;align-items:center" }, h("label", null, "Grid 1:"), fast1, h("span", { class: "ro" }, hkText("gridFast1")), h("label", null, "Grid 2:"), fast2, h("span", { class: "ro" }, hkText("gridFast2"))));
     const ob = KD().staticBox(R4, "Grid Overrides"), og = h("div", { style: "display:grid;grid-template-columns:max-content minmax(0,240px);gap:6px 10px;align-items:center" });
-    const ov = (key4, label) => {
+    const ov = (key5, label) => {
       const s2 = select([], "", (v) => {
-        ovMm[key4 + "Mm"] = g2.sizes[+v];
-        ovMm[key4 + "MmY"] = g2.ys[+v];
-      }, { id: `${pre}-ov-${key4}` });
-      ovSel[key4] = s2;
-      og.append(checkbox(label, o[key4], (on2) => {
-        o[key4] = on2;
-      }, { id: `${pre}-ovon-${key4}` }), s2);
+        ovMm[key5 + "Mm"] = g2.sizes[+v];
+        ovMm[key5 + "MmY"] = g2.ys[+v];
+      }, { id: `${pre}-ov-${key5}` });
+      ovSel[key5] = s2;
+      og.append(checkbox(label, o[key5], (on2) => {
+        o[key5] = on2;
+      }, { id: `${pre}-ovon-${key5}` }), s2);
     };
     if (ed === "fp") ov("connected", "Pads:");
     else {
@@ -194984,7 +195501,7 @@ function openPreferences(page, staged) {
       });
     }, { id: "kd-pref-theme", style: "width:260px" });
     let copied = null;
-    const grid2 = h("div", { id: "kd-pref-swatches", style: "display:grid;grid-template-columns:repeat(2,max-content minmax(0,1fr));gap:5px 10px;align-items:center;margin-top:12px" });
+    const grid3 = h("div", { id: "kd-pref-swatches", style: "display:grid;grid-template-columns:repeat(2,max-content minmax(0,1fr));gap:5px 10px;align-items:center;margin-top:12px" });
     const override2 = h("div", { style: "margin-top:8px" });
     const paint = () => {
       const C3 = colorsOf(sc.theme), u = userOf(sc.theme), bg = C3.bg || "#FFFFFF";
@@ -194996,7 +195513,7 @@ function openPreferences(page, staged) {
         },
         { id: "kd-pref-overridecolors", disabled: !u, title: "Show all items in their default color even if they have specific colors set in their properties." }
       ));
-      grid2.replaceChildren();
+      grid3.replaceChildren();
       for (const [k, label] of SCH_COLOR_ITEMS) {
         const sw = colorSwatch(parseColor2(C3[k]), {
           opacity: true,
@@ -195030,7 +195547,7 @@ function openPreferences(page, staged) {
             } }] : []
           ]);
         });
-        grid2.append(sw.el, h("span", null, label.replace("&&", "&")));
+        grid3.append(sw.el, h("span", null, label.replace("&&", "&")));
       }
     };
     pg.append(
@@ -195039,7 +195556,7 @@ function openPreferences(page, staged) {
         sc.followDark = on2;
       }, { id: "kd-pref-followdark", title: "While the user interface is dark, draw the schematic with the Dark theme" })),
       override2,
-      grid2,
+      grid3,
       h("p", { class: "kd-note", style: "margin-top:10px" }, "Built-in themes are read-only: choose New Theme... to make an editable copy.  Right-click a color to copy, paste or revert it.  Changes are applied when the dialog is closed with OK; plots and exports use KiCad Default unless told otherwise.")
     );
     paint();
@@ -195105,7 +195622,7 @@ function openPreferences(page, staged) {
       });
     }, { id: `kd-pref-${fp ? "fp" : "pcb"}-theme`, style: "width:260px" });
     let copied = null;
-    const grid2 = h("div", { id: `kd-pref-${fp ? "fp" : "pcb"}-swatches`, style: "display:grid;grid-template-columns:repeat(2,max-content minmax(0,1fr));gap:5px 10px;align-items:center;align-content:start" });
+    const grid3 = h("div", { id: `kd-pref-${fp ? "fp" : "pcb"}-swatches`, style: "display:grid;grid-template-columns:repeat(2,max-content minmax(0,1fr));gap:5px 10px;align-items:center;align-content:start" });
     const preview3 = fp ? null : h("canvas", { id: "kd-pref-pcb-preview", style: "width:100%;height:320px;display:block;border:1px solid var(--ink-3)" });
     const pdoc = preview3 ? colorPreviewDoc() : null;
     const updatePreview = () => {
@@ -195122,7 +195639,7 @@ function openPreferences(page, staged) {
     };
     const paint = () => {
       const u = userOf(themeId), saved = savedBoardColors(p, themeId), bg = parseColor2(cur2.background) || { r: 0, g: 0, b: 0, a: 1 };
-      grid2.replaceChildren();
+      grid3.replaceChildren();
       for (const [k, label] of items) {
         const sw = colorSwatch(parseColor2(cur2[k]), {
           opacity: true,
@@ -195152,13 +195669,13 @@ function openPreferences(page, staged) {
             } }] : []
           ]);
         });
-        grid2.append(sw.el, h("span", null, label));
+        grid3.append(sw.el, h("span", null, label));
       }
       updatePreview();
     };
     const top2 = h("div", { class: "kd-row", style: "gap:8px;margin-bottom:12px" }, h("label", { style: "color:var(--ink-2)" }, "Theme:"), theme);
-    if (preview3) pg.append(top2, h("div", { style: "display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px" }, h("div", { style: "max-height:420px;overflow:auto" }, grid2), preview3));
-    else pg.append(top2, grid2);
+    if (preview3) pg.append(top2, h("div", { style: "display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px" }, h("div", { style: "max-height:420px;overflow:auto" }, grid3), preview3));
+    else pg.append(top2, grid3);
     paint();
     if (preview3) requestAnimationFrame(updatePreview);
   };
@@ -195182,13 +195699,13 @@ function openPreferences(page, staged) {
   let bbox3d = !!(v3dAll.vis && v3dAll.vis.bbox);
   const r3d0 = JSON.stringify([r3d, bbox3d]);
   const r3dBoxes = /* @__PURE__ */ new Map();
-  const r3dBox = (label, key4) => {
-    const n3 = checkbox(label, key4 === "bbox" ? bbox3d : r3d[key4], (on2) => {
-      if (key4 === "bbox") bbox3d = on2;
-      else r3d[key4] = on2;
-    }, { id: `kd-pref-3d-${key4}` });
+  const r3dBox = (label, key5) => {
+    const n3 = checkbox(label, key5 === "bbox" ? bbox3d : r3d[key5], (on2) => {
+      if (key5 === "bbox") bbox3d = on2;
+      else r3d[key5] = on2;
+    }, { id: `kd-pref-3d-${key5}` });
     const inp = n3.querySelector?.("input");
-    if (inp) r3dBoxes.set(key4, inp);
+    if (inp) r3dBoxes.set(key5, inp);
     return n3;
   };
   KD().open({
@@ -195197,14 +195714,14 @@ function openPreferences(page, staged) {
     cls: "kd-wide kd-flush",
     // PAGED_DIALOG::onResetButton: only the page on show goes back to its defaults, and nothing is saved before OK
     extra: [{ label: "Reset to Defaults", fn: () => {
-      const key4 = pageKey();
-      if (key4 === "Common/Hotkeys") {
+      const key5 = pageKey();
+      if (key5 === "Common/Hotkeys") {
         if (hk) hk.resetToDefaults();
         return;
       }
-      if (key4 === "Common/WakaTime") return;
-      if (key4 === "3D Viewer/General" || key4 === "3D Viewer/Realtime Renderer") {
-        const keys = key4 === "3D Viewer/General" ? ["clipSilkOnViaAnnuli", "subtractMaskFromSilk", "showZones", "differentiatePlatedCopper"] : ["copperThickness", "bbox"];
+      if (key5 === "Common/WakaTime") return;
+      if (key5 === "3D Viewer/General" || key5 === "3D Viewer/Realtime Renderer") {
+        const keys = key5 === "3D Viewer/General" ? ["clipSilkOnViaAnnuli", "subtractMaskFromSilk", "showZones", "differentiatePlatedCopper"] : ["copperThickness", "bbox"];
         for (const k of keys) {
           if (k === "bbox") bbox3d = false;
           else r3d[k] = R3D_DEFAULTS[k];
@@ -195214,9 +195731,9 @@ function openPreferences(page, staged) {
         return;
       }
       const st = { view, p, uiMode, arcEdit, hv45, curved, contrast, hotkeys: hk ? hk.staged() : void 0, boardWork };
-      resetPage(key4, st);
+      resetPage(key5, st);
       KD().close();
-      openPreferences(key4, st);
+      openPreferences(key5, st);
     } }],
     cancel() {
       lastPage2 = pageKey() || lastPage2;
@@ -195432,16 +195949,16 @@ function openPreferences(page, staged) {
           { label: "Origins & Axes", build(pg) {
             const o = p.fpOrigin;
             const group = (title, name, rows3, value, set2) => {
-              const box3 = h("div", { style: "margin-bottom:12px" }, h("div", { style: "margin-bottom:4px" }, title));
+              const box4 = h("div", { style: "margin-bottom:12px" }, h("div", { style: "margin-bottom:4px" }, title));
               for (const [v, label] of rows3) {
                 const r = h("input", { type: "radio", name, value: v, id: `kd-pref-${name}-${v}` });
                 r.checked = v === value;
                 r.addEventListener("change", () => {
                   if (r.checked) set2(v);
                 });
-                box3.append(h("label", { class: "kd-row", style: "margin-left:16px;gap:6px" }, r, label));
+                box4.append(h("label", { class: "kd-row", style: "margin-left:16px;gap:6px" }, r, label));
               }
-              pg.append(box3);
+              pg.append(box4);
             };
             group("X Axis", "fp-xaxis", [["right", "Increases right"], ["left", "Increases left"]], o.invertX ? "left" : "right", (v) => {
               o.invertX = v === "left";
@@ -195538,16 +196055,16 @@ function openPreferences(page, staged) {
           { label: "Origins & Axes", build(pg) {
             const o = p.pcbOrigin;
             const group = (title, name, rows3, value, set2) => {
-              const box3 = h("div", { style: "margin-bottom:12px" }, h("div", { style: "margin-bottom:4px" }, title));
+              const box4 = h("div", { style: "margin-bottom:12px" }, h("div", { style: "margin-bottom:4px" }, title));
               for (const [v, label] of rows3) {
                 const r = h("input", { type: "radio", name, value: v, id: `kd-pref-${name}-${v}` });
                 r.checked = v === value;
                 r.addEventListener("change", () => {
                   if (r.checked) set2(v);
                 });
-                box3.append(h("label", { class: "kd-row", style: "margin-left:16px;gap:6px" }, r, label));
+                box4.append(h("label", { class: "kd-row", style: "margin-left:16px;gap:6px" }, r, label));
               }
-              pg.append(box3);
+              pg.append(box4);
             };
             group("Display Origin", "origin", [["page", "Page origin"], ["aux", "Drill/place file origin"], ["grid", "Grid origin"]], o.origin, (v) => {
               o.origin = v;
@@ -195570,7 +196087,7 @@ function openPreferences(page, staged) {
               if (isFinite(n3) && n3 > 0 && n3 <= 360) e.rotationAngle = n3;
             }, { id: "kd-pref-rotstep", style: "width:80px" });
             rot3.title = "Set increment (in degrees) for context menu and hotkey rotation.";
-            const grid2 = (...rows3) => h(
+            const grid3 = (...rows3) => h(
               "div",
               { style: "display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 8px;align-items:center;margin-top:6px" },
               ...rows3.flatMap(([l, c]) => [h("label", { style: "color:var(--ink-2);white-space:nowrap" }, l), c])
@@ -195579,7 +196096,7 @@ function openPreferences(page, staged) {
               checkbox("Constrain actions to H, V, 45 degrees", hv45, (on2) => {
                 hv45 = on2;
               }, { id: "kd-pref-hv45" }),
-              grid2(
+              grid3(
                 ["Step for rotate commands:", h("div", { class: "kd-row", style: "gap:6px" }, rot3, h("span", null, "deg"))],
                 ["Arc editing mode:", select([["0", "Keep center, adjust radius"], ["1", "Keep endpoints or direction of starting point"], ["2", "Keep center and radius, adjust endpoints"]], String(arcEdit), (v) => {
                   arcEdit = +v;
@@ -195823,21 +196340,21 @@ function mousePage(pg, p) {
     h("div", { style: "margin-bottom:4px" }, "Vertical touchpad or scroll wheel movement:")
   );
   const warn = h("div", { class: "kd-note", id: "kd-pref-scrollwarn", title: "Only one action can be assigned to each column", style: "color:var(--err);display:none;align-items:center;gap:5px" }, kicadIcon("small_warning", 16), "Only one action can be assigned to each column");
-  const grid2 = h("div", { id: "kd-pref-scrollgrid", style: "display:grid;grid-template-columns:max-content repeat(4, 42px) max-content;gap:4px 0;align-items:center;justify-items:center" });
+  const grid3 = h("div", { id: "kd-pref-scrollgrid", style: "display:grid;grid-template-columns:max-content repeat(4, 42px) max-content;gap:4px 0;align-items:center;justify-items:center" });
   const MODS = [["", "--"], ["ctrl", modName("Ctrl")], ["shift", modName("Shift")], ["alt", modName("Alt")]];
   const radios = {};
   const reverse = {};
   const rowKey2 = { zoom: "zoomMod", panv: "panVMod", panh: "panHMod" };
   const sync2 = () => {
-    for (const [row3, key4] of Object.entries(rowKey2)) radios[row3].forEach((r, i) => {
-      r.checked = m[key4] === MODS[i][0];
+    for (const [row3, key5] of Object.entries(rowKey2)) radios[row3].forEach((r, i) => {
+      r.checked = m[key5] === MODS[i][0];
     });
     reverse.zoom.checked = m.reverseZoom;
     reverse.panh.checked = m.reversePanH;
     hzPan.checked = m.horizontalPan;
     warn.style.display = scrollModsValid(m) ? "none" : "flex";
   };
-  grid2.append(h("span"), ...MODS.map(([, l]) => h("label", { style: "color:var(--ink-2)" }, l)), h("span"));
+  grid3.append(h("span"), ...MODS.map(([, l]) => h("label", { style: "color:var(--ink-2)" }, l)), h("span"));
   for (const [row3, label] of [["zoom", "Zoom:"], ["panv", "Pan up/down:"], ["panh", "Pan left/right:"]]) {
     radios[row3] = MODS.map(([mod]) => {
       const r = h("input", { type: "radio", name: `kd-pref-scroll-${row3}`, "data-mod": mod || "none", id: `kd-pref-${row3}-${mod || "none"}` });
@@ -195861,7 +196378,7 @@ function mousePage(pg, p) {
       });
       rev = h("label", { class: "kd-chk", style: "justify-self:start;margin-left:8px" }, cb, "Reverse");
     }
-    grid2.append(h("label", { style: "justify-self:end;padding-right:8px" }, label), ...radios[row3], rev);
+    grid3.append(h("label", { style: "justify-self:end;padding-right:8px" }, label), ...radios[row3], rev);
   }
   const hzPan = h("input", { type: "checkbox", id: "kd-pref-hpan" });
   hzPan.addEventListener("change", () => {
@@ -195877,7 +196394,7 @@ function mousePage(pg, p) {
     sync2();
   };
   sg.append(
-    grid2,
+    grid3,
     warn,
     h("label", { class: "kd-chk", style: "margin-top:8px" }, hzPan, "Pan left/right with horizontal movement"),
     h(
@@ -195898,10 +196415,10 @@ function actionPluginsPage(pg, rows3, plug) {
   const tb = h("tbody", { id: "kd-pref-plugins" });
   const fill3 = () => {
     tb.replaceChildren(...rows3.map((r, i) => {
-      const box3 = h("input", { type: "checkbox", "data-show": r.id, "aria-label": `Show ${r.name} button` });
-      box3.checked = r.visible;
-      box3.addEventListener("change", () => {
-        r.visible = box3.checked;
+      const box4 = h("input", { type: "checkbox", "data-show": r.id, "aria-label": `Show ${r.name} button` });
+      box4.checked = r.visible;
+      box4.addEventListener("change", () => {
+        r.visible = box4.checked;
       });
       const icon2 = r.icon ? h("img", { src: r.icon, alt: "", width: "20", height: "20", style: "width:20px;height:20px;object-fit:contain;flex:none" }) : kicadIcon("puzzle_piece", 20);
       if (r.icon) icon2.addEventListener("error", () => icon2.replaceWith(kicadIcon("puzzle_piece", 20)), { once: true });
@@ -195909,7 +196426,7 @@ function actionPluginsPage(pg, rows3, plug) {
         "tr",
         { "data-action": r.id, class: i === sel ? "sel" : "" },
         h("td", null, h("span", { style: "display:inline-flex;align-items:center;gap:6px;padding:1px 4px" }, icon2, r.name)),
-        h("td", { style: "text-align:center" }, box3),
+        h("td", { style: "text-align:center" }, box4),
         h("td", { class: "ro" }, r.plugin),
         h("td", { class: "ro" }, r.description)
       );
@@ -195969,15 +196486,15 @@ ${e.text}`).join("\n\n") : "No plugin reported an error.");
 }
 function schViewNow() {
   const ro = E2.renderOpts || {}, v = Object.assign({}, SCH_VIEW_DEFAULTS);
-  for (const [k, key4] of VIEW_KEYS) if (ro[key4] !== void 0) v[k] = !!ro[key4];
+  for (const [k, key5] of VIEW_KEYS) if (ro[key5] !== void 0) v[k] = !!ro[key5];
   return v;
 }
 function applySchView(v, p) {
   const ro = E2.renderOpts;
   const tog = {};
-  for (const [k, key4, id] of VIEW_KEYS) {
+  for (const [k, key5, id] of VIEW_KEYS) {
     const on2 = v[k];
-    ro[key4] = on2;
+    ro[key5] = on2;
     tog[id] = on2;
   }
   setToggles2(tog);
@@ -196008,12 +196525,12 @@ function schDisplayPage(L, R4, p, v) {
     return i;
   };
   const head3 = (host6, title) => {
-    const box3 = h("div", { style: "margin-bottom:10px" });
-    box3.append(h("div", { style: "font-weight:600;margin:4px 0 2px" }, title), h("div", { style: "border-top:1px solid var(--line);margin:0 0 6px" }));
-    host6.append(box3);
-    return box3;
+    const box4 = h("div", { style: "margin-bottom:10px" });
+    box4.append(h("div", { style: "font-weight:600;margin:4px 0 2px" }, title), h("div", { style: "border-top:1px solid var(--line);margin:0 0 6px" }));
+    host6.append(box4);
+    return box4;
   };
-  const grid2 = (...rows3) => h("div", { style: "display:grid;grid-template-columns:max-content max-content max-content;gap:4px 8px;align-items:center;margin:4px 0 4px 4px" }, ...rows3.flatMap(([l, c, u]) => [h("label", null, l), c, h("span", { class: "ro" }, u || "")]));
+  const grid3 = (...rows3) => h("div", { style: "display:grid;grid-template-columns:max-content max-content max-content;gap:4px 8px;align-items:center;margin:4px 0 4px 4px" }, ...rows3.flatMap(([l, c, u]) => [h("label", null, l), c, h("span", { class: "ro" }, u || "")]));
   const cp2 = head3(L, "Cross-probing");
   cp2.append(
     cb("Select/highlight objects corresponding to PCB selection", val("crossProbeSelect"), (on2) => {
@@ -196066,23 +196583,23 @@ function schDisplayPage(L, R4, p, v) {
     cb("Fill selected shapes", val("selFill"), (on2) => {
       d.selFill = on2;
     }, "selfill"),
-    grid2(["Selection thickness:", spin("selWidth", 0, 50, 1, "selwidth")], ["Highlight thickness:", spin("highlightWidth", 0, 50, 1, "hlwidth")], ["Net collision marker width:", spin("collisionWidth", 1, 50, 1, "collisionwidth")]),
+    grid3(["Selection thickness:", spin("selWidth", 0, 50, 1, "selwidth")], ["Highlight thickness:", spin("highlightWidth", 0, 50, 1, "hlwidth")], ["Net collision marker width:", spin("collisionWidth", 1, 50, 1, "collisionwidth")]),
     h("div", { class: "ro", style: "margin:0 0 6px 4px" }, '(selection color can be edited in the "Colors" page)'),
     cb("Highlight netclass colors", val("highlightNetclass"), (on2) => {
       d.highlightNetclass = on2;
     }, "hlnetclass"),
-    grid2(["Color highlight thickness:", spin("colorHighlightThickness", 0, 50, 1, "colhlthick")], ["Color highlight opacity:", spin("colorHighlightOpacity", 0, 100, 1, "colhlopacity"), "%"])
+    grid3(["Color highlight thickness:", spin("colorHighlightThickness", 0, 50, 1, "colhlthick")], ["Color highlight opacity:", spin("colorHighlightOpacity", 0, 100, 1, "colhlopacity"), "%"])
   );
 }
 function simulatorPage(pg, p) {
-  const box3 = KD().staticBox(pg, "Scroll Gestures");
+  const box4 = KD().staticBox(pg, "Scroll Gestures");
   const host6 = h("div");
   const draw2 = () => {
     host6.replaceChildren();
     const s2 = p.sim;
-    const row3 = (mod, key4, acts) => [h("label", null, mod), select(acts, s2[key4], (v) => {
-      s2[key4] = v;
-    }, { id: "kd-pref-sim-" + key4, style: "width:200px" })];
+    const row3 = (mod, key5, acts) => [h("label", null, mod), select(acts, s2[key5], (v) => {
+      s2[key5] = v;
+    }, { id: "kd-pref-sim-" + key5, style: "width:200px" })];
     host6.append(
       h("div", { style: "font-weight:600;margin:2px 0 6px" }, "Vertical Touchpad or Scroll Wheel Movement"),
       h(
@@ -196117,7 +196634,7 @@ function simulatorPage(pg, p) {
       )
     );
   };
-  box3.append(host6);
+  box4.append(host6);
   draw2();
 }
 function schEditingPage(pg, p) {
@@ -196235,10 +196752,10 @@ ${shiftK} and ${ctrlK}`;
   ];
 }
 function snapSection(host6, title) {
-  const box3 = h("div", { style: "margin-bottom:12px" });
-  box3.append(h("div", { style: "font-weight:600;margin:4px 0 2px" }, title), h("div", { style: "border-top:1px solid var(--line);margin:0 0 8px" }));
-  host6.append(box3);
-  return box3;
+  const box4 = h("div", { style: "margin-bottom:12px" });
+  box4.append(h("div", { style: "font-weight:600;margin:4px 0 2px" }, title), h("div", { style: "border-top:1px solid var(--line);margin:0 0 8px" }));
+  host6.append(box4);
+  return box4;
 }
 function buildSnappingPage(pg, ed, p) {
   const sn = p.snapping[ed], pre = `kd-pref-${ed}-snap`;
@@ -196310,9 +196827,9 @@ function buildSnappingPage(pg, ed, p) {
   );
   const sg = sn.smartGuides = Object.assign({ enabled: true, points: true, edges: true, centers: true, courtyard: true, spacing: true, distances: true, geometry: true, midpoints: true, showCandidates: false, thresholdPx: 8 }, sn.smartGuides || {});
   const sgs = snapSection(pg, "Smart Guides"), board3 = ed === "pcb" || ed === "fp";
-  const opt = (label, key4, title) => h("div", { style: "margin:0 0 6px 20px" }, checkbox(label, sg[key4] !== false, (on2) => {
-    sg[key4] = on2;
-  }, { id: `${pre}-sg-${key4}`, title }));
+  const opt = (label, key5, title) => h("div", { style: "margin:0 0 6px 20px" }, checkbox(label, sg[key5] !== false, (on2) => {
+    sg[key5] = on2;
+  }, { id: `${pre}-sg-${key5}`, title }));
   const px = h("input", { type: "number", min: "1", max: "30", step: "1", value: String(sg.thresholdPx), id: `${pre}-sg-px`, style: "width:70px" });
   px.addEventListener("change", () => {
     const v = Math.round(+px.value);
@@ -196439,20 +196956,20 @@ function layerRank2(l) {
   if (u) return 200 + +u[1];
   return 400;
 }
-function layerDisplayName2(doc2, key4) {
-  const row3 = doc2 ? doc2.layers.get(key4) : void 0;
-  if (row3 && row3.userName && row3.userName !== key4) return row3.userName;
-  const std = NON_CU.find((l) => l[0] === key4);
-  return std ? std[1] : key4;
+function layerDisplayName2(doc2, key5) {
+  const row3 = doc2 ? doc2.layers.get(key5) : void 0;
+  if (row3 && row3.userName && row3.userName !== key5) return row3.userName;
+  const std = NON_CU.find((l) => l[0] === key5);
+  return std ? std[1] : key5;
 }
-function layerTip(key4) {
-  if (key4 === "F.Cu") return "Front copper layer";
-  if (key4 === "B.Cu") return "Back copper layer";
-  if (isCu(key4)) return "Inner copper layer";
-  const std = NON_CU.find((l) => l[0] === key4);
+function layerTip(key5) {
+  if (key5 === "F.Cu") return "Front copper layer";
+  if (key5 === "B.Cu") return "Back copper layer";
+  if (isCu(key5)) return "Inner copper layer";
+  const std = NON_CU.find((l) => l[0] === key5);
   if (std) return std[2];
-  const u = /^User\.(\d+)$/.exec(key4);
-  return u ? `User defined layer ${u[1]}` : key4;
+  const u = /^User\.(\d+)$/.exec(key5);
+  return u ? `User defined layer ${u[1]}` : key5;
 }
 function boardLayerKeys(doc2) {
   const names2 = /* @__PURE__ */ new Set();
@@ -196463,9 +196980,9 @@ function boardLayerKeys(doc2) {
   if (!names2.size) for (const l of ["F.Cu", "B.Cu"]) names2.add(l);
   return Array.from(names2).sort((a, b) => layerRank2(a) - layerRank2(b) || a.localeCompare(b));
 }
-function themeColor(key4) {
+function themeColor(key5) {
   const c = activeBoardColors();
-  return c[key4];
+  return c[key5];
 }
 function objectColor(id) {
   return OBJECT_THEME_KEYS[id] && themeColor(OBJECT_THEME_KEYS[id]) || OBJECT_COLORS[id];
@@ -196483,13 +197000,13 @@ function readOnlySwatchNotice() {
     } }
   );
 }
-function setThemeColor(key4, color2) {
+function setThemeColor(key5, color2) {
   const p = prefs(), id = boardThemeId(p, fpEditor());
   if (isReadOnlyTheme(p, id)) {
     readOnlySwatchNotice();
     return;
   }
-  saveUserBoardColors(id, { [key4]: color2 });
+  saveUserBoardColors(id, { [key5]: color2 });
 }
 function migrateLegacyColors() {
   const keys = Object.keys(user.colors);
@@ -196689,9 +197206,9 @@ function objectVisible(id) {
 function layerRows2(doc2) {
   const K23 = KC();
   const hidden2 = E.hiddenLayers, theme = activeBoardColors();
-  return boardLayerKeys(doc2).map((key4) => {
-    const def = K23.boardDefaultColor ? K23.boardDefaultColor(key4) : K23.defaultPcbColor ? K23.defaultPcbColor(key4) : K23.pcbColor(key4);
-    return { key: key4, name: fpEditor() ? layerDisplayName2(null, key4) : layerDisplayName2(doc2, key4), color: theme[key4] || def, defaultColor: def, visible: !hidden2.has(key4), copper: isCu(key4), tip: layerTip(key4) };
+  return boardLayerKeys(doc2).map((key5) => {
+    const def = K23.boardDefaultColor ? K23.boardDefaultColor(key5) : K23.defaultPcbColor ? K23.defaultPcbColor(key5) : K23.pcbColor(key5);
+    return { key: key5, name: fpEditor() ? layerDisplayName2(null, key5) : layerDisplayName2(doc2, key5), color: theme[key5] || def, defaultColor: def, visible: !hidden2.has(key5), copper: isCu(key5), tip: layerTip(key5) };
   });
 }
 function allPresets(layers) {
@@ -198003,31 +198520,31 @@ function currentLink() {
   if (!did || did.startsWith("board:") || did.startsWith("lib:") || !E.kdoc) return null;
   const d = E.kdoc, base4 = { docId: did, path: docPath(did) };
   const sel = selectionTokens();
-  const box3 = selectionBoxNm(sel);
-  const cx = box3 ? (box3[0] + box3[2]) / 2 : 0, cy = box3 ? (box3[1] + box3[3]) / 2 : 0;
+  const box4 = selectionBoxNm(sel);
+  const cx = box4 ? (box4[0] + box4[2]) / 2 : 0, cy = box4 ? (box4[1] + box4[3]) / 2 : 0;
   if (sel.length) {
     const more = sel.length > 1 ? ` +${sel.length - 1}` : "";
     const t = sel[0];
     if (t.startsWith("pin:")) {
       const [id, num25] = t.slice(4).split("#");
-      return { ...base4, kind: "pin", id: t, label: `${refOf2(id)} pin ${num25}${more}`, x: cx, y: cy, sel, bbox: box3 };
+      return { ...base4, kind: "pin", id: t, label: `${refOf2(id)} pin ${num25}${more}`, x: cx, y: cy, sel, bbox: box4 };
     }
     if (t.startsWith("field:")) {
       const i = t.indexOf("#");
-      return { ...base4, kind: "field", id: t, label: `${refOf2(t.slice(6, i))} ${t.slice(i + 1)}${more}`, x: cx, y: cy, sel, bbox: box3 };
+      return { ...base4, kind: "field", id: t, label: `${refOf2(t.slice(6, i))} ${t.slice(i + 1)}${more}`, x: cx, y: cy, sel, bbox: box4 };
     }
     if (!d.items.has(t) && t.includes("#")) {
       const i = t.lastIndexOf("#");
-      return { ...base4, kind: "pad", id: t, label: `${refOf2(t.slice(0, i))} pad ${padNumber2(t.slice(0, i), Number(t.slice(i + 1)))}${more}`, x: cx, y: cy, sel, bbox: box3 };
+      return { ...base4, kind: "pad", id: t, label: `${refOf2(t.slice(0, i))} pad ${padNumber2(t.slice(0, i), Number(t.slice(i + 1)))}${more}`, x: cx, y: cy, sel, bbox: box4 };
     }
     const it = d.items.get(t);
     if (it) {
       const b = it.bbox, mx = b ? (b[0] + b[2]) / 2 : 0, my = b ? (b[1] + b[3]) / 2 : 0;
       if (!it.ref && sel.length === 1) {
         const net = netOfItem(it, [mx, my]);
-        if (net && net.name) return { ...base4, kind: "net", id: net.name, label: net.name, item: it.id, x: cx, y: cy, sel, bbox: box3 };
+        if (net && net.name) return { ...base4, kind: "net", id: net.name, label: net.name, item: it.id, x: cx, y: cy, sel, bbox: box4 };
       }
-      return { ...base4, kind: "item", id: it.id, label: describe(it) + more, x: cx, y: cy, sel, bbox: box3 };
+      return { ...base4, kind: "item", id: it.id, label: describe(it) + more, x: cx, y: cy, sel, bbox: box4 };
     }
   }
   const v = visibleRectNm();
@@ -198103,9 +198620,9 @@ function startCursorChat() {
   }
   const mm6 = E.lastCursorMm || [0, 0];
   const at7 = screenOf(mm6);
-  const box3 = document.createElement("div");
-  box3.className = "cursor-chat";
-  box3.id = "cursorChat";
+  const box4 = document.createElement("div");
+  box4.className = "cursor-chat";
+  box4.id = "cursorChat";
   const input = document.createElement("input");
   input.type = "text";
   input.maxLength = 200;
@@ -198114,12 +198631,12 @@ function startCursorChat() {
   const hint = document.createElement("span");
   hint.className = "hint";
   hint.textContent = "Enter sends to Chat \xB7 Esc";
-  box3.appendChild(input);
-  box3.appendChild(hint);
-  box3.style.left = Math.round(at7[0] + 14) + "px";
-  box3.style.top = Math.round(at7[1] + 16) + "px";
-  stage.appendChild(box3);
-  bubble = box3;
+  box4.appendChild(input);
+  box4.appendChild(hint);
+  box4.style.left = Math.round(at7[0] + 14) + "px";
+  box4.style.top = Math.round(at7[1] + 16) + "px";
+  stage.appendChild(box4);
+  bubble = box4;
   input.addEventListener("input", () => setSay(input.value.trim() || null));
   input.addEventListener("keydown", (ev) => {
     ev.stopPropagation();
@@ -198143,7 +198660,7 @@ function startCursorChat() {
     }
   });
   input.addEventListener("blur", () => setTimeout(() => {
-    if (bubble === box3) closeCursorChat(true);
+    if (bubble === box4) closeCursorChat(true);
   }, 0));
   input.focus();
   return true;
@@ -199722,7 +200239,7 @@ function drcJsonReport(o) {
     schematic_parity: o.parity.map((m) => viol(m, false)),
     coordinate_units: o.units === "in" ? "in" : o.units === "mil" ? "mils" : "mm",
     included_severities: included,
-    ignored_checks: o.ignored.map(([description, key4]) => ({ key: key4, description }))
+    ignored_checks: o.ignored.map(([description, key5]) => ({ key: key5, description }))
   }) + "\n";
 }
 var sevOf;
@@ -201414,17 +201931,17 @@ function docDir() {
   const s2 = state;
   return s2.doc ? s2.doc.path.split("/").slice(0, -1).join("/") : "";
 }
-function loadPrefs(key4, defaults) {
+function loadPrefs(key5, defaults) {
   try {
-    const t = localStorage.getItem(key4);
+    const t = localStorage.getItem(key5);
     if (t) return Object.assign({}, defaults, JSON.parse(t));
   } catch (e) {
   }
   return Object.assign({}, defaults);
 }
-function savePrefs2(key4, v) {
+function savePrefs2(key5, v) {
   try {
-    localStorage.setItem(key4, JSON.stringify(v));
+    localStorage.setItem(key5, JSON.stringify(v));
   } catch (e) {
   }
 }
@@ -201649,7 +202166,7 @@ function show2(fab, ctx, p, stored2, version3) {
         h2(
           "div",
           { style: "display:grid;grid-template-columns:1fr 1fr;gap:0 16px" },
-          box2(
+          box3(
             "Format",
             h2("label", { class: "pd-check" }, rbExcellon, "Excellon"),
             h2("div", { style: "padding-left:22px" }, mirror.el, minimal.el, merge2.el, altOval.el),
@@ -201657,7 +202174,7 @@ function show2(fab, ctx, p, stored2, version3) {
             h2("div", { style: "padding-left:22px" }, tenting.el),
             h2("div", { class: "pd-row", style: "margin-top:8px" }, genMap.el, mapFmt.el)
           ),
-          box2(
+          box3(
             "Options",
             h2(
               "div",
@@ -201673,7 +202190,7 @@ function show2(fab, ctx, p, stored2, version3) {
             )
           )
         ),
-        box2("Messages", messages)
+        box3("Messages", messages)
       );
       update();
     }
@@ -201899,12 +202416,12 @@ function show3(fab, ctx, p, stored2, version3, user2, maskAlert, opts2, variants
   const row3 = (...c) => h2("div", { class: "pd-row" }, ...c);
   const lbl2 = (t) => h2("span", { class: "pd-lbl" }, t);
   const boxes = {
-    1: box2("Gerber Options", h2("div", { class: "pl-cols2" }, h2("div", null, protel.el, jobFile.el, row3(lbl2("Coordinate format:"), coordFmt.el)), h2("div", null, x2.el, netAttrs.el, noMacros.el))),
-    2: box2("Postscript Options", h2("div", { class: "pl-grid3" }, lbl2("X scale factor:"), fineX.el, h2("span"), lbl2("Y scale factor:"), fineY.el, h2("span"), lbl2("Track width correction:"), widthAdj.el, h2("span", { class: "unit" }, "mm")), a4.el),
-    3: box2("DXF Options", h2("div", { class: "pl-cols2" }, h2("div", null, dxfContours.el, row3(lbl2("Export units:"), dxfUnits.el)), h2("div", null, dxfFont.el, dxfSingle.el))),
-    5: box2("SVG Options", h2("div", { class: "pd-row" }, lbl2("Precision:"), svgPrec.el, lbl2("Output mode:"), svgMode.el, svgFit.el)),
-    4: box2("PDF Options", h2("div", { class: "pl-cols2" }, h2("div", null, row3(lbl2("Output mode:"), pdfMode.el), frontPop.el, backPop.el), h2("div", null, pdfMeta.el, pdfSingle.el, row3(bgLabel, bgSwatch.el)))),
-    6: box2("PNG Options", h2("div", { class: "pd-row" }, lbl2("DPI:"), pngDpi.el, pngAa.el))
+    1: box3("Gerber Options", h2("div", { class: "pl-cols2" }, h2("div", null, protel.el, jobFile.el, row3(lbl2("Coordinate format:"), coordFmt.el)), h2("div", null, x2.el, netAttrs.el, noMacros.el))),
+    2: box3("Postscript Options", h2("div", { class: "pl-grid3" }, lbl2("X scale factor:"), fineX.el, h2("span"), lbl2("Y scale factor:"), fineY.el, h2("span"), lbl2("Track width correction:"), widthAdj.el, h2("span", { class: "unit" }, "mm")), a4.el),
+    3: box3("DXF Options", h2("div", { class: "pl-cols2" }, h2("div", null, dxfContours.el, row3(lbl2("Export units:"), dxfUnits.el)), h2("div", null, dxfFont.el, dxfSingle.el))),
+    5: box3("SVG Options", h2("div", { class: "pd-row" }, lbl2("Precision:"), svgPrec.el, lbl2("Output mode:"), svgMode.el, svgFit.el)),
+    4: box3("PDF Options", h2("div", { class: "pl-cols2" }, h2("div", null, row3(lbl2("Output mode:"), pdfMode.el), frontPop.el, backPop.el), h2("div", null, pdfMeta.el, pdfSingle.el, row3(bgLabel, bgSwatch.el)))),
+    6: box3("PNG Options", h2("div", { class: "pd-row" }, lbl2("DPI:"), pngDpi.el, pngAa.el))
   };
   const boardSetupLink = h2("a", { href: "#", title: "File > Board Setup...", "data-k": "boardSetup" }, "Board setup");
   const alert = h2(
@@ -202203,9 +202720,9 @@ function show3(fab, ctx, p, stored2, version3, user2, maskAlert, opts2, variants
         h2(
           "div",
           { class: "pl-mid" },
-          box2("Include Layers", layerList2),
-          box2("Plot on All Layers", allList, h2("div", { class: "pd-row" }, upBtn, downBtn)),
-          box2(
+          box3("Include Layers", layerList2),
+          box3("Plot on All Layers", allList, h2("div", { class: "pd-row" }, upBtn, downBtn)),
+          box3(
             "General Options",
             sheetRef.el,
             subtract3.el,
@@ -202515,9 +203032,9 @@ var init_posfile = __esm({
 });
 
 // web/domains/pcb/editor/pcbdialogs/odbpp-model.ts
-function odbResolvedSections(S8, mode, key4) {
-  if (key4 !== null) {
-    const sel = S8.fromKey(key4);
+function odbResolvedSections(S8, mode, key5) {
+  if (key5 !== null) {
+    const sel = S8.fromKey(key5);
     if (sel) {
       if (sel.has("A")) sel.add("C");
       return sel;
@@ -202538,16 +203055,16 @@ function odbIncludesSummary(sections, boardMetadata) {
 }
 function odbCustomizeRows(S8, mode, current2, boardMetadata) {
   const opt = S8.optional(mode);
-  const rows3 = ODB_SECTION_ROWS.map(([key4, label, odb2]) => ({ key: key4, on: current2.has(key4), label, odb: odb2, edit: mode === "USERDEF" || opt.has(key4) }));
+  const rows3 = ODB_SECTION_ROWS.map(([key5, label, odb2]) => ({ key: key5, on: current2.has(key5), label, odb: odb2, edit: mode === "USERDEF" || opt.has(key5) }));
   rows3.push({ key: "metadata", on: boardMetadata, label: "board metadata", odb: "misc/metadata.xml", edit: true });
   rows3.push({ key: "shorts", on: true, label: "intentional shorts", odb: "eda/shortf", edit: false });
   return rows3;
 }
 function odbCustomizeResult(S8, mode, rows3) {
   const sel = new Set(rows3.filter((r) => r.on && SECTION_KEYS2.includes(r.key) && r.key.length === 1).map((r) => r.key));
-  const key4 = S8.keyForSelection(mode, sel);
+  const key5 = S8.keyForSelection(mode, sel);
   const meta2 = rows3.find((r) => r.key === "metadata");
-  return { key: key4 ? key4 : null, boardMetadata: meta2 ? meta2.on : true };
+  return { key: key5 ? key5 : null, boardMetadata: meta2 ? meta2.on : true };
 }
 function updateOdbVariantOutputPath(path2, directory, separate, removeAutomaticSuffix) {
   if (!path2) return path2;
@@ -202601,15 +203118,15 @@ function odbLayerGridRows(preview3, overrides, displayLayer) {
     return { include: !ov || ov.include, layer: row3.editable && row3.layer ? displayLayer(row3.layer) : `(${row3.type.toLowerCase()})`, name, type, context: row3.context, span, editable: row3.editable, boardLayer: row3.layer || "" };
   });
 }
-function odbHarvestOverrides(preview3, grid2, overridesIn, allowedTypes) {
+function odbHarvestOverrides(preview3, grid3, overridesIn, allowedTypes) {
   let overrides = overridesIn.slice();
-  for (let i = 0; i < preview3.length && i < grid2.length; i++) {
+  for (let i = 0; i < preview3.length && i < grid3.length; i++) {
     const row3 = preview3[i];
     if (!row3.editable || !row3.layer) continue;
-    const name = String(grid2[i].name);
-    let type = String(grid2[i].type);
+    const name = String(grid3[i].name);
+    let type = String(grid3[i].type);
     if (!allowedTypes(row3.layer).includes(type)) type = row3.type;
-    const ov = { layer: row3.layer, include: !!grid2[i].include, odbName: name === row3.name ? "" : name, odbType: type === row3.type ? "" : type };
+    const ov = { layer: row3.layer, include: !!grid3[i].include, odbName: name === row3.name ? "" : name, odbType: type === row3.type ? "" : type };
     overrides = overrides.filter((c) => c.layer !== row3.layer);
     if (!ov.include || ov.odbName || ov.odbType) overrides.push(ov);
   }
@@ -202839,7 +203356,7 @@ async function openOdbpp() {
     subDialog("Customize ODB++ Content", 520, (body) => {
       body.append(
         h2("p", null, "Choose sections to include. Intentional shorts are written when the board has net ties."),
-        grid([{ key: "on", label: "", type: "check", width: "36px", readOnly: (r) => !r.edit }, { key: "label", label: "Section", type: "ro" }, { key: "odb", label: "ODB++", type: "ro" }], rows3, { height: "400px", key: "sections" }).el
+        grid2([{ key: "on", label: "", type: "check", width: "36px", readOnly: (r) => !r.edit }, { key: "label", label: "Section", type: "ro" }, { key: "odb", label: "ODB++", type: "ro" }], rows3, { height: "400px", key: "sections" }).el
       );
     }, () => {
       const r = odbCustomizeResult(S8, mode(), rows3);
@@ -202860,7 +203377,7 @@ async function openOdbpp() {
   });
   let overrides = [];
   let preview3 = [];
-  const layers = grid([
+  const layers = grid2([
     { key: "include", label: "", type: "check", width: "36px", readOnly: (r) => !r.editable },
     { key: "layer", label: "KiCad Layer", type: "ro", width: "150px" },
     { key: "name", label: "ODB++ Name", width: "200px", readOnly: (r) => !r.editable },
@@ -203165,7 +203682,7 @@ async function openIpc2581() {
     subDialog("Customize IPC-2581 Content", 520, (body) => {
       body.append(
         h2("p", null, "Choose the optional sections to include:"),
-        grid([{ key: "on", label: "", type: "check", width: "36px", readOnly: (r) => !r.edit }, { key: "label", label: "Section", type: "ro" }, { key: "ipc", label: "IPC-2581", type: "ro" }], rows3, { height: "380px", key: "sections" }).el
+        grid2([{ key: "on", label: "", type: "check", width: "36px", readOnly: (r) => !r.edit }, { key: "label", label: "Section", type: "ro" }, { key: "ipc", label: "IPC-2581", type: "ro" }], rows3, { height: "380px", key: "sections" }).el
       );
     }, () => {
       sections = rows3.filter((r) => r.on).map((r) => String(r.key)).join("");
@@ -203438,13 +203955,13 @@ async function openDrcRuleEditor(ctx) {
   const buildTree = () => {
     const q6 = filter.value.trim().toLowerCase();
     const nodes = [];
-    const node2 = (label, depth2, cls2, isSel, onClick, key4, kids9) => {
-      const tw = treeExpander(!(key4 && collapsed.has(key4)), !!kids9);
+    const node2 = (label, depth2, cls2, isSel, onClick, key5, kids9) => {
+      const tw = treeExpander(!(key5 && collapsed.has(key5)), !!kids9);
       tw.classList.add("tw");
-      if (kids9 && key4) tw.addEventListener("click", (ev) => {
+      if (kids9 && key5) tw.addEventListener("click", (ev) => {
         ev.stopPropagation();
-        if (collapsed.has(key4)) collapsed.delete(key4);
-        else collapsed.add(key4);
+        if (collapsed.has(key5)) collapsed.delete(key5);
+        else collapsed.add(key5);
         buildTree();
       });
       const n3 = h2("div", { class: `n ${cls2}${isSel ? " sel" : ""}`, style: `padding-left:${6 + depth2 * 14}px`, "data-label": label }, tw, label);
@@ -203597,8 +204114,8 @@ async function openDrcRuleEditor(ctx) {
     if (closeBtn) closeBtn.textContent = anyDirty() ? "Discard" : "Close";
   };
   const anyDirty = () => deletedAny || rules.length !== saved.length || rules.some((r, i) => dirty(r, i));
-  const lenIn = (r, k, key4, onChange) => {
-    const inp = h2("input", { type: "text", "data-k": key4, value: r.v[k] === null || r.v[k] === void 0 ? "" : fmtLen(Number(r.v[k])) });
+  const lenIn = (r, k, key5, onChange) => {
+    const inp = h2("input", { type: "text", "data-k": key5, value: r.v[k] === null || r.v[k] === void 0 ? "" : fmtLen(Number(r.v[k])) });
     inp.disabled = ro;
     inp.addEventListener("change", () => {
       const v = parseLen(inp.value);
@@ -203608,8 +204125,8 @@ async function openDrcRuleEditor(ctx) {
     });
     return inp;
   };
-  const numIn = (r, k, key4, onChange) => {
-    const inp = h2("input", { type: "text", "data-k": key4, value: r.v[k] === null || r.v[k] === void 0 ? "" : String(r.v[k]) });
+  const numIn = (r, k, key5, onChange) => {
+    const inp = h2("input", { type: "text", "data-k": key5, value: r.v[k] === null || r.v[k] === void 0 ? "" : String(r.v[k]) });
     inp.disabled = ro;
     inp.addEventListener("change", () => {
       const v = parseFloat(inp.value);
@@ -204105,13 +204622,13 @@ function symbolNodeForVariant(node2, uuidPath, variant) {
   })());
   if (!hit5) return null;
   const copy = JSON.parse(JSON.stringify(node2));
-  const setFlag = (key4, on2) => {
-    const val = on2 ? "yes" : "no", i = copy.findIndex((x) => Array.isArray(x) && x[0] === key4);
-    if (i >= 0) copy[i] = [key4, val];
-    else copy.splice(1, 0, [key4, val]);
+  const setFlag = (key5, on2) => {
+    const val = on2 ? "yes" : "no", i = copy.findIndex((x) => Array.isArray(x) && x[0] === key5);
+    if (i >= 0) copy[i] = [key5, val];
+    else copy.splice(1, 0, [key5, val]);
   };
-  for (const [key4, out2] of [["dnp", "dnp"], ["exclude_from_sim", "exclude_from_sim"], ["in_bom", "in_bom"], ["on_board", "on_board"]]) {
-    const k = sexprKid(hit5.variant, key4);
+  for (const [key5, out2] of [["dnp", "dnp"], ["exclude_from_sim", "exclude_from_sim"], ["in_bom", "in_bom"], ["on_board", "on_board"]]) {
+    const k = sexprKid(hit5.variant, key5);
     if (k) setFlag(out2, /^(yes|true)$/.test(sstr(k[1])));
   }
   for (const f5 of sexprKids(hit5.variant, "field")) {
@@ -204128,8 +204645,8 @@ var init_sch_variants = __esm({
     "use strict";
     init_sexpr();
     DEFAULT_VARIANT2 = "< Default >";
-    sexprKids = (n3, key4) => Array.isArray(n3) ? kids(n3, key4) : [];
-    sexprKid = (n3, key4) => (Array.isArray(n3) ? kid(n3, key4) : null) || null;
+    sexprKids = (n3, key5) => Array.isArray(n3) ? kids(n3, key5) : [];
+    sexprKid = (n3, key5) => (Array.isArray(n3) ? kid(n3, key5) : null) || null;
     sstr = (v) => str(v);
   }
 });
@@ -204212,7 +204729,7 @@ function show5(fab, variants) {
   const openAfter = checkField(pref.openAfter, "Open file after plot", { key: "openAfter", tip: "Open output file with associated application after successful plot" });
   const report5 = reportPanel("130px");
   const lines = [];
-  const pngBox = box2("PNG Options", h2("div", { class: "pd-row" }, h2("span", { class: "pd-lbl" }, "DPI:"), dpi.el, aa.el));
+  const pngBox = box3("PNG Options", h2("div", { class: "pd-row" }, h2("span", { class: "pd-lbl" }, "DPI:"), dpi.el, aa.el));
   const en = (f5, on2) => {
     f5.input.disabled = !on2;
     f5.el.classList.toggle("disabled", !on2);
@@ -204340,11 +204857,11 @@ function show5(fab, variants) {
         h2(
           "div",
           { style: "display:grid;grid-template-columns:max-content 1fr;gap:0 16px" },
-          box2("Output Format", ...fmtRadios.map((r) => r.el)),
+          box3("Output Format", ...fmtRadios.map((r) => r.el)),
           h2(
             "div",
             null,
-            box2("Options", h2(
+            box3("Options", h2(
               "div",
               { style: "display:grid;grid-template-columns:max-content 1fr max-content;gap:6px 8px;align-items:center" },
               lbl2("Page size:"),
@@ -204362,10 +204879,10 @@ function show5(fab, variants) {
               minWidth.el,
               unitLabel()
             )),
-            box2("PDF Options", popups.el, links.el, metadata.el),
-            box2("DXF Options", h2("div", { class: "pd-row" }, dxfLabel, dxfUnits.el)),
+            box3("PDF Options", popups.el, links.el, metadata.el),
+            box3("DXF Options", h2("div", { class: "pd-row" }, dxfLabel, dxfUnits.el)),
             pngBox,
-            box2("Other Options", openAfter.el)
+            box3("Other Options", openAfter.el)
           )
         ),
         report5.el
@@ -206215,8 +206732,8 @@ var init_panels_model = __esm({
 });
 
 // web/domains/pcb/calculator/transline-panel.ts
-function P3(type, id, key4 = "", label = "", tip = "", value = 0, convUnit = false, defaultUnit = 0) {
-  return { type, id, key: key4, label, tip, value, defaultValue: value, convUnit, defaultUnit, unitSelection: 0, normalized: 0, slot: null, unitSlot: null };
+function P3(type, id, key5 = "", label = "", tip = "", value = 0, convUnit = false, defaultUnit = 0) {
+  return { type, id, key: key5, label, tip, value, defaultValue: value, convUnit, defaultUnit, unitSelection: 0, normalized: 0, slot: null, unitSlot: null };
 }
 function doubleFromString2(s2) {
   const t = s2.trim().replace(/,/g, ".");
@@ -206269,7 +206786,7 @@ var init_transline_panel = __esm({
         add5(P3(3 /* FREQUENCY */, 12 /* FREQUENCY */, "Frequency", "Frequency", "Frequency of the input signal", 1, true));
         const effEr = "Effective \u03B5r:", W20 = (v = 0.2) => P3(PH, 17 /* PHYS_WIDTH */, "W", "W", "Line width", v, true);
         const H3 = () => P3(S8, 3 /* H */, "H", "H", "Height of substrate", 0.2, true), T = () => P3(S8, 7 /* T */, "T", "T", "Strip thickness", 0.035, true);
-        const MURC = (key4 = "mu Rel C", label = "\u03BC(conductor)") => P3(S8, 11 /* MURC */, key4, label, "Relative permeability (mu) of conductor", 1, false);
+        const MURC = (key5 = "mu Rel C", label = "\u03BC(conductor)") => P3(S8, 11 /* MURC */, key5, label, "Relative permeability (mu) of conductor", 1, false);
         const GAP = () => P3(PH, 19 /* PHYS_S */, "S", "S", "Gap width", 0.2, true), LEN = (tip = "Line length") => P3(PH, 21 /* PHYS_LEN */, "L", "L", tip, 50, true);
         const Z0 = (v = 50) => P3(E3, 13 /* Z0 */, "Z0", "Z0", "Characteristic impedance", v, true), DUMMY = () => P3(E3, 22 /* DUMMY */);
         const ANG = () => P3(E3, 16 /* ANG_L */, "Ang_l", "Ang_l", "Electrical length", 0, true);
@@ -208271,8 +208788,8 @@ function cfg() {
   }
   return cfgCache;
 }
-function cfgGet(key4, dflt) {
-  const v = cfg()[key4];
+function cfgGet(key5, dflt) {
+  const v = cfg()[key5];
   return v === void 0 || v === null ? dflt : v;
 }
 function cfgSave() {
@@ -208315,9 +208832,9 @@ function resetButton(fn) {
   b.style.marginTop = "10px";
   return b;
 }
-function helpPane(key4, id) {
+function helpPane(key5, id) {
   const d = h("div", { id, class: "calc-help", style: "max-height:360px;overflow:auto;border:1px solid var(--line);border-radius:4px;padding:6px 10px;background:var(--bg-1, transparent)" });
-  d.innerHTML = CALC_HELP_HTML[key4] || "";
+  d.innerHTML = CALC_HELP_HTML[key5] || "";
   return d;
 }
 function bitmap(name, width) {
@@ -208993,7 +209510,7 @@ function fusingPage(pg) {
     });
     return r;
   };
-  const grid2 = h(
+  const grid3 = h(
     "div",
     { style: "display:grid;grid-template-columns:max-content minmax(90px,140px) max-content max-content;gap:6px 10px;align-items:center" },
     lbl("Ambient temperature:"),
@@ -209037,7 +209554,7 @@ function fusingPage(pg) {
   go.style.marginTop = "10px";
   const [cols, L, R4] = cols2();
   pg.append(cols);
-  L.append(grid2, go, note3);
+  L.append(grid3, go, note3);
   KD().staticBox(R4, "Help").append(helpPane("fusing_current_help"));
 }
 function cableSizePage(pg) {
@@ -209054,10 +209571,10 @@ function cableSizePage(pg) {
       }
     }
   }, { id: "calc-cable-size" });
-  const txt = (id, key4, on2, title) => {
+  const txt = (id, key5, on2, title) => {
     const i = field4(id, "", () => {
       if (updatingUI) return;
-      updating = key4;
+      updating = key5;
       const v = wxToDouble(i.value);
       if (v !== null) on2(v);
       updating = "";
@@ -209554,9 +210071,9 @@ function eSeriesPage(pg) {
 }
 function colorCodePage(pg) {
   let tol = cfgGet("color_code_tolerance", 0) ? 1 : 0;
-  const grid2 = h("div", { id: "calc-colorcode", style: "display:grid;grid-auto-flow:column;grid-template-rows:auto auto;gap:4px 10px;justify-items:center;align-items:start" });
+  const grid3 = h("div", { id: "calc-colorcode", style: "display:grid;grid-auto-flow:column;grid-template-rows:auto auto;gap:4px 10px;justify-items:center;align-items:start" });
   const draw2 = () => {
-    grid2.replaceChildren(...colorCodeColumns(tol).flatMap((c) => [h("span", { style: "white-space:nowrap" }, c.label), bitmap(c.bitmap, 91)]));
+    grid3.replaceChildren(...colorCodeColumns(tol).flatMap((c) => [h("span", { style: "white-space:nowrap" }, c.label), bitmap(c.bitmap, 91)]));
   };
   const radios = h("div", { style: "display:flex;flex-direction:column;gap:4px" }, ...["10% / 5%", "<= 2%"].map((l, i) => radio("calc-cc-tol", `calc-cc-tol-${i ? "2" : "5"}`, l, tol === i, () => {
     tol = i;
@@ -209564,7 +210081,7 @@ function colorCodePage(pg) {
   })));
   const left = h("div");
   KD().staticBox(left, "Tolerance").append(radios);
-  pg.append(h("div", { style: "display:flex;gap:24px;align-items:flex-start;flex-wrap:wrap" }, left, grid2));
+  pg.append(h("div", { style: "display:flex;gap:24px;align-items:flex-start;flex-wrap:wrap" }, left, grid3));
   draw2();
   onSave(() => {
     cfg()["color_code_tolerance"] = tol;
@@ -210118,8 +210635,8 @@ var init_diff_symbol_logic = __esm({
     PIN_TYPE = { input: "Input", output: "Output", bidirectional: "Bidirectional", tri_state: "Tri-state", passive: "Passive", free: "Free", unspecified: "Unspecified", power_in: "Power input", power_out: "Power output", open_collector: "Open collector", open_emitter: "Open emitter", no_connect: "Unconnected" };
     PIN_SHAPE = { line: "Line", inverted: "Inverted", clock: "Clock", inverted_clock: "Inverted clock", input_low: "Input low", clock_low: "Clock low", output_low: "Output low", edge_clock_high: "Falling edge clock", non_logic: "NonLogic" };
     mmText2 = (mm6) => `${mm6.toFixed(3)} mm`;
-    flag4 = (n3, key4, dflt) => {
-      const k = kid8(n3, key4);
+    flag4 = (n3, key5, dflt) => {
+      const k = kid8(n3, key5);
       if (!k) return dflt;
       return k.length < 2 || str15(k[1]) !== "no";
     };
@@ -210201,13 +210718,13 @@ function symbolDrift(symbols, look, parity) {
         if (PER_PART.has(name) || name.startsWith("ki_")) continue;
         const have = mine.get(name);
         if (have === void 0 ? text7 === "" : have === text7) continue;
-        const key4 = have === void 0 ? `Field '${name}' is missing (library: '${text7}')` : `Field '${name}' is '${have}' (library: '${text7}')`;
-        const r = perField.get(key4);
+        const key5 = have === void 0 ? `Field '${name}' is missing (library: '${text7}')` : `Field '${name}' is '${have}' (library: '${text7}')`;
+        const r = perField.get(key5);
         if (r) r.push(s2.ref);
-        else perField.set(key4, [s2.ref]);
+        else perField.set(key5, [s2.ref]);
       }
     }
-    for (const [key4, r] of perField) lines.push(`${key4}: ${[...new Set(r)].sort(byRef2).join(", ")}.`);
+    for (const [key5, r] of perField) lines.push(`${key5}: ${[...new Set(r)].sort(byRef2).join(", ")}.`);
     rows3.push({ kind: "symbol", id, refs, status: lines.length ? "differs" : "same", lines });
   }
   return sortRows2(rows3);
@@ -210550,9 +211067,9 @@ async function runAction(act2, el5) {
       break;
   }
 }
-function toggleRenderOpt(key4, id) {
-  E.renderOpts[key4] = !E.renderOpts[key4];
-  setToggle(id, !!E.renderOpts[key4]);
+function toggleRenderOpt(key5, id) {
+  E.renderOpts[key5] = !E.renderOpts[key5];
+  setToggle(id, !!E.renderOpts[key5]);
   store.slice("viewport", { renderOpts: Object.assign({}, E.renderOpts) });
   requestRender();
 }
@@ -211044,11 +211561,11 @@ function footprintPropertiesDialog(ctx, host6 = {}) {
   const dnp = checkField(m.dnp, "Do not populate", { ro, key: "dnp" }), exBom = checkField(m.excludeFromBom, "Exclude from bill of materials", { ro, key: "excludeFromBom" });
   const exPos = checkField(m.excludeFromPos, "Exclude from position files", { ro, key: "excludeFromPos" });
   const privRows = m.privateLayers.map((l) => ({ layer: l }));
-  const privGrid = grid([{ label: "Private Layers", key: "layer", type: "select", options: privateLayerChoices().map((l) => [l, layerLabel2(doc2, l)]) }], privRows, { ro, height: "200px" });
+  const privGrid = grid2([{ label: "Private Layers", key: "layer", type: "select", options: privateLayerChoices().map((l) => [l, layerLabel2(doc2, l)]) }], privRows, { ro, height: "200px" });
   const custom = checkField(m.customStackup, "Use custom stackup", { ro, key: "customStackup", onChange: () => enableCustom() });
   const cuCount = selectField(m.copperCount, FPP().COPPER_COUNTS.map((n3) => [n3, String(n3)]), { ro, key: "copperLayers" });
   const userRows = m.userLayers.map((l) => ({ layer: l }));
-  const userGrid = grid([{ label: "User Layers", key: "layer", type: "select", options: userLayers().map((l) => [l, layerLabel2(doc2, l)]) }], userRows, { ro, height: "150px" });
+  const userGrid = grid2([{ label: "User Layers", key: "layer", type: "select", options: userLayers().map((l) => [l, layerLabel2(doc2, l)]) }], userRows, { ro, height: "150px" });
   const enableCustom = () => {
     const on2 = custom.get() && !ro;
     cuCount.input.disabled = !on2;
@@ -211061,10 +211578,10 @@ function footprintPropertiesDialog(ctx, host6 = {}) {
   const noCrt = checkField(m.noCourtyard, "Exempt from courtyard requirement", { ro, key: "noCourtyard", tip: 'Will not generate "missing courtyard" DRC violations' });
   const zone = selectField(m.zoneConnect, FPP().ZONE_CHOICES, { ro, key: "zoneConnect" });
   const ntRows = m.netTieGroups.map((g2) => ({ g: g2 }));
-  const ntGrid = grid([{ label: "Pad groups allowed to short different nets:", key: "g" }], ntRows, { ro, height: "120px" });
+  const ntGrid = grid2([{ label: "Pad groups allowed to short different nets:", key: "g" }], ntRows, { ro, height: "120px" });
   const dupJ = checkField(m.dupPadsAreJumpers, "All pads with duplicate numbers are jumpers", { ro, key: "dupJumpers", tip: "When enabled, this footprint can have more than one pad with the same number, and pads with the same number will be considered to be jumpered together internally." });
   const jgRows = m.jumperGroups.map((g2) => ({ g: g2 }));
-  const jgGrid = grid([{ label: "Explicit jumper pad groups:", key: "g" }], jgRows, { ro, height: "120px" });
+  const jgGrid = grid2([{ label: "Explicit jumper pad groups:", key: "g" }], jgRows, { ro, height: "120px" });
   const fpNode = () => doc2.fpState?.fp || null;
   let efPanel = null;
   const fpEmbedded2 = () => efPanel ? efPanel.get() : m.embeddedFiles;
@@ -211085,7 +211602,7 @@ function footprintPropertiesDialog(ctx, host6 = {}) {
   const embedFonts = checkField(m.embedFonts, "Embed fonts", { ro, key: "embedFonts", tip: "Store a copy of all fonts used" });
   const tabs = notebook([
     { label: "General", build(el5) {
-      const fg = fieldsGrid2 = grid([
+      const fg = fieldsGrid2 = grid2([
         { label: "", key: "name", width: "120px", readOnly: (r) => FPP().isMandatoryName(String(r.name)) && !!r.id },
         { label: "Text Items", key: "value" },
         { label: "Show", key: "show", type: "check" },
@@ -211112,12 +211629,12 @@ function footprintPropertiesDialog(ctx, host6 = {}) {
         } }
       );
       el5.append(
-        box2("Fields", fg.el, bar),
+        box3("Fields", fg.el, bar),
         h2(
           "div",
           { class: "pd-cols2" },
-          box2("Metadata", form2([["Footprint name:", name.el], ["Description:", descr.el], ["Keywords:", tags.el], ["Height:", height.el, unitLabel(), "Optional overall height specification for the footprint, independent from any 3D models."]])),
-          box2("Fabrication Attributes", form2([["Component type:", type.el]], true), exSim.el, boardOnly.el, dnp.el, exBom.el, exPos.el)
+          box3("Metadata", form2([["Footprint name:", name.el], ["Description:", descr.el], ["Keywords:", tags.el], ["Height:", height.el, unitLabel(), "Optional overall height specification for the footprint, independent from any 3D models."]])),
+          box3("Fabrication Attributes", form2([["Component type:", type.el]], true), exSim.el, boardOnly.el, dnp.el, exBom.el, exPos.el)
         )
       );
     } },
@@ -211125,14 +211642,14 @@ function footprintPropertiesDialog(ctx, host6 = {}) {
       el5.append(h2(
         "div",
         { class: "pd-cols2" },
-        box2("Custom Layers", custom.el, form2([["Copper layers", cuCount.el]]), box2("User Layers", userGrid.el, gridButtons(userGrid, () => ({ layer: userLayers().find((l) => !userGrid.rows().some((r) => r.layer === l)) || "User.1" }), { ro }))),
-        box2("Private Layers", privGrid.el, gridButtons(privGrid, () => ({ layer: privateLayerChoices().find((l) => !privGrid.rows().some((r) => r.layer === l)) || "Dwgs.User" }), { ro }))
+        box3("Custom Layers", custom.el, form2([["Copper layers", cuCount.el]]), box3("User Layers", userGrid.el, gridButtons(userGrid, () => ({ layer: userLayers().find((l) => !userGrid.rows().some((r) => r.layer === l)) || "User.1" }), { ro }))),
+        box3("Private Layers", privGrid.el, gridButtons(privGrid, () => ({ layer: privateLayerChoices().find((l) => !privGrid.rows().some((r) => r.layer === l)) || "Dwgs.User" }), { ro }))
       ));
       enableCustom();
     } },
     { label: "Clearance Overrides", build(el5) {
       el5.append(
-        box2(
+        box3(
           "Clearances",
           note2("Leave values blank to use netclass values."),
           form2([
@@ -211143,14 +211660,14 @@ function footprintPropertiesDialog(ctx, host6 = {}) {
           form2([["Solder paste clearance:", pasteT.el, unitLabel(""), "Local solder paste clearance for this footprint.\nEnter an absolute value (e.g., -0.1mm), a percentage (e.g., -5%), or both (e.g., -0.1mm - 5%).\nIf blank, the global value is used."]]),
           note2("Note: solder mask and paste values are used only for pads on copper layers.")
         ),
-        box2("Courtyards", noCrt.el)
+        box3("Courtyards", noCrt.el)
       );
     } },
     { label: "Pad Connections", build(el5) {
       el5.append(
-        box2("Connection to Copper Zones", form2([["Pad connection to zones:", zone.el]], true)),
-        box2("Net Ties", ntGrid.el, gridButtons(ntGrid, () => ({ g: "" }), { ro })),
-        box2("Jumpers", dupJ.el, jgGrid.el, gridButtons(jgGrid, () => ({ g: "" }), { ro }))
+        box3("Connection to Copper Zones", form2([["Pad connection to zones:", zone.el]], true)),
+        box3("Net Ties", ntGrid.el, gridButtons(ntGrid, () => ({ g: "" }), { ro })),
+        box3("Jumpers", dupJ.el, jgGrid.el, gridButtons(jgGrid, () => ({ g: "" }), { ro }))
       );
     } },
     { label: "3D Models", build: (el5) => models3d.build(el5) },
@@ -211483,7 +212000,7 @@ async function footprintWizardDialog() {
       }
     };
     const userUnits = () => String(E.units || "mm");
-    const grid2 = h2("div", { class: "fw-pg", "data-k": "params" });
+    const grid3 = h2("div", { class: "fw-pg", "data-k": "params" });
     const msgBox = h2("textarea", { class: "fw-msg", readOnly: true, "data-k": "messages", rows: 5 });
     const canvas3 = h2("canvas", { class: "fw-canvas", "data-k": "preview" });
     const msgPanel = h2("div", { class: "fw-msgpanel", "data-k": "msgpanel" });
@@ -211522,7 +212039,7 @@ The footprint could not be drawn: ${e.message || e}`;
       if (st) void request4({ op: "build", values: pageValues(st) });
     };
     const showParams = () => {
-      grid2.replaceChildren();
+      grid3.replaceChildren();
       if (!st) return;
       for (const cat of paramCategories(st)) {
         const err = cat.params.some((q6) => q6.error);
@@ -211532,9 +212049,9 @@ The footprint could not be drawn: ${e.message || e}`;
           else collapsed.add(cat.name);
           showParams();
         });
-        grid2.append(head3);
+        grid3.append(head3);
         if (collapsed.has(cat.name)) continue;
-        for (const q6 of cat.params) grid2.append(paramRow(q6));
+        for (const q6 of cat.params) grid3.append(paramRow(q6));
       }
     };
     const paramRow = (q6) => {
@@ -211701,7 +212218,7 @@ The footprint could not be drawn: ${e.message || e}`;
           h2(
             "div",
             { class: "fw-main" },
-            h2("div", { class: "fw-left" }, h2("div", { class: "fw-caption" }, "Parameters"), grid2, msgBox),
+            h2("div", { class: "fw-left" }, h2("div", { class: "fw-caption" }, "Parameters"), grid3, msgBox),
             h2("div", { class: "fw-right" }, canvas3)
           ),
           msgPanel
@@ -212669,17 +213186,17 @@ var init_lib_fields_model = __esm({
 });
 
 // web/domains/pcb/dialogs/lib-fields-table.ts
-function loadPrefs2(key4) {
+function loadPrefs2(key5) {
   try {
-    const s2 = localStorage.getItem(key4);
+    const s2 = localStorage.getItem(key5);
     return s2 ? JSON.parse(s2) : {};
   } catch {
     return {};
   }
 }
-function savePrefs3(key4, p) {
+function savePrefs3(key5, p) {
   try {
-    localStorage.setItem(key4, JSON.stringify(p));
+    localStorage.setItem(key5, JSON.stringify(p));
   } catch {
   }
 }
@@ -212760,7 +213277,7 @@ function openLibFieldsTable(host6) {
   };
   const shownCols = () => m.cols.map((_c, i) => i).filter((i) => m.cols[i].show);
   const colKey = (i) => "c" + i;
-  const colOf2 = (key4) => Number(key4.slice(1));
+  const colOf2 = (key5) => Number(key5.slice(1));
   const refreshGrid = (rebuild = false) => {
     if (rebuild) m.rebuildRows();
     const shown2 = shownCols();
@@ -212838,9 +213355,9 @@ function openLibFieldsTable(host6) {
         ];
         return items;
       },
-      onChange(r, key4, value) {
-        if (!key4 || key4 === "_x") return;
-        const i = colOf2(key4);
+      onChange(r, key5, value) {
+        if (!key5 || key5 === "_x") return;
+        const i = colOf2(key5);
         m.setValue(r._r, i, m.colIsAttribute(i) ? value ? "1" : "0" : String(value ?? ""));
         refreshGrid();
       }
@@ -212960,22 +213477,22 @@ function openLibFieldsTable(host6) {
           { key: "group_by", label: "Group By", type: "bool", width: 62 }
         ],
         viewRows(),
-        { height: "44vh", readOnly: ro, onChange(row3, key4) {
-          if (!row3 || !key4) return;
+        { height: "44vh", readOnly: ro, onChange(row3, key5) {
+          if (!row3 || !key5) return;
           const c = m.getFieldNameCol(row3.name);
           if (c < 0) return;
-          if (key4 === "label") {
+          if (key5 === "label") {
             m.setColLabel(c, row3.label);
             syncPresetSelection();
             refreshGrid();
             refreshPreview2();
             return;
           }
-          if (key4 === "show") {
+          if (key5 === "show") {
             showHideColumn(c, !!row3.show);
             return;
           }
-          if (key4 === "group_by") {
+          if (key5 === "group_by") {
             if (row3.group_by && m.colIsQuantity(c)) {
               row3.group_by = false;
               fieldGrid.refresh();
@@ -213184,24 +213701,24 @@ function openLibFieldsTable(host6) {
           refreshGrid();
         } },
         { label: "Export", build(page) {
-          const fi = (key4, id, width = 70) => {
+          const fi = (key5, id, width = 70) => {
             const i = textInput("", (v) => {
-              fmt9[key4] = v.replace(/\\t/g, "	");
+              fmt9[key5] = v.replace(/\\t/g, "	");
               fmtName = UNSAVED;
               fillFmtSel();
               refreshPreview2();
             }, { id, style: `width:${width}px` });
-            fmtInputs[key4] = i;
+            fmtInputs[key5] = i;
             return i;
           };
-          const fc = (key4, label, id, title) => {
+          const fc = (key5, label, id, title) => {
             const c = checkbox(label, false, (on2) => {
-              fmt9[key4] = on2;
+              fmt9[key5] = on2;
               fmtName = UNSAVED;
               fillFmtSel();
               refreshPreview2();
             }, { id, title });
-            fmtInputs[key4] = c.firstChild;
+            fmtInputs[key5] = c.firstChild;
             return c;
           };
           fmtSel = select([], "", (v) => {
@@ -213346,10 +213863,10 @@ var init_lib_fields_table = __esm({
 });
 
 // web/domains/pcb/dialogs/lib-fields-nodes.ts
-function libFootprintFromNode(lib, key4, fp) {
+function libFootprintFromNode(lib, key5, fp) {
   const a = kid(fp, "attr"), toks = a ? a.slice(1).map(str) : [];
   return {
-    key: key4,
+    key: key5,
     name: str(fp[1]).includes(":") ? str(fp[1]).slice(str(fp[1]).indexOf(":") + 1) : str(fp[1]),
     lib,
     fields: fpProps(fp).map((p) => ({ name: fpPropName(p), text: str(p[2]), mandatory: MANDATORY4.includes(fpPropName(p)), private: false })),
@@ -213364,8 +213881,8 @@ function libFootprintFromNode(lib, key4, fp) {
 }
 function writeLibFootprint(fp, item, newUuid2) {
   const n3 = cloneNode(fp);
-  const setHead = (key4, value) => {
-    const i = n3.findIndex((c, j) => j > 0 && isList(c) && c[0] === key4);
+  const setHead = (key5, value) => {
+    const i = n3.findIndex((c, j) => j > 0 && isList(c) && c[0] === key5);
     if (!value) {
       if (i > 0) n3.splice(i, 1);
       return;
@@ -213375,8 +213892,8 @@ function writeLibFootprint(fp, item, newUuid2) {
       return;
     }
     let at7 = 2;
-    while (at7 < n3.length && isList(n3[at7]) && (HEAD.has(String(n3[at7][0])) || key4 === "tags" && n3[at7][0] === "descr")) at7++;
-    n3.splice(at7, 0, node(`(${key4} ${q5(value)})`));
+    while (at7 < n3.length && isList(n3[at7]) && (HEAD.has(String(n3[at7][0])) || key5 === "tags" && n3[at7][0] === "descr")) at7++;
+    n3.splice(at7, 0, node(`(${key5} ${q5(value)})`));
   };
   setHead("descr", item.libDescription);
   setHead("tags", item.keywords);
@@ -213579,12 +214096,12 @@ function unpackEntries(entries, fallbackLib, rename) {
       skipped.push({ name, why: "not a KiCad footprint" });
       continue;
     }
-    const key4 = (lib + "/" + fp).toLowerCase();
-    if (taken.has(key4)) {
+    const key5 = (lib + "/" + fp).toLowerCase();
+    if (taken.has(key5)) {
       skipped.push({ name, why: "a footprint of that name is in the archive twice" });
       continue;
     }
-    taken.add(key4);
+    taken.add(key5);
     files.push({ path: `${lib}.pretty/${fp}.kicad_mod`, lib, name: fp, text: text7 });
   }
   let libraries2 = [...new Set(files.map((f5) => f5.lib))];
@@ -216070,10 +216587,10 @@ function profilePlot(m, width, path2) {
   m.series.forEach((se, k) => {
     const y0 = T + k * (STRIP2 + GAP), y1 = y0 + STRIP2;
     const sy = (v) => y1 - (v - se.min) / (se.max - se.min || 1) * STRIP2;
-    const grid2 = svg("g", { stroke: C3.axis, "stroke-opacity": 0.35, "stroke-width": 1, "shape-rendering": "crispEdges" });
-    for (const t of m.sTicks) grid2.append(svg("line", { x1: sx(t), x2: sx(t), y1: y0, y2: y1 }));
-    for (const t of se.ticks) grid2.append(svg("line", { x1: L, x2: W20 - R4, y1: sy(t), y2: sy(t) }));
-    root8.append(grid2);
+    const grid3 = svg("g", { stroke: C3.axis, "stroke-opacity": 0.35, "stroke-width": 1, "shape-rendering": "crispEdges" });
+    for (const t of m.sTicks) grid3.append(svg("line", { x1: sx(t), x2: sx(t), y1: y0, y2: y1 }));
+    for (const t of se.ticks) grid3.append(svg("line", { x1: L, x2: W20 - R4, y1: sy(t), y2: sy(t) }));
+    root8.append(grid3);
     root8.append(svg("rect", { x: L, y: y0, width: W20 - L - R4, height: STRIP2, fill: "none", stroke: C3.axis, "stroke-width": 1, "shape-rendering": "crispEdges" }));
     for (const t of se.ticks) root8.append(svg("text", { x: L - 4, y: sy(t) + 3, "text-anchor": "end", fill: C3.fg }, formatNumber2(t)));
     root8.append(svg("text", { x: 4, y: y0 + 10, fill: se.colour, "font-weight": 600 }, `${se.name}${se.unit ? " (" + se.unit + ")" : ""}`));
@@ -216674,8 +217191,8 @@ function describe3(it) {
   }
   const S8 = CollabTools.sch;
   if (isSch() && S8 && S8.itemDescription && E.kdoc) {
-    const key4 = typeof it === "string" ? it : it.id, pi2 = key4.indexOf("#pin:"), fi = key4.indexOf("@field:");
-    const t = pi2 > 0 ? S8.itemDescription(E.kdoc, key4.slice(0, pi2), E.units, { pin: key4.slice(pi2 + 5) }) : fi > 0 ? S8.itemDescription(E.kdoc, key4.slice(0, fi), E.units, { field: key4.slice(fi + 7) }) : S8.itemDescription(E.kdoc, key4, E.units);
+    const key5 = typeof it === "string" ? it : it.id, pi2 = key5.indexOf("#pin:"), fi = key5.indexOf("@field:");
+    const t = pi2 > 0 ? S8.itemDescription(E.kdoc, key5.slice(0, pi2), E.units, { pin: key5.slice(pi2 + 5) }) : fi > 0 ? S8.itemDescription(E.kdoc, key5.slice(0, fi), E.units, { field: key5.slice(fi + 7) }) : S8.itemDescription(E.kdoc, key5, E.units);
     if (t) return t;
   }
   if (typeof it === "string") return it;
@@ -216704,9 +217221,9 @@ function candidatesAt(mm6, withFields = false, info) {
   }
   if (pad2 && pad2.item && pad2.index !== void 0 && !(E.objectHidden && E.objectHidden(pad2.item))) {
     const i = ids.indexOf(pad2.item.id);
-    const key4 = `${pad2.item.id}#${pad2.index}`;
-    if (i >= 0) ids.splice(i, 0, key4);
-    else ids.unshift(key4);
+    const key5 = `${pad2.item.id}#${pad2.index}`;
+    if (i >= 0) ids.splice(i, 0, key5);
+    else ids.unshift(key5);
   }
   if (withFields) {
     const hit5 = KiCadCanvas.fieldAt(d, mm6[0], mm6[1], hidden2);
@@ -217005,8 +217522,8 @@ var init_contextmenu = __esm({
       const l = KiCadCanvas.kid(node2, "locked");
       return node2.includes("locked") || !!l && KiCadCanvas.str(l[1]) !== "no";
     };
-    flag5 = (node2, key4) => {
-      const k = KiCadCanvas.kid(node2, key4);
+    flag5 = (node2, key5) => {
+      const k = KiCadCanvas.kid(node2, key5);
       return k ? KiCadCanvas.str(k[1]) : "";
     };
     attrHas = (node2, word) => {
@@ -217014,11 +217531,11 @@ var init_contextmenu = __esm({
       return !!a && a.includes(word);
     };
     SCH_ARC_MODES = ["drawArcCenter", "drawArcStartEndMid", "drawArcStartEndCenter", "drawArcTangent", "drawArcStartDirEnd"];
-    moduleKey = (key4) => () => {
+    moduleKey = (key5) => () => {
       const m = activeModule();
       if (m && m.onKey) {
         try {
-          m.onKey(key4, {}, toolCtx3());
+          m.onKey(key5, {}, toolCtx3());
         } catch (e) {
           console.warn(e);
         }
@@ -218436,8 +218953,8 @@ function locks() {
   return l && typeof l.query === "function" ? l : null;
 }
 function holdTabLock() {
-  if (locked) return;
-  locked = true;
+  if (locked2) return;
+  locked2 = true;
   const l = locks();
   if (!l) return;
   l.request(LOCK_PREFIX + TAB, () => new Promise(() => {
@@ -218632,7 +219149,7 @@ async function recoverOrphans(docId3) {
     toast(`The edits could not be sent (${e.message}); they are kept and offered again next time`, 5e3);
   }
 }
-var DB, STORE, LOCK_PREFIX, TAB, n2, dbp, locked, asked;
+var DB, STORE, LOCK_PREFIX, TAB, n2, dbp, locked2, asked;
 var init_offline_journal = __esm({
   "web/domains/pcb/editor/offline-journal.ts"() {
     "use strict";
@@ -218646,7 +219163,7 @@ var init_offline_journal = __esm({
     TAB = Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
     n2 = 0;
     dbp = null;
-    locked = false;
+    locked2 = false;
     asked = /* @__PURE__ */ new Set();
     holdTabLock();
   }
@@ -218845,12 +219362,12 @@ function strokeRun(text7, sizeX, sizeY, px, py, style) {
     }
     ++charCount;
   }
-  const box3 = new BOX2I().setOrigin(px, py);
-  box3.setEnd(cx - kiRound6(gx * INTER_CHAR2), toInt(cy - gy));
-  box3.normalize();
-  return { box: box3, nextX: cx };
+  const box4 = new BOX2I().setOrigin(px, py);
+  box4.setEnd(cx - kiRound6(gx * INTER_CHAR2), toInt(cy - gy));
+  box4.normalize();
+  return { box: box4, nextX: cx };
 }
-function markupBox(box3, node2, px, py, sizeX, sizeY, style) {
+function markupBox(box4, node2, px, py, sizeX, sizeY, style) {
   let nx = px;
   let st = style;
   if (node2.type !== "root") {
@@ -218859,17 +219376,17 @@ function markupBox(box3, node2, px, py, sizeX, sizeY, style) {
     if (node2.content !== void 0) {
       const r = strokeRun(node2.content, sizeX, sizeY, nx, py, st);
       nx = r.nextX;
-      box3.merge(r.box);
+      box4.merge(r.box);
     }
   }
-  for (const c of node2.children) nx = markupBox(box3, c, nx, py, sizeX, sizeY, st);
+  for (const c of node2.children) nx = markupBox(box4, c, nx, py, sizeX, sizeY, st);
   return nx;
 }
 function stringBoundaryLimits(text7, sizeX, sizeY, thickness) {
-  const box3 = new BOX2I();
-  markupBox(box3, parseMarkupTree(text7), 0, 0, sizeX, sizeY, 0);
-  box3.inflate(kiRound6(thickness * 1.5));
-  return [box3.w, box3.h];
+  const box4 = new BOX2I();
+  markupBox(box4, parseMarkupTree(text7), 0, 0, sizeX, sizeY, 0);
+  box4.inflate(kiRound6(thickness * 1.5));
+  return [box4.w, box4.h];
 }
 function clampTextPenSize(pen, sizeX, sizeY, strict = false) {
   const size2 = Math.min(Math.abs(sizeX), Math.abs(sizeY));
@@ -219160,8 +219677,8 @@ function snapArcCenter(c, s2, m, e) {
     const rs = hypotD(q6[0] - s2[0], q6[1] - s2[1]), rm = hypotD(q6[0] - m[0], q6[1] - m[1]), re = hypotD(q6[0] - e[0], q6[1] - e[1]);
     return Math.max(rs, rm, re) - Math.min(rs, rm, re) <= kSnapRadiusTolerance;
   };
-  for (const grid2 of [100, 10]) {
-    const q6 = [Math.floor(c[0] / grid2 + 0.5) * grid2, Math.floor(c[1] / grid2 + 0.5) * grid2];
+  for (const grid3 of [100, 10]) {
+    const q6 = [Math.floor(c[0] / grid3 + 0.5) * grid3, Math.floor(c[1] / grid3 + 0.5) * grid3];
     if (agree(q6)) return q6;
   }
   return c;
@@ -219490,8 +220007,8 @@ function libShapeBox(g2, ctx) {
     for (const [x, y] of pts2) b.mergePt(x, y);
   } else if (k === "ellipse" || k === "ellipse_arc") {
     const c = pt5(K15().kid(g2, "center"));
-    const rv = (key4, d) => {
-      const q6 = K15().kid(g2, key4);
+    const rv = (key5, d) => {
+      const q6 = K15().kid(g2, key5);
       return q6 ? Number(q6[1]) : d;
     };
     const major = K15().kid(g2, "major_radius") ? iu5(K15().kid(g2, "major_radius")[1]) : 1;
@@ -219682,10 +220199,10 @@ function labelBody(kind, n3, t, ctx) {
     return BOX2I.of(x, y, dx, dy).normalize();
   }
   const pts2 = kind === "global_label" ? globalShape(n3, t, ctx, spin) : directiveShape(n3, t, spin);
-  const box3 = new BOX2I();
-  for (const [px, py] of pts2) box3.mergePt(px, py);
-  box3.inflate(idiv(pen, 2));
-  return box3.normalize();
+  const box4 = new BOX2I();
+  for (const [px, py] of pts2) box4.mergePt(px, py);
+  box4.inflate(idiv(pen, 2));
+  return box4.normalize();
 }
 function globalShape(n3, t, ctx, spin) {
   const margin = labelBoxExpansion(t, ctx.s);
@@ -219755,7 +220272,7 @@ function textItemKey(it, ctx) {
     return { box: schTextBox(t2), pen: effectiveTextPenWidth(t2) };
   }
   const t = readLabelText(n3, kind, labelShown(it, raw2, ctx), ctx);
-  const box3 = labelBody(kind, n3, t, ctx);
+  const box4 = labelBody(kind, n3, t, ctx);
   for (const p of K16().kids(n3, "property")) {
     const name = String(p[1]), value = String(p[2] ?? "");
     let shown2;
@@ -219768,11 +220285,11 @@ function textItemKey(it, ctx) {
       const [ox, oy] = labelTextOffset(kind, n3, t, ctx);
       fb.offset(ox, oy);
     }
-    box3.merge(fb);
+    box4.merge(fb);
   }
-  box3.normalize();
+  box4.normalize();
   const pen = kind === "directive_label" ? effectiveTextPenWidth(t, ctx.s.defaultLineWidth) : effectiveTextPenWidth(t);
-  return { box: box3, pen };
+  return { box: box4, pen };
 }
 function sheetKey(it, ctx) {
   const n3 = it.node;
@@ -219780,9 +220297,9 @@ function sheetKey(it, ctx) {
   const x = iu6(at7[1] ?? 0), y = iu6(at7[2] ?? 0), w = iu6(sz[1] ?? 0), h3 = iu6(sz[2] ?? 0);
   const st = K16().kid(n3, "stroke"), sw = st ? K16().kid(st, "width") : null, border = st ? sw ? iu6(sw[1]) : milsToIU(6) : 0;
   const pen = border > 0 ? border : ctx.s.defaultLineWidth;
-  const box3 = BOX2I.of(x, y, w, h3);
-  box3.setEnd(Math.max(w, 0) + x, h3 + y);
-  box3.inflate(idiv(pen, 2));
+  const box4 = BOX2I.of(x, y, w, h3);
+  box4.setEnd(Math.max(w, 0) + x, h3 + y);
+  box4.inflate(idiv(pen, 2));
   for (const p of K16().kids(n3, "property")) {
     const name = String(p[1]);
     let shown2 = withName(p, unescape2(String(p[2] ?? "")));
@@ -219796,7 +220313,7 @@ function sheetKey(it, ctx) {
     }
     void name;
     const f5 = readField(p, shown2, ctx);
-    if (f5.visible) box3.merge(fieldBox(f5, x, y));
+    if (f5.visible) box4.merge(fieldBox(f5, x, y));
   }
   for (const pin of K16().kids(n3, "pin")) {
     const pat = K16().kid(pin, "at") || [];
@@ -219821,9 +220338,9 @@ function sheetKey(it, ctx) {
       hj = -1;
     }
     const t = readText2(pin, K16().expandDocVars(ctx.doc || null, unescape2(String(pin[1] ?? ""))), px, py, angle, { h: hj, v: 0, multiline: false, version: ctx.version });
-    box3.merge(labelBody("sheet_pin", pin, t, ctx).normalize());
+    box4.merge(labelBody("sheet_pin", pin, t, ctx).normalize());
   }
-  return { box: box3, pen };
+  return { box: box4, pen };
 }
 function textBoxKey(n3) {
   const at7 = K16().kid(n3, "at"), sz = K16().kid(n3, "size"), st = K16().kid(n3, "start"), en = K16().kid(n3, "end");
@@ -219845,17 +220362,17 @@ function textBoxKey(n3) {
   }
   const stroke = K16().kid(n3, "stroke"), swN = stroke ? K16().kid(stroke, "width") : null;
   const width = stroke ? swN ? iu6(swN[1]) : milsToIU(6) : 0;
-  const box3 = new BOX2I();
-  for (const [px, py] of [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]) box3.mergePt(px, py);
-  box3.inflate(idiv(Math.max(0, width), 2));
-  return { box: box3.normalize(), pen: width };
+  const box4 = new BOX2I();
+  for (const [px, py] of [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]) box4.mergePt(px, py);
+  box4.inflate(idiv(Math.max(0, width), 2));
+  return { box: box4.normalize(), pen: width };
 }
 function tableKey(n3) {
   const cells2 = K16().kids(K16().kid(n3, "cells") || [], "table_cell");
   if (!cells2.length) return null;
-  const box3 = textBoxKey(cells2[0]).box;
-  box3.merge(textBoxKey(cells2[cells2.length - 1]).box);
-  return { box: box3, pen: 0 };
+  const box4 = textBoxKey(cells2[0]).box;
+  box4.merge(textBoxKey(cells2[cells2.length - 1]).box);
+  return { box: box4, pen: 0 };
 }
 function dummyBody(ctx) {
   const b = new BOX2I();
@@ -219869,8 +220386,8 @@ function pinBox(g2) {
   const at7 = K16().kid(g2, "at") || [];
   const px = iu6(at7[1] ?? 0), py = -iu6(at7[2] ?? 0), orient = Math.trunc(Number(at7[3] ?? 0));
   const lenN = K16().kid(g2, "length"), len = lenN ? iu6(lenN[1]) : milsToIU(100);
-  const textH = (key4) => {
-    const t = K16().kid(g2, key4), e = t ? K16().kid(t, "effects") : null, f5 = e ? K16().kid(e, "font") : null, s2 = f5 ? K16().kid(f5, "size") : null;
+  const textH = (key5) => {
+    const t = K16().kid(g2, key5), e = t ? K16().kid(t, "effects") : null, f5 = e ? K16().kid(e, "font") : null, s2 = f5 ? K16().kid(f5, "size") : null;
     return s2 ? iu6(s2[1]) : milsToIU(50);
   };
   const numSize = textH("number"), nameSize = textH("name");
@@ -219999,11 +220516,11 @@ var init_sch_text_items = __esm({
     milsToIU = (mils) => mils * 254;
     isList16 = (v) => Array.isArray(v);
     KT = () => K16();
-    yes7 = (n3, key4) => {
+    yes7 = (n3, key5) => {
       if (!n3) return false;
       for (const c of n3) {
-        if (c === key4) return true;
-        if (isList16(c) && c[0] === key4) return c.length < 2 || String(c[1]) !== "no";
+        if (c === key5) return true;
+        if (isList16(c) && c[0] === key5) return c.length < 2 || String(c[1]) !== "no";
       }
       return false;
     };
@@ -220098,12 +220615,12 @@ function itemTreeKey(it, s2 = DEFAULT_BOX_SETTINGS, kc = {}) {
         return { box: [x0 - half, y0 - half, Math.max(...xs) - x0 + 2 * half, Math.max(...ys) - y0 + 2 * half], pen: w };
       }
       const pen = linePen(it.kind, n3, s2);
-      const box3 = lineBox(p[0], p[1], pen);
+      const box4 = lineBox(p[0], p[1], pen);
       if (it.kind === "polyline") {
         const eb = lineEndingsBox(n3, p[0], p[1], pen);
-        if (eb) return { box: mergeBox2(box3, eb), pen };
+        if (eb) return { box: mergeBox2(box4, eb), pen };
       }
-      return { box: box3, pen };
+      return { box: box4, pen };
     }
     case "junction": {
       const [x, y] = atIU(n3), d = K17().kid(n3, "diameter");
@@ -220201,8 +220718,8 @@ function bitmapBox(n3, version3) {
   return [x - idiv(w, 2), y - idiv(h3, 2), w, h3];
 }
 function lineEndingsBox(n3, a, b, lineWidth) {
-  const ending = (key4) => {
-    const e = K17().kid(n3, key4);
+  const ending = (key5) => {
+    const e = K17().kid(n3, key5);
     if (!e) return null;
     const style = String(e[1]);
     if (style === "none") return null;
@@ -220212,7 +220729,7 @@ function lineEndingsBox(n3, a, b, lineWidth) {
   const s0 = ending("start_shape"), e0 = ending("end_shape");
   if (!s0 && !e0) return null;
   const lineAngle = angleOf(b[0] - a[0], b[1] - a[1]);
-  let box3 = null;
+  let box4 = null;
   const merge2 = (e, px, py, tangent) => {
     if (!e) return;
     const autoLen = kiRound6(lineWidth * 5), autoWid = kiRound6(lineWidth * 5);
@@ -220244,13 +220761,13 @@ function lineEndingsBox(n3, a, b, lineWidth) {
     let stroke = e.stroke;
     if (e.style === "arrow_open" && stroke <= 0) stroke = lineWidth;
     eb.inflate(idiv(Math.max(0, stroke), 2));
-    if (!box3) box3 = eb;
-    else box3.merge(eb);
+    if (!box4) box4 = eb;
+    else box4.merge(eb);
   };
   merge2(s0, a[0], a[1], lineAngle + 180);
   merge2(e0, b[0], b[1], lineAngle);
-  if (!box3) return null;
-  return box3.normalize().arr;
+  if (!box4) return null;
+  return box4.normalize().arr;
 }
 var K17, iu7, milsToIU2, JUNCTION_SIZE_MULT, DEFAULT_BOX_SETTINGS, around, strokeWidth, atIU, mergeBox2;
 var init_sch_item_box = __esm({
@@ -220996,16 +221513,16 @@ var init_sch_rtree = __esm({
       constructor() {
         this.tree = new DynamicRTree();
       }
-      key(type, box3, pen) {
-        const [x, w] = inflateAxis2(box3[0], box3[2], pen), [y, h3] = inflateAxis2(box3[1], box3[3], pen);
+      key(type, box4, pen) {
+        const [x, w] = inflateAxis2(box4[0], box4[2], pen), [y, h3] = inflateAxis2(box4[1], box4[3], pen);
         return [[type, x, y], [type, x + w, y + h3]];
       }
-      insert(item, type, box3, pen) {
-        const [a, b] = this.key(type, box3, pen);
+      insert(item, type, box4, pen) {
+        const [a, b] = this.key(type, box4, pen);
         this.tree.insert(a, b, item);
       }
-      remove(item, type, box3, pen) {
-        const [a, b] = this.key(type, box3, pen);
+      remove(item, type, box4, pen) {
+        const [a, b] = this.key(type, box4, pen);
         return this.tree.remove(a, b, item);
       }
       clear() {
@@ -221101,8 +221618,8 @@ function openCleanUp(doc2, tree, of, rootVersion, s2) {
     const id = keepUuid ? String((K18().kid(node2, "uuid") || [])[1] ?? "") : fresh();
     if (!keepUuid) node2 = withUuid(node2, id);
     const it = { id, kind, node: node2 };
-    const key4 = itemTreeKey(it, s2);
-    const e = { item: it, type: kind === "junction" ? KICAD_T.SCH_JUNCTION_T : KICAD_T.SCH_LINE_T, box: key4.box, pen: key4.pen };
+    const key5 = itemTreeKey(it, s2);
+    const e = { item: it, type: kind === "junction" ? KICAD_T.SCH_JUNCTION_T : KICAD_T.SCH_LINE_T, box: key5.box, pen: key5.pen };
     of.set(it, e);
     tid.set(it.id, it);
     sim.items.set(it.id, it);
@@ -222268,9 +222785,9 @@ function watchAttention() {
       }
       return;
     }
-    const key4 = `${state.project.projectId}|${state.docId}|${E.editsSeen}`;
-    if (key4 !== lastKey2) {
-      lastKey2 = key4;
+    const key5 = `${state.project.projectId}|${state.docId}|${E.editsSeen}`;
+    if (key5 !== lastKey2) {
+      lastKey2 = key5;
       quiet = Date.now();
       return;
     }
@@ -222373,12 +222890,12 @@ async function tutorialFacts() {
   };
   const edges = Array.from(board3.items.values()).filter((it) => it.kind !== "footprint" && it.bbox && layerOf2(it) === "Edge.Cuts");
   if (edges.length) {
-    const box3 = edges.reduce((b, it) => [Math.min(b[0], it.bbox[0]), Math.min(b[1], it.bbox[1]), Math.max(b[2], it.bbox[2]), Math.max(b[3], it.bbox[3])], [Infinity, Infinity, -Infinity, -Infinity]);
-    facts.outline = box3[2] - box3[0] > 1 && box3[3] - box3[1] > 1;
+    const box4 = edges.reduce((b, it) => [Math.min(b[0], it.bbox[0]), Math.min(b[1], it.bbox[1]), Math.max(b[2], it.bbox[2]), Math.max(b[3], it.bbox[3])], [Infinity, Infinity, -Infinity, -Infinity]);
+    facts.outline = box4[2] - box4[0] > 1 && box4[3] - box4[1] > 1;
     const inBox3 = (it) => {
       const b = it.bbox;
       const x = it.x ?? (b ? (b[0] + b[2]) / 2 : NaN), y = it.y ?? (b ? (b[1] + b[3]) / 2 : NaN);
-      return x > box3[0] && x < box3[2] && y > box3[1] && y < box3[3];
+      return x > box4[0] && x < box4[2] && y > box4[1] && y < box4[3];
     };
     facts.inside = facts.outline ? mine.filter(inBox3).length : 0;
   }
@@ -222409,9 +222926,9 @@ function watchTutorial() {
       lastKey3 = "";
       return;
     }
-    const key4 = `${state.project.projectId}|${state.docId}|${E.editsSeen}`;
-    if (key4 !== lastKey3) {
-      lastKey3 = key4;
+    const key5 = `${state.project.projectId}|${state.docId}|${E.editsSeen}`;
+    if (key5 !== lastKey3) {
+      lastKey3 = key5;
       quiet2 = Date.now();
       return;
     }
@@ -222466,22 +222983,22 @@ async function send3() {
   if (!wanted()) return;
   const doc2 = E.kdoc, docId3 = state.docId, seq2 = E.lastSeq || 0;
   const isPcb = doc2.type === "pcb";
-  const box3 = isPcb ? doc2.bbox : [0, 0, doc2.page[0], doc2.page[1]];
-  if (!box3 || !(box3[2] - box3[0] > 0.5) || !(box3[3] - box3[1] > 0.5)) return;
+  const box4 = isPcb ? doc2.bbox : [0, 0, doc2.page[0], doc2.page[1]];
+  if (!box4 || !(box4[2] - box4[0] > 0.5) || !(box4[3] - box4[1] > 0.5)) return;
   if (!doc2.items || doc2.items.size === 0) return;
-  const key4 = `${seq2}/${doc2.version}`;
-  if (sentAt.get(docId3) === key4) return;
+  const key5 = `${seq2}/${doc2.version}`;
+  if (sentAt.get(docId3) === key5) return;
   sending = true;
   try {
     const K23 = KiCadCanvas;
-    const w = box3[2] - box3[0], h3 = box3[3] - box3[1], long = Math.max(w, h3);
+    const w = box4[2] - box4[0], h3 = box4[3] - box4[1], long = Math.max(w, h3);
     const png = await K23.renderPng(doc2, { dpi: LONG_SIDE / long * 25.4, padNumbers: false });
     const pw = Math.round(w / long * LONG_SIDE), ph = Math.round(h3 / long * LONG_SIDE);
     const svg3 = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${pw} ${ph}" width="${pw}" height="${ph}"><image width="${pw}" height="${ph}" href="data:image/png;base64,${await toBase64(png)}"/></svg>`;
     if (state.docId !== docId3) return;
     const r = await fetch(`/api/docs/${docId3}/preview?seq=${seq2}&fit=true`, { method: "POST", credentials: "same-origin", headers: { "content-type": "image/svg+xml" }, body: svg3 });
     if (r.ok) {
-      sentAt.set(docId3, key4);
+      sentAt.set(docId3, key5);
       lastSent2 = Date.now();
     }
   } catch (e) {
@@ -223028,12 +223545,12 @@ function addFill0(B, polys, col, evenOdd) {
     for (let i = 1; i + 1 < r.length; i++) B.tri(r[0], r[i], r[i + 1], col);
     return;
   }
-  const key4 = shapeKey(rings, evenOdd);
-  let t = TRIS.get(key4);
+  const key5 = shapeKey(rings, evenOdd);
+  let t = TRIS.get(key5);
   if (!t) {
     t = triangulate2(rings, evenOdd);
     if (TRIS.size >= 4096) TRIS.clear();
-    TRIS.set(key4, t);
+    TRIS.set(key5, t);
   }
   for (let k = 0; k + 5 < t.length; k += 6) B.tri([t[k], t[k + 1]], [t[k + 2], t[k + 3]], [t[k + 4], t[k + 5]], col);
 }
@@ -223110,8 +223627,8 @@ function atlasRun(A, text7, x, y, stroke, st, s2) {
   if (!(x1 > x0 && y1 > y0)) return { o: [0, 0], U: [0, 0], V: [0, 0], col: 0, rect: [0, 0, 0, 0], sdf: false };
   const w0 = x1 - x0, h0 = y1 - y0, sdf = w0 * 2 * dev > ALPHA_W || h0 * 2 * dev > ALPHA_H;
   const k = sdf ? Math.min(2 * dev, SDF_H / h0, SDF_W / w0) : 2 * dev, M = sdf ? SPREAD2 : 1;
-  const key4 = `${stroke ? "s" + lw + st.lineJoin : "f"}|${st.font}|${st.textAlign}|${st.textBaseline}|${k.toPrecision(3)}|${text7}`;
-  let rect5 = A.runs.get(key4);
+  const key5 = `${stroke ? "s" + lw + st.lineJoin : "f"}|${st.font}|${st.textAlign}|${st.textBaseline}|${k.toPrecision(3)}|${text7}`;
+  let rect5 = A.runs.get(key5);
   if (!rect5) {
     const w = Math.ceil(w0 * k) + 2 * M, h3 = Math.ceil(h0 * k) + 2 * M;
     const r = A.place(w, h3);
@@ -223134,7 +223651,7 @@ function atlasRun(A, text7, x, y, stroke, st, s2) {
       g2.putImageData(im, r[0], r[1]);
     }
     rect5 = r;
-    A.runs.set(key4, r);
+    A.runs.set(key5, r);
   }
   const bx = x0 - M / k, by = y0 - M / k, W20 = (rect5[2] - rect5[0]) / k, H3 = (rect5[3] - rect5[1]) / k;
   const toMm = (px, py) => [(a * px + c * py + e) / s2 - R3, (b * px + d * py + f5) / s2 - R3];
@@ -223207,9 +223724,9 @@ function record2(doc2, view, opts2, render4, Rec, atlas0 = null) {
   const tags = [];
   let tag = { at: 0, key: "-1000000000|0", owner: "", lit: true };
   const trace = (z2, phase, owner, lit) => {
-    const key4 = z2 + "|" + phase;
-    if (key4 === tag.key && owner === tag.owner && lit === tag.lit) return;
-    tag = { at: rec.items.length, key: key4, owner, lit };
+    const key5 = z2 + "|" + phase;
+    if (key5 === tag.key && owner === tag.owner && lit === tag.lit) return;
+    tag = { at: rec.items.length, key: key5, owner, lit };
     tags.push(tag);
   };
   const texts = [];
@@ -223245,9 +223762,9 @@ function record2(doc2, view, opts2, render4, Rec, atlas0 = null) {
   const renderMs = performance.now() - t0;
   fillMs = 0;
   const runs3 = /* @__PURE__ */ new Map();
-  const builder = (key4, owner) => {
-    let m = runs3.get(key4);
-    if (!m) runs3.set(key4, m = /* @__PURE__ */ new Map());
+  const builder = (key5, owner) => {
+    let m = runs3.get(key5);
+    if (!m) runs3.set(key5, m = /* @__PURE__ */ new Map());
     let B3 = m.get(owner);
     if (!B3) m.set(owner, B3 = new Builder());
     return B3;
@@ -223293,8 +223810,8 @@ function record2(doc2, view, opts2, render4, Rec, atlas0 = null) {
   for (const m of runs3.values()) for (const [o, b] of m) if (!b.n) m.delete(o);
   return { runs: runs3, atlas, unported, ms: performance.now() - t0, renderMs, fillMs };
 }
-function newChunk(key4) {
-  const [z2, phase] = key4.split("|").map(Number);
+function newChunk(key5) {
+  const [z2, phase] = key5.split("|").map(Number);
   return { z: z2, phase, runs: /* @__PURE__ */ new Map(), data: null, count: 0, ops: 0, buf: null, vao: null, dirty: true, at: /* @__PURE__ */ new Map(), lo: Infinity, hi: -1, sent: false };
 }
 function sortChunks(b) {
@@ -223302,8 +223819,8 @@ function sortChunks(b) {
 }
 function bandOf2(rc, s2, order) {
   const b = { s: s2, chunks: [], atlas: rc.atlas, tex: null, texVer: -1, order, used: 0, ms: rc.ms, renderMs: rc.renderMs, fillMs: rc.fillMs };
-  for (const [key4, m] of rc.runs) {
-    const c = newChunk(key4);
+  for (const [key5, m] of rc.runs) {
+    const c = newChunk(key5);
     c.runs = m;
     b.chunks.push(c);
   }
@@ -223334,12 +223851,12 @@ function applyRecording(b, rc, owners, order) {
     }
   }
   let added2 = false;
-  for (const [key4, m] of rc.runs) {
-    if (byKey.has(key4)) continue;
-    const c = newChunk(key4);
+  for (const [key5, m] of rc.runs) {
+    if (byKey.has(key5)) continue;
+    const c = newChunk(key5);
     c.runs = m;
     b.chunks.push(c);
-    byKey.set(key4, c);
+    byKey.set(key5, c);
     added2 = true;
   }
   if (added2) sortChunks(b);
@@ -225135,7 +225652,7 @@ async function migrate3DModels(ctx) {
     cancelLabel: "Cancel",
     noEnter: true,
     build(body) {
-      missingGrid = grid([{ key: "name", label: "", type: "ro" }], missingRows(), {
+      missingGrid = grid2([{ key: "name", label: "", type: "ro" }], missingRows(), {
         ro: true,
         height: "300px",
         key: "missingList",
@@ -225147,7 +225664,7 @@ async function migrate3DModels(ctx) {
           populating = false;
         }
       });
-      candGrid = grid([{ key: "name", label: "", type: "ro" }], [], {
+      candGrid = grid2([{ key: "name", label: "", type: "ro" }], [], {
         ro: true,
         height: "300px",
         key: "candidatesList",
@@ -225162,7 +225679,7 @@ async function migrate3DModels(ctx) {
           showPreview2(i, c.absPath);
         }
       });
-      dirGrid = grid([{ key: "dir", label: "", type: "ro" }], extraDirs.map((d) => ({ dir: d })), { ro: true, height: "90px", key: "searchDirs", multi: true });
+      dirGrid = grid2([{ key: "dir", label: "", type: "ro" }], extraDirs.map((d) => ({ dir: d })), { ro: true, height: "90px", key: "searchDirs", multi: true });
       preview3 = modelPreview({ key: "migratePreview", height: "300px" });
       const pv = preview3;
       whenGone(body, () => pv.dispose());
@@ -225223,7 +225740,7 @@ async function migrate3DModels(ctx) {
           h2("div", { style: "min-width:0" }, h2("div", { class: "pd-lbl" }, "Preview:"), h2("div", { style: "height:300px;border:1px solid var(--line)" }, preview3.el))
         ),
         h2("div", { style: "font-size:smaller;font-style:italic;margin-top:4px" }, "References with no match (auto or override) are shown in bold."),
-        box2("Extra 3D model search directories:", dirGrid.el, h2("div", { class: "pd-row" }, addDir, delDir)),
+        box3("Extra 3D model search directories:", dirGrid.el, h2("div", { class: "pd-row" }, addDir, delDir)),
         status
       );
       const fill3 = () => {
@@ -225459,7 +225976,7 @@ async function load5(face, bold, italic, attempt) {
     return;
   }
   const b = r.headers.get("x-font-bold") === "1", i = r.headers.get("x-font-italic") === "1";
-  const key4 = `${face}|${b ? "b" : ""}|${i ? "i" : ""}`;
+  const key5 = `${face}|${b ? "b" : ""}|${i ? "i" : ""}`;
   let bytes;
   try {
     bytes = await r.arrayBuffer();
@@ -225473,13 +225990,13 @@ async function load5(face, bold, italic, attempt) {
     const d = host5 ? host5.doc() : null;
     if (d && d.type === "pcb") loadWriters().catch(() => void 0);
   }
-  if (!registered3.has(key4)) {
+  if (!registered3.has(key5)) {
     try {
       const ff = new FontFace(face, bytes.slice(0), { weight: b ? "700" : "400", style: i ? "italic" : "normal" });
       await ff.load();
       if (project4 !== pid) return;
       document.fonts.add(ff);
-      registered3.set(key4, ff);
+      registered3.set(key5, ff);
     } catch (e) {
       return;
     }
@@ -225986,15 +226503,15 @@ function setActiveLayer(name) {
   }
   requestRender();
 }
-function setLayerVisible(key4, visible) {
+function setLayerVisible(key5, visible) {
   if (E.kdoc) {
-    if (visible) E.hiddenLayers.delete(key4);
-    else E.hiddenLayers.add(key4);
+    if (visible) E.hiddenLayers.delete(key5);
+    else E.hiddenLayers.add(key5);
     store.slice("document", { hiddenLayers: Array.from(E.hiddenLayers) });
     requestRender();
     return;
   }
-  const l = E.layers[key4];
+  const l = E.layers[key5];
   if (!l) return;
   l.visible = visible;
   for (const n3 of l.nodes) n3.style.display = visible ? "" : "none";
@@ -226184,11 +226701,11 @@ function leaveEditor() {
   state.docId = null;
   setConn("offline", "");
 }
-function takeBoot(key4, projectId6) {
+function takeBoot(key5, projectId6) {
   const boot = window.__kcBoot;
-  if (!boot || !boot[key4] || projectId6 !== void 0 && boot.projectId !== projectId6) return void 0;
-  const v = boot[key4];
-  delete boot[key4];
+  if (!boot || !boot[key5] || projectId6 !== void 0 && boot.projectId !== projectId6) return void 0;
+  const v = boot[key5];
+  delete boot[key5];
   return v;
 }
 function allDocs() {
@@ -226466,15 +226983,15 @@ function rootSchematic() {
 }
 function topLevelSchematics() {
   if (!state.project) return [];
-  const key4 = E.proSettings || "";
-  if (!topsMemo || topsMemo.pro !== key4 || topsMemo.docs !== state.docs || topsMemo.all !== state.project.docs) {
+  const key5 = E.proSettings || "";
+  if (!topsMemo || topsMemo.pro !== key5 || topsMemo.docs !== state.docs || topsMemo.all !== state.project.docs) {
     let pro = null;
     try {
-      pro = key4 ? JSON.parse(key4) : null;
+      pro = key5 ? JSON.parse(key5) : null;
     } catch (e) {
       pro = null;
     }
-    topsMemo = { pro: key4, docs: state.docs, all: state.project.docs, tops: topLevelSheetsOf(pro, state.docs, state.project.docs) };
+    topsMemo = { pro: key5, docs: state.docs, all: state.project.docs, tops: topLevelSheetsOf(pro, state.docs, state.project.docs) };
   }
   return topsMemo.tops;
 }
@@ -227057,7 +227574,7 @@ var init_doc = __esm({
     });
     shellOn = () => cadEnabled(state);
     homeDoc = () => ({ docId: HOME_TAB, path: "", docType: "@home" });
-    bomDoc = (key4) => ({ docId: "bom:" + key4, path: "", docType: "@bom" });
+    bomDoc = (key5) => ({ docId: "bom:" + key5, path: "", docType: "@bom" });
     topsMemo = null;
     docsFetch = null;
     stageSize = () => stage.clientWidth + "x" + stage.clientHeight;
@@ -227081,8 +227598,8 @@ function chainModel() {
   if (!c || !h0) return null;
   const root8 = chainSheet(), rootDoc = root8 ? c.docs.get(root8.path) || null : null;
   const saved = NC().savedChains(rootDoc);
-  const key4 = c.key + "|" + JSON.stringify(saved);
-  if (cache8 && cache8.key === key4) return cache8.m;
+  const key5 = c.key + "|" + JSON.stringify(saved);
+  if (cache8 && cache8.key === key5) return cache8.m;
   const pro = projectDocs2().find((d) => d.docType === "kicad_pro");
   const project5 = pro ? pro.path.split("/").pop().replace(/\.kicad_pro$/, "") : c.rootName || void 0;
   let m;
@@ -227092,7 +227609,7 @@ function chainModel() {
     console.warn(e);
     return null;
   }
-  cache8 = { key: key4, m };
+  cache8 = { key: key5, m };
   return m;
 }
 function chainNameForNet(net) {
@@ -227207,9 +227724,9 @@ function updateMsgPanel() {
   }
   const bm = doc2 && P5 ? (P5.state?.markers || []).find((m) => m && m.selected) : null;
   if (doc2 && bm) {
-    const key5 = ["drcmarker", bm.code, bm.text, bm.severity, bm.comment || "", (bm.ids || []).join(","), E.units].join("\xA7");
-    if (key5 !== lastKey4) {
-      lastKey4 = key5;
+    const key6 = ["drcmarker", bm.code, bm.text, bm.severity, bm.comment || "", (bm.ids || []).join(","), E.units].join("\xA7");
+    if (key6 !== lastKey4) {
+      lastKey4 = key6;
       store.set({ msgPanel: { items: boardMarkerMsgPanel(doc2, bm) } });
     }
     return;
@@ -227226,9 +227743,9 @@ function updateMsgPanel() {
   const pad2 = pcb && pcb.padSel ? pcb.padSel : null;
   const ids = pad2 ? [pad2] : selectionIds();
   const ver = store.get().document.version;
-  const key4 = [ver, E.currentVariant || "", E.units, ids.join(","), rt ? `${rt.netKey}|${rt.width}|${rt.layer}` : "", doc2.items.size, pcb && pcb.highlightNet ? pcb.highlightNet : "", E.activeLayer || ""].join("\xA7");
-  if (key4 === lastKey4) return;
-  lastKey4 = key4;
+  const key5 = [ver, E.currentVariant || "", E.units, ids.join(","), rt ? `${rt.netKey}|${rt.width}|${rt.layer}` : "", doc2.items.size, pcb && pcb.highlightNet ? pcb.highlightNet : "", E.activeLayer || ""].join("\xA7");
+  if (key5 === lastKey4) return;
+  lastKey4 = key5;
   const src = E.proSettings;
   if (src !== settingsSrc) {
     settingsSrc = src;
@@ -227315,9 +227832,9 @@ function updateSchMsgPanel(doc2) {
   const M = CollabTools.sch;
   const mk = selectedErcMarker();
   if (mk) {
-    const key5 = ["marker", E.markers.indexOf(mk), mk.severity, mk.comment || "", E.units].join("\xA7");
-    if (key5 !== lastKey4) {
-      lastKey4 = key5;
+    const key6 = ["marker", E.markers.indexOf(mk), mk.severity, mk.comment || "", E.units].join("\xA7");
+    if (key6 !== lastKey4) {
+      lastKey4 = key6;
       store.set({ msgPanel: { items: markerMsgPanel(doc2, mk) } });
     }
     return;
@@ -227331,9 +227848,9 @@ function updateSchMsgPanel(doc2) {
   const sel = subj ? { id: subj.item.id, item: subj.item } : schSingleSelection();
   const ver = store.get().document.version;
   const sheetPath2 = doc2.sheetPath || "/";
-  const key4 = ["sch", ver, E.units, sel ? `${sel.id}|${sel.pin ?? ""}|${sel.field ?? ""}` : "", subj ? subj.key : "", sheetPath2, E.proSettings ? E.proSettings.length : 0].join("\xA7");
-  if (key4 === lastKey4) return;
-  lastKey4 = key4;
+  const key5 = ["sch", ver, E.units, sel ? `${sel.id}|${sel.pin ?? ""}|${sel.field ?? ""}` : "", subj ? subj.key : "", sheetPath2, E.proSettings ? E.proSettings.length : 0].join("\xA7");
+  if (key5 === lastKey4) return;
+  lastKey4 = key5;
   let items = [];
   if (sel && M && M.msgPanelInfo) {
     try {
@@ -227836,15 +228353,15 @@ function zoomStep(zoomIn, cx, cy) {
   const next = nextZoomPreset(ZOOM_LIST[isSch() ? "sch" : "pcb"], cur2, zoomIn);
   zoomBy(next / cur2, cx, cy);
 }
-function fitBox(box3, margin) {
+function fitBox(box4, margin) {
   if (viewTurn()) {
-    const c = [docToView(box3[0], box3[1]), docToView(box3[0] + box3[2], box3[1]), docToView(box3[0], box3[1] + box3[3]), docToView(box3[0] + box3[2], box3[1] + box3[3])];
+    const c = [docToView(box4[0], box4[1]), docToView(box4[0] + box4[2], box4[1]), docToView(box4[0], box4[1] + box4[3]), docToView(box4[0] + box4[2], box4[1] + box4[3])];
     const x0 = Math.min(...c.map((p) => p[0])), y0 = Math.min(...c.map((p) => p[1]));
-    box3 = [x0, y0, Math.max(...c.map((p) => p[0])) - x0, Math.max(...c.map((p) => p[1])) - y0];
+    box4 = [x0, y0, Math.max(...c.map((p) => p[0])) - x0, Math.max(...c.map((p) => p[1])) - y0];
   }
-  fitViewBox(box3, margin);
+  fitViewBox(box4, margin);
 }
-function fitViewBox(box3, margin) {
+function fitViewBox(box4, margin) {
   if (E.zoomAnim) {
     cancelAnimationFrame(E.zoomAnim.raf);
     E.zoomAnim = null;
@@ -227856,7 +228373,7 @@ function fitViewBox(box3, margin) {
   }
   world.style.width = sw + "px";
   const ppm = sw / mmW();
-  const [bx, by, bw2, bh] = box3;
+  const [bx, by, bw2, bh] = box4;
   const [zlo, zhi] = zoomLimits();
   E.zoom = Math.min(zhi, Math.max(zlo, Math.min(sw / (bw2 * ppm), sh / (bh * ppm)) * (margin || 1)));
   E.panX = sw / 2 - (bx - mmX0() + bw2 / 2) * ppm * E.zoom;
@@ -227958,10 +228475,10 @@ function peerPaintIds(doc2) {
   const selected = /* @__PURE__ */ new Set(), highlight = /* @__PURE__ */ new Set(), nets2 = /* @__PURE__ */ new Set();
   const add5 = (keys, into, omit) => {
     if (!Array.isArray(keys)) return;
-    for (const key4 of keys) {
-      if (typeof key4 !== "string") continue;
-      const owner = key4.split("#", 1)[0];
-      if (!omit?.has(owner) && doc2.items.has(owner)) into.add(key4);
+    for (const key5 of keys) {
+      if (typeof key5 !== "string") continue;
+      const owner = key5.split("#", 1)[0];
+      if (!omit?.has(owner) && doc2.items.has(owner)) into.add(key5);
     }
   };
   for (const [cid, peer] of Object.entries(E.peerState)) {
@@ -227980,10 +228497,10 @@ function peerPaintIds(doc2) {
     const names2 = JSON.stringify([...nets2].sort()), version3 = doc2.version;
     if (peerNetCache?.doc !== doc2 || peerNetCache.version !== version3 || peerNetCache.names !== names2) {
       const ids = /* @__PURE__ */ new Set(), list = P5.netlist(doc2);
-      for (const net of nets2) for (const key4 of P5.netHighlightIds(doc2, net, list)) ids.add(key4);
+      for (const net of nets2) for (const key5 of P5.netHighlightIds(doc2, net, list)) ids.add(key5);
       peerNetCache = { doc: doc2, version: version3, names: names2, ids };
     }
-    for (const key4 of peerNetCache.ids) highlight.add(key4);
+    for (const key5 of peerNetCache.ids) highlight.add(key5);
   } else {
     peerNetCache = null;
   }
@@ -228025,9 +228542,9 @@ function drawPeers(peers) {
         if (!mine) continue;
         const dx = a[0] / E.IU - mine[0], dy = a[1] / E.IU - mine[1];
         if (Math.abs(dx) < 1e-4 && Math.abs(dy) < 1e-4) continue;
-        const key4 = dx.toFixed(4) + "," + dy.toFixed(4);
-        let g2 = byOff.get(key4);
-        if (!g2) byOff.set(key4, g2 = { ids: /* @__PURE__ */ new Set(), dx, dy });
+        const key5 = dx.toFixed(4) + "," + dy.toFixed(4);
+        let g2 = byOff.get(key5);
+        if (!g2) byOff.set(key5, g2 = { ids: /* @__PURE__ */ new Set(), dx, dy });
         g2.ids.add(it.id);
       }
       for (const g2 of byOff.values()) ghosts.push(g2);
@@ -228199,9 +228716,9 @@ async function writeRichClipboard(text7, ids) {
     if (Object.keys(custom).length && appClipboard.text === text7) await navigator.clipboard.write([new CI({ ...custom, "text/plain": new Blob([text7], { type: "text/plain" }) })]);
     return;
   }
-  const ix = (b[2] - b[0]) * 0.02, iy = (b[3] - b[1]) * 0.02, box3 = [b[0] - ix, b[1] - iy, b[2] + ix, b[3] + iy];
-  const opts2 = Object.assign({}, E.renderOpts, { ids: new Set(ids), bbox: box3, margin: 0, background: false, frame: false, hidden: E.hiddenLayers });
-  const dpi = Math.min(300, 4096 * 25.4 / Math.max(box3[2] - box3[0], box3[3] - box3[1]));
+  const ix = (b[2] - b[0]) * 0.02, iy = (b[3] - b[1]) * 0.02, box4 = [b[0] - ix, b[1] - iy, b[2] + ix, b[3] + iy];
+  const opts2 = Object.assign({}, E.renderOpts, { ids: new Set(ids), bbox: box4, margin: 0, background: false, frame: false, hidden: E.hiddenLayers });
+  const dpi = Math.min(300, 4096 * 25.4 / Math.max(box4[2] - box4[0], box4[3] - box4[1]));
   const png = await KiCadCanvas.renderPng(doc2, Object.assign({}, opts2, { dpi }));
   const bytes = new Uint8Array(await png.arrayBuffer());
   let bin = "";
@@ -229504,7 +230021,7 @@ function harnessPlace(e, env) {
   const ids = take(env, changes, e.op);
   env.lines.push({ kind: "add", text: `Harness connector ${r.label} at (${fmt7(num23(e.x, "x"))}, ${fmt7(num23(e.y, "y"))}): ${r.nets.length} net${r.nets.length === 1 ? "" : "s"}`, ids });
   const pitch = typeof e.pitch === "number" && e.pitch > 0 ? e.pitch : 2.54, dir = side === "left" ? -1 : 1;
-  env.details.push({ place_harness: { label: r.label, nets: r.nets, ends: r.nets.map((n3, i) => ({ net: n3, x: r45(e.x + 2.54 * dir), y: r45(e.y + (i + 1) * pitch + 2.54) })), note: "Each net's label sits on its bus entry's end (ends): run a wire from there to the pin." } });
+  env.details.push({ place_harness: { label: r.label, nets: r.nets, ends: r.nets.map((n3, i) => ({ net: n3, x: r46(e.x + 2.54 * dir), y: r46(e.y + (i + 1) * pitch + 2.54) })), note: "Each net's label sits on its bus entry's end (ends): run a wire from there to the pin." } });
 }
 function boardOp(e, env) {
   const { doc: doc2 } = env;
@@ -229534,7 +230051,7 @@ function boardOp(e, env) {
     case "swap_pins": {
       const ids = Array.isArray(e.refs) && e.refs.length ? e.refs.map((r5) => fpByRef(doc2, str19(r5, "refs")).id) : void 0;
       const r = P5.pinSwap.optimizeSwaps(doc2, { ids, pins: e.pins !== false, gates: e.gates !== false, minGain: typeof e.min_gain === "number" ? e.min_gain : void 0 });
-      const summary = r.summary.map((s2) => ({ ref: s2.ref, kind: s2.kind, group: s2.group, before_mm: r45(s2.before), after_mm: r45(s2.after), moves: s2.moves, skipped: s2.skipped.length ? s2.skipped : void 0 }));
+      const summary = r.summary.map((s2) => ({ ref: s2.ref, kind: s2.kind, group: s2.group, before_mm: r46(s2.before), after_mm: r46(s2.after), moves: s2.moves, skipped: s2.skipped.length ? s2.skipped : void 0 }));
       if (!r.moves.length) {
         const problems = P5.pinSwap.swapGroupProblems(doc2);
         if (e.if_needed === true) {
@@ -229548,8 +230065,8 @@ function boardOp(e, env) {
       const ids2 = take(env, out2.changes, e.op);
       env.lines.push({ kind: "modify", text: `${out2.label}: ${r.moves.length} pin${r.moves.length === 1 ? "" : "s"} change net, ratsnest ${fmt7(r.before)} \u2192 ${fmt7(r.after)} mm`, ids: ids2 });
       env.details.push({ swap_pins: {
-        ratsnest_before_mm: r45(r.before),
-        ratsnest_after_mm: r45(r.after),
+        ratsnest_before_mm: r46(r.before),
+        ratsnest_after_mm: r46(r.after),
         summary,
         moves: r.moves.map((m) => ({ pin: `${m.ref}.${m.pad}`, from: m.from, to: m.to })),
         note: "The board's pads changed net; the schematic still has the old pin assignment. Make the same swap on the schematic (move the wires or labels) so the next update_from_schematic keeps it."
@@ -229578,7 +230095,7 @@ function boardOp(e, env) {
       const opts2 = projectOpts();
       const ds = designSettings();
       const topts = obj6(Array.isArray(ds.teardrop_options) ? ds.teardrop_options[0] : null);
-      const flag6 = (key4, d) => typeof topts[key4] === "boolean" ? topts[key4] : d;
+      const flag6 = (key5, d) => typeof topts[key5] === "boolean" ? topts[key5] : d;
       const action = e.action === void 0 || e.action === "add" ? "default" : e.action === "set" ? "specified" : e.action === "remove" ? "remove" : e.action === "remove_all" ? "removeAll" : e.action === "rebuild" ? "rebuild" : null;
       if (!action) throw new ToolError("action is add (the board's teardrop defaults), set (the values given), remove, remove_all or rebuild");
       let list;
@@ -229708,8 +230225,8 @@ function boardOp(e, env) {
         st.pitch = Math.round(p * IU5);
       }
       if (e.seed !== void 0) st.seed = num23(e.seed, "seed") >>> 0;
-      const setKid2 = (n3, key4, val) => {
-        const i = n3.findIndex((c, j) => j > 0 && Array.isArray(c) && c[0] === key4);
+      const setKid2 = (n3, key5, val) => {
+        const i = n3.findIndex((c, j) => j > 0 && Array.isArray(c) && c[0] === key5);
         if (i > 0) n3[i] = val;
         else n3.push(val);
       };
@@ -229732,7 +230249,7 @@ function boardOp(e, env) {
         net: st.netName,
         guarded_net: st.guardedNetName || void 0,
         vias_added: vias2,
-        pitch_mm: r45(st.pitch / IU5),
+        pitch_mm: r46(st.pitch / IU5),
         layout: ["grid", "staggered", "random"][st.layout] || st.layout,
         note: refill || vias2 ? "Vias land only where the net's copper is: fill the zones first, and run fill_zones after this so the other nets' pours clear the new vias." : void 0
       } });
@@ -229925,24 +230442,24 @@ function boardOp(e, env) {
       for (const gen2 of gens) {
         if (!P5.isTuningPattern(gen2)) throw new ToolError(`${gen2.id} is not a tuning pattern (get_items kinds ["generated"] lists them)`);
         const node2 = k.cloneNode(gen2.node);
-        const set2 = (key4, v) => {
-          const i = node2.findIndex((c, j) => j > 0 && Array.isArray(c) && c[0] === key4);
-          const val = [key4, v];
+        const set2 = (key5, v) => {
+          const i = node2.findIndex((c, j) => j > 0 && Array.isArray(c) && c[0] === key5);
+          const val = [key5, v];
           if (i > 0) node2[i] = val;
           else node2.splice(node2.length - 1, 0, val);
         };
-        const mm6 = (key4, field5) => {
+        const mm6 = (key5, field5) => {
           if (e[field5] === void 0) return;
           const v = num23(e[field5], field5);
           if (v < 0) throw new ToolError(`${field5} is in mm`);
-          set2(key4, r45(v));
+          set2(key5, r46(v));
         };
         mm6("target_length", "target_length");
         mm6("target_length_min", "target_length_min");
         mm6("target_length_max", "target_length_max");
         if (typeof e.target_length === "number" && e.target_length_min === void 0 && e.tolerance !== void 0) {
-          set2("target_length_min", r45(e.target_length - num23(e.tolerance, "tolerance")));
-          set2("target_length_max", r45(e.target_length + num23(e.tolerance, "tolerance")));
+          set2("target_length_min", r46(e.target_length - num23(e.tolerance, "tolerance")));
+          set2("target_length_max", r46(e.target_length + num23(e.tolerance, "tolerance")));
         }
         mm6("target_skew", "target_skew");
         mm6("target_skew_min", "target_skew_min");
@@ -229951,7 +230468,7 @@ function boardOp(e, env) {
         mm6("max_amplitude", "max_amplitude");
         mm6("min_spacing", "spacing");
         if (e.corner_radius_percent !== void 0) set2("corner_radius_percent", num23(e.corner_radius_percent, "corner_radius_percent"));
-        for (const [key4, field5] of [["rounded", "rounded"], ["single_sided", "single_sided"], ["override_custom_rules", "override_custom_rules"]]) if (typeof e[field5] === "boolean") set2(key4, e[field5] ? "yes" : "no");
+        for (const [key5, field5] of [["rounded", "rounded"], ["single_sided", "single_sided"], ["override_custom_rules", "override_custom_rules"]]) if (typeof e[field5] === "boolean") set2(key5, e[field5] ? "yes" : "no");
         if (e.side !== void 0) {
           if (!["left", "right", "default"].includes(e.side)) throw new ToolError("side is left, right or default");
           set2("initial_side", e.side);
@@ -230028,10 +230545,10 @@ function priorityNode(n3, want2) {
   } else if (p) node2.splice(node2.indexOf(p), 1);
   return node2;
 }
-function copyKid(k, from, to, key4) {
-  const a = k.kid(from, key4);
+function copyKid(k, from, to, key5) {
+  const a = k.kid(from, key5);
   if (!a) return false;
-  const i = to.findIndex((c, j) => j > 0 && Array.isArray(c) && c[0] === key4);
+  const i = to.findIndex((c, j) => j > 0 && Array.isArray(c) && c[0] === key5);
   if (i < 0) return false;
   to[i] = k.cloneNode(a);
   return true;
@@ -230269,7 +230786,7 @@ async function planBlockLayout(e, doc2) {
     note: "The footprints now sit as the block lays them out, with its tracks, vias and zones on their nets; move the group with a move edit (id: the group) to put it in place."
   }, empty: "nothing would change" };
 }
-var W12, PCB5, r45, fmt7, num23, str19, bool, obj6, SHEET_OPS, BOARD_OPS, designSettings, scratchOf, fpByRef, itemOf, pendingAliases, schTools, GFX, TEXTS, MATCH_KEYS, blockOf;
+var W12, PCB5, r46, fmt7, num23, str19, bool, obj6, SHEET_OPS, BOARD_OPS, designSettings, scratchOf, fpByRef, itemOf, pendingAliases, schTools, GFX, TEXTS, MATCH_KEYS, blockOf;
 var init_board_ops = __esm({
   "web/domains/pcb/ai/board-ops.ts"() {
     "use strict";
@@ -230279,8 +230796,8 @@ var init_board_ops = __esm({
     init_blocks();
     W12 = globalThis;
     PCB5 = () => W12.PcbTools || null;
-    r45 = (v) => Math.round(v * 1e4) / 1e4;
-    fmt7 = (v) => String(r45(v));
+    r46 = (v) => Math.round(v * 1e4) / 1e4;
+    fmt7 = (v) => String(r46(v));
     num23 = (v, what) => {
       if (typeof v !== "number" || !isFinite(v)) throw new ToolError(`${what} must be a number.`);
       return v;
@@ -230358,17 +230875,17 @@ var init_board_ops = __esm({
       fill: (k, src, t, node2) => GFX.has(src.kind) && GFX.has(t.kind) && copyKid(k, src.node, node2, "fill"),
       soldermask: (k, src, t, node2) => {
         let any = false;
-        for (const key4 of ["solder_mask_margin", "tenting"]) if (k.kid(src.node, key4)) {
-          const i = node2.findIndex((c, j) => j > 0 && Array.isArray(c) && c[0] === key4);
-          if (i > 0) node2[i] = k.cloneNode(k.kid(src.node, key4));
+        for (const key5 of ["solder_mask_margin", "tenting"]) if (k.kid(src.node, key5)) {
+          const i = node2.findIndex((c, j) => j > 0 && Array.isArray(c) && c[0] === key5);
+          if (i > 0) node2[i] = k.cloneNode(k.kid(src.node, key5));
           else continue;
           any = true;
         }
         return any;
       },
       font: (k, src, t, node2) => TEXTS.has(src.kind) && TEXTS.has(t.kind) && copyKid(k, src.node, node2, "effects"),
-      via: (k, src, t, node2) => src.kind === "via" && t.kind === "via" && ["size", "drill", "layers"].map((key4) => copyKid(k, src.node, node2, key4)).some(Boolean),
-      zone: (k, src, t, node2) => src.kind === "zone" && t.kind === "zone" && ["connect_pads", "min_thickness", "fill"].map((key4) => copyKid(k, src.node, node2, key4)).some(Boolean)
+      via: (k, src, t, node2) => src.kind === "via" && t.kind === "via" && ["size", "drill", "layers"].map((key5) => copyKid(k, src.node, node2, key5)).some(Boolean),
+      zone: (k, src, t, node2) => src.kind === "zone" && t.kind === "zone" && ["connect_pads", "min_thickness", "fill"].map((key5) => copyKid(k, src.node, node2, key5)).some(Boolean)
     };
     blockOf = (e) => {
       if (!e.__block) throw new ToolError(`block is "library:name", a design block of the project's design block libraries`);
@@ -230626,8 +231143,8 @@ function segKey(node2) {
 function segKeys(doc2) {
   const out2 = /* @__PURE__ */ new Set();
   for (const it of doc2.items.values()) if (it.kind === "segment") {
-    const key4 = segKey(it.node);
-    if (key4) out2.add(key4);
+    const key5 = segKey(it.node);
+    if (key5) out2.add(key5);
   }
   return out2;
 }
@@ -230676,7 +231193,7 @@ function setField(doc2, it, field5, value) {
   if (p) p[2] = value;
   else {
     const [x, y] = k.atOf(node2);
-    p = doc2.type === "sch" ? ["property", field5, value, ["at", r46(x), r46(y), 0], ["hide", "yes"], ["effects", ["font", ["size", 1.27, 1.27]]]] : ["property", field5, value, ["at", 0, 0, 0], ["layer", it.layer === "B.Cu" ? "B.Fab" : "F.Fab"], ["hide", "yes"], ["uuid", k.newUuid()], ["effects", ["font", ["size", 1, 1], ["thickness", 0.15]]]];
+    p = doc2.type === "sch" ? ["property", field5, value, ["at", r47(x), r47(y), 0], ["hide", "yes"], ["effects", ["font", ["size", 1.27, 1.27]]]] : ["property", field5, value, ["at", 0, 0, 0], ["layer", it.layer === "B.Cu" ? "B.Fab" : "F.Fab"], ["hide", "yes"], ["uuid", k.newUuid()], ["effects", ["font", ["size", 1, 1], ["thickness", 0.15]]]];
     const at7 = node2.findIndex((c) => Array.isArray(c) && (c[0] === "pin" || c[0] === "instances" || c[0] === "pad" || c[0] === "fp_line" || c[0] === "fp_text" || c[0] === "model"));
     if (at7 >= 0) node2.splice(at7, 0, p);
     else node2.push(p);
@@ -230707,12 +231224,12 @@ function moveItem2(doc2, it, x, y, rot3, side) {
     const cur2 = k.atOf(node2)[2] || 0;
     if (rot3 !== void 0 && rot3 !== cur2) P5.rotateNode(node2, x, y, rot3 - cur2);
   } else {
-    k.setAt(node2, r46(x), r46(y), rot3);
+    k.setAt(node2, r47(x), r47(y), rot3);
     if (it.kind === "symbol") for (const p of k.kids(node2, "property")) {
       const a = k.kid(p, "at");
       if (a) {
-        a[1] = r46(k.num(a[1]) + dx);
-        a[2] = r46(k.num(a[2]) + dy);
+        a[1] = r47(k.num(a[1]) + dx);
+        a[2] = r47(k.num(a[2]) + dy);
       }
     }
   }
@@ -230740,6 +231257,23 @@ function instanceHome(doc2) {
   const h3 = hierHere(doc2);
   const path2 = found.path || h3 && h3.home || (doc2.uuid ? "/" + doc2.uuid : "");
   return project5 && path2 ? { project: project5, path: path2 } : null;
+}
+function arrangePassives(doc2, nodes, changes) {
+  if (!nodes.size) return;
+  const k = K6(), view = { ...doc2, items: new Map(doc2.items), lib: new Map(doc2.lib) };
+  for (const c of changes) {
+    if (nodes.has(c.id)) continue;
+    if (c.kind === "REMOVED") view.items.delete(c.id);
+    else if (c.sexpr) k.applyChange(view, c, ED().IU);
+  }
+  for (const [id, node2] of nodes) k.addItem(view, node2, id);
+  for (const m of passiveFieldShifts(view, { ids: new Set(nodes.keys()) })) {
+    const p = k.kids(nodes.get(m.id), "property").find((p2) => k.str(p2[1]) === m.field);
+    const at7 = p && k.kid(p, "at");
+    if (!at7) continue;
+    at7[1] = r47(k.num(at7[1]) + m.dx);
+    at7[2] = r47(k.num(at7[2]) + m.dy);
+  }
 }
 function addSymbol(doc2, e, taken) {
   const s2 = SCH9();
@@ -230779,7 +231313,7 @@ function addSymbol(doc2, e, taken) {
     if (p) p[2] = String(value);
     else {
       const [x, y] = k.atOf(node2);
-      const np = ["property", name, String(value), ["at", r46(x), r46(y), 0], ["hide", "yes"], ["effects", ["font", ["size", 1.27, 1.27]]]];
+      const np = ["property", name, String(value), ["at", r47(x), r47(y), 0], ["hide", "yes"], ["effects", ["font", ["size", 1.27, 1.27]]]];
       const at7 = node2.findIndex((c) => Array.isArray(c) && (c[0] === "pin" || c[0] === "instances"));
       if (at7 >= 0) node2.splice(at7, 0, np);
       else node2.push(np);
@@ -230794,7 +231328,7 @@ function addSymbol(doc2, e, taken) {
   let out2 = node2;
   if (s2._.autoplaceNode) {
     try {
-      const placed = s2._.autoplaceNode(doc2, { node: node2, id: "__new", kind: "symbol" }, { manual: false });
+      const placed = s2._.autoplaceNode(doc2, { node: node2, id: "__new", kind: "symbol" }, { manual: false, compactPower: true });
       if (placed) out2 = placed;
     } catch {
     }
@@ -230802,15 +231336,16 @@ function addSymbol(doc2, e, taken) {
   const turn2 = (rot3 % 360 + 360) % 360;
   if ((turn2 === 90 || turn2 === 270) && s2._.isPowerSymbol(doc2, libId) && s2._.bodyBox && k.symbolTransform) {
     try {
-      const box3 = s2._.bodyBox(doc2, { node: out2, id: "__new", kind: "symbol" });
+      const box4 = s2._.bodyBox(doc2, { node: out2, id: "__new", kind: "symbol" });
       const [x, y] = k.atOf(out2);
       const T = k.symbolTransform(turn2, e.mirror || "");
-      const left = (box3[0] + box3[2]) / 2 < x, v = k.kids(out2, "property").find((q6) => k.str(q6[1]) === "Value");
-      if (v) {
+      const left = (box4[0] + box4[2]) / 2 < x, v = k.kids(out2, "property").find((q6) => k.str(q6[1]) === "Value");
+      const fixed2 = v && k.kid(v, "do_not_autoplace");
+      if (v && (!fixed2 || k.str(fixed2[1]) === "no")) {
         const at7 = k.kid(v, "at");
         if (at7) {
-          at7[1] = r46(left ? box3[0] - 0.635 : box3[2] + 0.635);
-          at7[2] = r46(y);
+          at7[1] = r47(left ? box4[0] - 0.635 : box4[2] + 0.635);
+          at7[2] = r47(y);
         }
         const flip = (T[1] !== 0 ? T[1] : T[0]) < 0, hj = left ? "right" : "left", stored2 = flip ? hj === "left" ? "right" : "left" : hj;
         let ef = k.kid(v, "effects");
@@ -230830,17 +231365,19 @@ function addSymbol(doc2, e, taken) {
       const probe2 = { node: out2, id: "__new", kind: "symbol" };
       const pins2 = s2._.symbolPins(doc2, probe2).filter((p) => !p.hidden);
       if (pins2.length === 2) {
-        const box3 = s2._.bodyBox(doc2, probe2);
+        const box4 = s2._.bodyBox(doc2, probe2);
         const [x, y] = k.atOf(out2);
         const T = k.symbolTransform(turn2, e.mirror || "");
         const lying = Math.abs(pins2[0].y - pins2[1].y) < 0.01, standing = Math.abs(pins2[0].x - pins2[1].x) < 0.01;
         const put5 = (name, px, py, hj) => {
           const f5 = k.kids(out2, "property").find((q6) => k.str(q6[1]) === name);
           if (!f5) return;
+          const fixed2 = k.kid(f5, "do_not_autoplace");
+          if (fixed2 && k.str(fixed2[1]) !== "no") return;
           const at7 = k.kid(f5, "at");
           if (!at7) return;
-          at7[1] = r46(px);
-          at7[2] = r46(py);
+          at7[1] = r47(px);
+          at7[2] = r47(py);
           at7[3] = turn2 === 90 || turn2 === 270 ? 90 : 0;
           let ef = k.kid(f5, "effects");
           if (!ef) {
@@ -230856,17 +231393,17 @@ function addSymbol(doc2, e, taken) {
         };
         const gap = 0.4, half = 0.635;
         if (lying) {
-          put5("Reference", x, box3[1] - gap - half, "center");
-          put5("Value", x, box3[3] + gap + half, "center");
+          put5("Reference", x, box4[1] - gap - half, "center");
+          put5("Value", x, box4[3] + gap + half, "center");
         } else if (standing) {
-          put5("Reference", box3[2] + 0.635, y - 0.9, "left");
-          put5("Value", box3[2] + 0.635, y + 0.9, "left");
+          put5("Reference", box4[2] + 0.635, y - 0.9, "left");
+          put5("Value", box4[2] + 0.635, y + 0.9, "left");
         }
       }
     } catch {
     }
   }
-  return { change: added(doc2, out2), ref };
+  return { change: added(doc2, out2), ref, node: out2 };
 }
 function points(e) {
   const pts2 = e.points;
@@ -231046,17 +231583,17 @@ async function planSync(board3, e) {
       if (hier && part.path) {
         const tie = [["path", part.path], ["sheetname", part.sheetname || "/"], ["sheetfile", part.sheetfile]];
         let moved2 = false;
-        for (const [key4, val] of tie) {
-          const cur2 = k.kid(node2, key4);
+        for (const [key5, val] of tie) {
+          const cur2 = k.kid(node2, key5);
           if (cur2) {
             if (k.str(cur2[1]) !== val) {
               cur2[1] = val;
               moved2 = true;
             }
-          } else if (key4 === "path") {
+          } else if (key5 === "path") {
             const at7 = node2.findIndex((c) => Array.isArray(c) && (c[0] === "attr" || c[0] === "fp_line" || c[0] === "fp_text" || c[0] === "pad"));
             if (at7 >= 0) node2.splice(at7, 0, tie.map((t) => [t[0], t[1]])[0]);
-            else node2.push([key4, val]);
+            else node2.push([key5, val]);
             moved2 = true;
           }
         }
@@ -231112,8 +231649,8 @@ async function planSync(board3, e) {
           cy += rowH + 2;
           rowH = 0;
         }
-        x = r46(cx - b[0]);
-        y = r46(cy - b[1]);
+        x = r47(cx - b[0]);
+        y = r47(cy - b[1]);
         cx += w + 2;
         rowH = Math.max(rowH, h3);
       }
@@ -231313,8 +231850,8 @@ function checkOpFields(e, i, n3) {
   const known = e && typeof e === "object" && typeof e.op === "string" ? OP_FIELDS[e.op] : void 0;
   if (!known) return;
   const norm7 = (v) => v.toLowerCase().replace(/[^a-z0-9]/g, "");
-  for (const key4 of Object.keys(e)) {
-    if (key4 === "op" || key4.startsWith("__") || known.includes(key4)) continue;
+  for (const key5 of Object.keys(e)) {
+    if (key5 === "op" || key5.startsWith("__") || known.includes(key5)) continue;
     const dist = (x, y) => {
       let row3 = Array.from({ length: y.length + 1 }, (_, j) => j);
       for (let a = 1; a <= x.length; a++) {
@@ -231324,8 +231861,8 @@ function checkOpFields(e, i, n3) {
       }
       return row3[y.length];
     };
-    const near2 = known.find((f5) => norm7(f5) === norm7(key4)) || known.find((f5) => norm7(f5).startsWith(norm7(key4)) || norm7(key4).startsWith(norm7(f5))) || known.find((f5) => dist(norm7(f5), norm7(key4)) <= 2);
-    throw coded("INVALID_PARAM", `${n3 > 1 ? `edit ${i + 1}: ` : ""}${e.op} has no field "${key4}"${near2 ? `; did you mean "${near2}"?` : "."} Its fields: ${known.join(", ")}.`, key4);
+    const near2 = known.find((f5) => norm7(f5) === norm7(key5)) || known.find((f5) => norm7(f5).startsWith(norm7(key5)) || norm7(key5).startsWith(norm7(f5))) || known.find((f5) => dist(norm7(f5), norm7(key5)) <= 2);
+    throw coded("INVALID_PARAM", `${n3 > 1 ? `edit ${i + 1}: ` : ""}${e.op} has no field "${key5}"${near2 ? `; did you mean "${near2}"?` : "."} Its fields: ${known.join(", ")}.`, key5);
   }
 }
 function routeRequest(doc2, e, R4) {
@@ -231899,6 +232436,9 @@ function build3(input) {
   let rfPro;
   const touched = /* @__PURE__ */ new Map();
   const taken = /* @__PURE__ */ new Set();
+  const placements2 = /* @__PURE__ */ new Map();
+  let optimized;
+  const dividers = [];
   const touch = (it, op) => {
     const prev = touched.get(it.id);
     if (prev) throw new ToolError(`${nameOf2(it)} is already changed by an earlier edit (${prev}); combine them or split the proposal`);
@@ -231983,8 +232523,9 @@ function build3(input) {
         }
         case "add_symbol": {
           schOnly(e.op);
-          const { change, ref } = addSymbol(doc2, e, taken);
+          const { change, ref, node: node2 } = addSymbol(doc2, e, taken);
           changes.push(change);
+          if (!/^#/.test(ref)) placements2.set(change.id, node2);
           const split = e.__lib && Array.isArray(e.__lib.units) ? e.__lib.units : null;
           lines.push({ kind: "add", text: `Add ${ref}${e.value ? ` ${e.value}` : ""} (${e.lib_id}) at (${fmt8(e.x)}, ${fmt8(e.y)})${split ? `, its symbol split into ${split.length} units (${split.map((u) => u.name).join(", ")})` : ""}`, ids: [change.id] });
           break;
@@ -232213,18 +232754,23 @@ function build3(input) {
           const t = text6(e.text, "text");
           const x = num24(e.x, "x"), y = num24(e.y, "y");
           const node2 = isSch4 ? SCH9()._.labelNode("text", t, [x, y], 0) : PCB6().textNode(t, x, y, typeof e.layer === "string" && e.layer ? e.layer : "Cmts.User");
-          if (isSch4 && (e.size !== void 0 || e.bold || e.italic)) {
+          if (isSch4 && (e.size !== void 0 || e.bold || e.italic || e.centered || e.black)) {
             const size2 = e.size === void 0 ? 1.27 : num24(e.size, "size");
             if (size2 < 0.5 || size2 > 20) throw new ToolError("size is the text height in millimetres, 0.5 to 20");
             const font = k.kid(k.kid(node2, "effects"), "font");
             const sz = k.kid(font, "size");
-            sz[1] = r46(size2);
-            sz[2] = r46(size2);
+            sz[1] = r47(size2);
+            sz[2] = r47(size2);
             if (e.bold) {
-              font.push(["thickness", r46(size2 / 5)]);
+              font.push(["thickness", r47(size2 / 5)]);
               font.push(["bold", "yes"]);
             }
             if (e.italic) font.push(["italic", "yes"]);
+            if (e.black) font.push(["color", 0, 0, 0, 1]);
+            if (e.centered) {
+              const effects = k.kid(node2, "effects"), j = k.kid(effects, "justify");
+              if (j) effects.splice(effects.indexOf(j), 1);
+            }
           }
           const c = added(doc2, node2);
           changes.push(c);
@@ -232267,9 +232813,9 @@ function build3(input) {
           }
           for (const pc of pieces3) {
             const node2 = P5.segmentNode(doc2, pc.a, pc.b, pc.width, layer4, net);
-            const key4 = segKey(node2);
-            if (key4 && have.has(key4)) continue;
-            if (key4) have.add(key4);
+            const key5 = segKey(node2);
+            if (key5 && have.has(key5)) continue;
+            if (key5) have.add(key5);
             const c = added(doc2, node2);
             changes.push(c);
             ids.push(c.id);
@@ -232299,9 +232845,9 @@ function build3(input) {
             for (const t of plan2.tracks) {
               const net = boardNet2(doc2, t.net);
               const node2 = t.mid ? P5.arcTrackNode(doc2, t.start, t.mid, t.end, t.width, t.layer, net) : P5.segmentNode(doc2, t.start, t.end, t.width, t.layer, net);
-              const key4 = segKey(node2);
-              if (key4 && have.has(key4)) continue;
-              if (key4) have.add(key4);
+              const key5 = segKey(node2);
+              if (key5 && have.has(key5)) continue;
+              if (key5) have.add(key5);
               const ch = added(doc2, node2);
               changes.push(ch);
               ids.push(ch.id);
@@ -232391,10 +232937,10 @@ function build3(input) {
             if (rect5 && !touched.has(rect5.id)) {
               const node2 = k.cloneNode(rect5.node);
               const a = k.kid(node2, "start"), b = k.kid(node2, "end");
-              a[1] = r46(O2[0]);
-              a[2] = r46(O2[1]);
-              b[1] = r46(O2[2]);
-              b[2] = r46(O2[3]);
+              a[1] = r47(O2[0]);
+              a[2] = r47(O2[1]);
+              b[1] = r47(O2[2]);
+              b[2] = r47(O2[3]);
               touch(rect5, e.op);
               changes.push(modified(doc2, rect5, node2));
               cs.push({ id: rect5.id });
@@ -232403,7 +232949,7 @@ function build3(input) {
                 changes.push(removed(doc2, extra));
               }
             } else if (!edges.length) {
-              const c = added(doc2, k.parse(`(gr_rect (start ${r46(O2[0])} ${r46(O2[1])}) (end ${r46(O2[2])} ${r46(O2[3])}) (stroke (width 0.05) (type solid)) (fill no) (layer "Edge.Cuts"))`));
+              const c = added(doc2, k.parse(`(gr_rect (start ${r47(O2[0])} ${r47(O2[1])}) (end ${r47(O2[2])} ${r47(O2[3])}) (stroke (width 0.05) (type solid)) (fill no) (layer "Edge.Cuts"))`));
               changes.push(c);
               cs.push(c);
             }
@@ -232430,7 +232976,7 @@ function build3(input) {
           const small = res.placements.length <= 40;
           details.push({ auto_place: {
             candidates: ranking,
-            outline: res.outline.map(r46),
+            outline: res.outline.map(r47),
             outline_from_board: res.outlineFromBoard,
             score,
             placed: res.placements.length,
@@ -232438,7 +232984,7 @@ function build3(input) {
             unknown_refs: res.unknown,
             turned: res.turned,
             motion_sensors: res.motion_sensors,
-            placements: small ? res.placements.map((pl) => ({ ref: pl.ref, x: r46(pl.x), y: r46(pl.y), rotation: pl.rot, side: pl.side })) : void 0,
+            placements: small ? res.placements.map((pl) => ({ ref: pl.ref, x: r47(pl.x), y: r47(pl.y), rotation: pl.rot, side: pl.side })) : void 0,
             note: "overlaps, courtyardClashes and outside should be 0 (clashes and outsideRefs list the first few); fill is the share of the board the courtyards cover (the owner's boards: 0.37 to 0.46; fit: true pulls the outline in); ratsnest is the total length of the connections still to route, lower is better. Adjust groups, anchors, edges or the outline and propose again if the score or the picture is poor."
           } });
           break;
@@ -232602,7 +233148,7 @@ function build3(input) {
           const core2 = e.__route;
           if (ropts.pours && !core2) throw coded("UNSUPPORTED", "autoroute: pours are planned by the board engine, which is not running here; leave pours out or use an editor with the engine");
           const res = core2 || R4.route(k, P5, doc2, P5.designSettings(ed.proSettings || null), ropts);
-          const failed2 = (res.failed || []).map((f5) => ({ net: f5.net, from: f5.a.map(r46), to: f5.b.map(r46) }));
+          const failed2 = (res.failed || []).map((f5) => ({ net: f5.net, from: f5.a.map(r47), to: f5.b.map(r47) }));
           if (view) {
             details.push({ autoroute: { view: res.view, connections: res.total, plan: res.plan ? { given: res.plan.given, given_missed: res.plan.givenMissed, overflow_mm: res.plan.overflow, ms: res.plan.ms } : void 0 } });
             lines.push({ kind: "add", text: "Looked at the routing round " + (view.ref || "the box") + " (nothing laid)", ids: [] });
@@ -232616,9 +233162,9 @@ function build3(input) {
           const ids = [];
           const have = segKeys(doc2);
           for (const it of res.items) {
-            const key4 = segKey(it.node);
-            if (key4 && have.has(key4)) continue;
-            if (key4) have.add(key4);
+            const key5 = segKey(it.node);
+            if (key5 && have.has(key5)) continue;
+            if (key5) have.add(key5);
             const c = added(doc2, it.node);
             if (!c.netName && it.netName) c.netName = it.netName;
             changes.push(c);
@@ -232637,7 +233183,7 @@ function build3(input) {
             routed: res.routed,
             segments: res.segments,
             vias: res.vias,
-            length_mm: r46(res.length),
+            length_mm: r47(res.length),
             // the run as a job: how it ended, the pads found closed in before routing, what the exact check took off again, and (explain: true) its log
             stopped: res.stopped || void 0,
             sealed: Array.isArray(res.sealed) && res.sealed.length ? res.sealed.slice(0, 20).map((x) => ({ net: x.net, pad: x.pad, detail: x.detail })) : void 0,
@@ -232645,7 +233191,7 @@ function build3(input) {
             self_check: res.selfCheck ? { checked: res.selfCheck.checked, removed: res.selfCheck.removed.length ? res.selfCheck.removed.slice(0, 12) : 0 } : void 0,
             log: e.explain === true && Array.isArray(res.log) ? res.log.slice(-200) : void 0,
             unrouted: conns.length ? conns.filter((c) => !c.routed).slice(0, 40).map((c) => ({ net: c.net, from: c.from && c.from.pad, to: c.to && c.to.pad, reason: c.reason, detail: c.detail, blocked_by_nets: c.blockedBy && c.blockedBy.nets })) : failed2.slice(0, 40),
-            longest_detours: conns.filter((c) => c.routed && c.detourRatio > 1.6).sort((a, b) => b.detourRatio - a.detourRatio).slice(0, 12).map((c) => ({ net: c.net, from: c.from && c.from.pad, to: c.to && c.to.pad, length_mm: r46(c.length), detour_ratio: r46(c.detourRatio), vias: c.vias, layers: c.layers })),
+            longest_detours: conns.filter((c) => c.routed && c.detourRatio > 1.6).sort((a, b) => b.detourRatio - a.detourRatio).slice(0, 12).map((c) => ({ net: c.net, from: c.from && c.from.pad, to: c.to && c.to.pad, length_mm: r47(c.length), detour_ratio: r47(c.detourRatio), vias: c.vias, layers: c.layers })),
             fanout: res.fanout && res.fanout.escapes + res.fanout.boxed.length ? { escapes: res.fanout.escapes, ring: res.fanout.ring, via: res.fanout.via, used: res.fanout.used, rows: res.fanout.rows, kept: res.fanout.kept, open: res.fanout.open, boxed: res.fanout.boxed.slice(0, 20).map((b) => ({ pad: b.pad, net: b.net, reason: b.reason, blocked_by: b.blockedBy })) } : void 0,
             plan: res.plan ? { tile_mm: res.plan.tile, tiles: res.plan.tiles, connections: res.plan.conns, iterations: res.plan.iterations, overflow_first_mm: res.plan.overflowFirst, overflow_mm: res.plan.overflow, crossings_left: res.plan.crossings, relayered: res.plan.relayered, moved: res.plan.moved, contested: res.plan.contested, via_connections: res.plan.viaConns, ms: res.plan.ms, inside: res.plan.inside, outside: res.plan.outside, given: res.plan.given, given_inside: res.plan.givenInside, given_missed: res.plan.givenMissed, given_outside: res.plan.givenOutside } : void 0,
             ladder: res.ladder ? { rescued: res.ladder.rescued, rescue_rungs: res.ladder.rungs, mincut: res.ladder.mincut, permuted: res.ladder.permuted, orders: res.ladder.orders, feedback: res.ladder.feedback, tried: res.ladder.tried, rolled_back: res.ladder.rolledBack } : void 0,
@@ -232654,7 +233200,7 @@ function build3(input) {
             explain: e.explain === true ? {
               critical_first: res.groups ? res.groups.critical : [],
               clusters: res.groups ? res.groups.members : {},
-              layer_changes: conns.filter((c) => c.routed && c.vias > 0).slice(0, 80).map((c) => ({ net: c.net, from: c.from && c.from.pad, to: c.to && c.to.pad, vias: c.vias, layers: c.layers, length_mm: r46(c.length), straight_mm: c.detourRatio ? r46(c.length / c.detourRatio) : void 0 }))
+              layer_changes: conns.filter((c) => c.routed && c.vias > 0).slice(0, 80).map((c) => ({ net: c.net, from: c.from && c.from.pad, to: c.to && c.to.pad, vias: c.vias, layers: c.layers, length_mm: r47(c.length), straight_mm: c.detourRatio ? r47(c.length / c.detourRatio) : void 0 }))
             } : void 0,
             domains: res.domains ? { kept_apart: res.domains.kinds, quiet_mm: res.domains.quiet, noisy_mm: res.domains.noisy, relaxed: res.domains.relaxed } : void 0,
             pours: Array.isArray(res.pours) ? {
@@ -232696,9 +233242,9 @@ function build3(input) {
           for (const i2 of items) {
             const net = i2.netName ? boardNet2(doc2, i2.netName) : null;
             const node2 = i2.kind === "via" ? P5.viaNode(doc2, i2.x, i2.y, i2.size, i2.drill, net, i2.span && i2.span.length ? i2.span : null) : P5.segmentNode(doc2, [i2.x1, i2.y1], [i2.x2, i2.y2], i2.width, i2.layer, net);
-            const key4 = segKey(node2);
-            if (key4 && have.has(key4)) continue;
-            if (key4) have.add(key4);
+            const key5 = segKey(node2);
+            if (key5 && have.has(key5)) continue;
+            if (key5) have.add(key5);
             const c = added(doc2, node2);
             if (!c.netName && i2.netName) c.netName = i2.netName;
             changes.push(c);
@@ -232737,9 +233283,9 @@ function build3(input) {
           for (const i2 of items) {
             const net = i2.netName ? boardNet2(doc2, i2.netName) : null;
             const node2 = i2.kind === "via" ? P5.viaNode(doc2, i2.x, i2.y, i2.size, i2.drill, net, i2.span && i2.span.length ? i2.span : null) : P5.segmentNode(doc2, [i2.x1, i2.y1], [i2.x2, i2.y2], i2.width, i2.layer, net);
-            const key4 = segKey(node2);
-            if (key4 && have.has(key4)) continue;
-            if (key4) have.add(key4);
+            const key5 = segKey(node2);
+            if (key5 && have.has(key5)) continue;
+            if (key5) have.add(key5);
             const c = added(doc2, node2);
             if (!c.netName && i2.netName) c.netName = i2.netName;
             changes.push(c);
@@ -232828,12 +233374,12 @@ function build3(input) {
         case "set_rules": {
           const out2 = {};
           const said = [];
-          for (const [key4, label] of RULE_KEYS) {
-            const v = e[key4];
+          for (const [key5, label] of RULE_KEYS) {
+            const v = e[key5];
             if (v === void 0) continue;
-            const n3 = num24(v, key4);
-            if (n3 < 0 || n3 > 10) throw new ToolError(`${key4} is in millimetres, between 0 and 10`);
-            out2[key4] = n3;
+            const n3 = num24(v, key5);
+            if (n3 < 0 || n3 > 10) throw new ToolError(`${key5} is in millimetres, between 0 and 10`);
+            out2[key5] = n3;
             said.push(`${label} ${fmt8(n3)} mm`);
           }
           if (!said.length) throw new ToolError("set_rules needs at least one of: " + RULE_KEYS.map((r) => r[0]).join(", "));
@@ -232993,11 +233539,11 @@ function build3(input) {
           if (!EM2) throw new ToolError("the embedded-component tools are not loaded in this editor");
           const was = EM2.embeddedSettings(ed.proSettings || null), j = EM2.embeddedJson(was);
           const said = [];
-          for (const key4 of ["wall_clearance", "copper_clearance", "height_margin", "depth_tolerance"]) if (e[key4] !== void 0) {
-            const v = num24(e[key4], key4);
-            if (v < 0) throw new ToolError(`${key4} is 0 or more mm`);
-            j[key4] = v;
-            said.push(`${key4.replace(/_/g, " ")} ${fmt8(v)} mm`);
+          for (const key5 of ["wall_clearance", "copper_clearance", "height_margin", "depth_tolerance"]) if (e[key5] !== void 0) {
+            const v = num24(e[key5], key5);
+            if (v < 0) throw new ToolError(`${key5} is 0 or more mm`);
+            j[key5] = v;
+            said.push(`${key5.replace(/_/g, " ")} ${fmt8(v)} mm`);
           }
           if (!said.length) throw new ToolError("give wall_clearance, copper_clearance, height_margin or depth_tolerance in mm");
           const r = rules = rules || {};
@@ -233031,12 +233577,47 @@ function build3(input) {
           lines.push({ kind: "add", text: `Add ${kind.replace(/_/g, " ")}`, ids: [c.id] });
           break;
         }
+        case "optimize_symbol": {
+          schOnly(e.op);
+          if (edits.length !== 1 || !!e.ref === !!e.id) throw new ToolError("Run optimize_symbol alone with one symbol ref or id.");
+          const it = one(target(doc2, e), e);
+          const result = optimizeSymbol(doc2, it);
+          if (!result) throw new ToolError("No safe trim for this symbol. Only plain rectangular ICs with spare room on pin-free edges are supported.");
+          touch(it, e.op);
+          optimized = it.id;
+          changes.push({ id: it.id, kind: "MODIFIED", typeName: SCH9()._.typeNameFor(it), sexpr: result.sexpr });
+          lines.push({ kind: "modify", text: result.summary, ids: [it.id] });
+          break;
+        }
+        case "format_schematic": {
+          schOnly(e.op);
+          if (edits.length !== 1) throw new ToolError("Run format_schematic separately after drawing.");
+          const formatted = formatSchematic(doc2);
+          for (const [id, node2] of formatted) {
+            const it = doc2.items.get(id);
+            touch(it, e.op);
+            changes.push(node2 ? modified(doc2, it, node2) : removed(doc2, it));
+          }
+          if (formatted.size) lines.push({ kind: "modify", text: `Tidy ${formatted.size} items without changing connections or part data`, ids: [...formatted.keys()] });
+          break;
+        }
+        case "add_divider": {
+          schOnly(e.op);
+          const x0 = num24(e.x0, "x0"), y0 = num24(e.y0, "y0"), x1 = num24(e.x1, "x1"), y1 = num24(e.y1, "y1");
+          if (x0 === x1 === (y0 === y1)) throw new ToolError("A divider needs distinct points on one row or column.");
+          dividers.push([x0, y0, x1, y1]);
+          break;
+        }
         case "add_rectangle": {
           schOnly(e.op);
           const x0 = num24(e.x0, "x0"), y0 = num24(e.y0, "y0"), x1 = num24(e.x1, "x1"), y1 = num24(e.y1, "y1");
           if (Math.abs(x1 - x0) < 1 || Math.abs(y1 - y0) < 1) throw new ToolError("a rectangle needs two opposite corners at least a millimetre apart");
           const style = e.style === void 0 ? "dash" : String(e.style);
           if (!["default", "solid", "dash", "dot", "dash_dot", "dash_dot_dot"].includes(style)) throw new ToolError("style is solid, dash, dot, dash_dot or dash_dot_dot");
+          if (style === "dash" && e.width === void 0) {
+            dividers.push([x0, y0, x1, y0], [x1, y0, x1, y1], [x1, y1, x0, y1], [x0, y1, x0, y0]);
+            break;
+          }
           const node2 = SCH9()._.rectangleNode([x0, y0], [x1, y1]);
           const st = k.kid(node2, "stroke");
           if (st) {
@@ -233044,7 +233625,7 @@ function build3(input) {
             if (ty) ty[1] = style;
             if (e.width !== void 0) {
               const wd = k.kid(st, "width");
-              if (wd) wd[1] = r46(num24(e.width, "width"));
+              if (wd) wd[1] = r47(num24(e.width, "width"));
             }
           }
           const c = added(doc2, node2);
@@ -233057,19 +233638,24 @@ function build3(input) {
           const s2 = SCH9();
           const want2 = Array.isArray(e.refs) && e.refs.length ? new Set(e.refs.map((r) => String(r).toLowerCase())) : null;
           const within = Array.isArray(e.within) && e.within.length === 4 ? e.within.map((v) => num24(v, "within")) : null;
-          const ids = [];
+          const ids = [], placed = /* @__PURE__ */ new Map();
           for (const it of Array.from(doc2.items.values())) {
-            if (it.kind !== "symbol" || touched.has(it.id)) continue;
+            if (it.kind !== "symbol" || touched.has(it.id) || s2._.isLockedNode(it.node)) continue;
             if (want2 && !want2.has(String(it.ref || "").toLowerCase())) continue;
             if (!want2 && !e.power && /^#/.test(it.ref || "")) continue;
             if (within && !(it.x >= within[0] && it.x <= within[2] && it.y >= within[1] && it.y <= within[3])) continue;
             let node2 = null;
             try {
-              node2 = s2._.autoplaceNode(doc2, it, { manual: true });
+              node2 = s2._.autoplaceNode(doc2, it, { manual: true, compactPower: true });
             } catch {
               node2 = null;
             }
-            if (!node2 || k.serialize(node2) === k.serialize(it.node)) continue;
+            if (node2) placed.set(it.id, node2);
+          }
+          arrangePassives(doc2, placed, changes);
+          for (const [id, node2] of placed) {
+            const it = doc2.items.get(id);
+            if (k.serialize(node2) === k.serialize(it.node)) continue;
             touch(it, e.op);
             changes.push(modified(doc2, it, node2));
             ids.push(it.id);
@@ -233082,7 +233668,9 @@ function build3(input) {
           schOnly(e.op);
           const within = Array.isArray(e.within) && e.within.length === 4 ? e.within.map((v) => num24(v, "within")) : void 0;
           const by = /* @__PURE__ */ new Map();
-          for (const f5 of e.snug ? snugFieldShifts(doc2, { refs: Array.isArray(e.refs) ? e.refs.map(String) : void 0, within }) : e.inline ? inlineFieldShifts(doc2, Array.isArray(e.refs) ? e.refs.map(String) : []) : fieldShifts(doc2, { refs: Array.isArray(e.refs) ? e.refs.map(String) : void 0, within, power: e.power === true })) {
+          const scope = { refs: Array.isArray(e.refs) ? e.refs.map(String) : void 0, within };
+          const shifts = e.snug && e.inline ? passiveFieldShifts(doc2, scope) : e.snug ? snugFieldShifts(doc2, scope) : e.inline ? inlineFieldShifts(doc2, scope.refs || [], within) : fieldShifts(doc2, { ...scope, power: e.power === true });
+          for (const f5 of shifts) {
             if (!by.has(f5.id)) by.set(f5.id, []);
             by.get(f5.id).push(f5);
           }
@@ -233096,8 +233684,8 @@ function build3(input) {
               const p = k.kids(node2, "property").find((q6) => k.str(q6[1]) === m.field);
               const at7 = p && k.kid(p, "at");
               if (!at7) continue;
-              at7[1] = r46(k.num(at7[1]) + m.dx);
-              at7[2] = r46(k.num(at7[2]) + m.dy);
+              at7[1] = r47(k.num(at7[1]) + m.dx);
+              at7[2] = r47(k.num(at7[2]) + m.dy);
               any = true;
             }
             if (!any) continue;
@@ -233331,8 +233919,8 @@ function build3(input) {
             if (Math.abs(d[0]) < 1e-6 && Math.abs(d[1]) < 1e-6) continue;
             touch(it, e.op);
             const node2 = k.cloneNode(it.node);
-            if (doc2.type === "sch") SCH9()._.shiftNode(it.kind, node2, r46(d[0]), r46(d[1]));
-            else PCB6().translateNode(node2, r46(d[0]), r46(d[1]));
+            if (doc2.type === "sch") SCH9()._.shiftNode(it.kind, node2, r47(d[0]), r47(d[1]));
+            else PCB6().translateNode(node2, r47(d[0]), r47(d[1]));
             changes.push(modified(doc2, it, node2));
             moved.push(it.id);
           }
@@ -233615,19 +234203,19 @@ function build3(input) {
         case "align_to_grid": {
           if (doc2.type === "sch") throw new ToolError("align_to_grid is for the board: schematic items are placed on the 1.27 mm grid already");
           const g2 = e.grid;
-          const grid2 = Array.isArray(g2) ? [num24(g2[0], "grid"), num24(g2[1] ?? g2[0], "grid")] : [num24(g2, "grid"), num24(g2, "grid")];
-          if (!(grid2[0] > 0) || !(grid2[1] > 0)) throw new ToolError("grid is the grid in mm (0.5, or [x, y]), larger than zero");
+          const grid3 = Array.isArray(g2) ? [num24(g2[0], "grid"), num24(g2[1] ?? g2[0], "grid")] : [num24(g2, "grid"), num24(g2, "grid")];
+          if (!(grid3[0] > 0) || !(grid3[1] > 0)) throw new ToolError("grid is the grid in mm (0.5, or [x, y]), larger than zero");
           const origin = Array.isArray(e.origin) ? [num24(e.origin[0], "origin"), num24(e.origin[1], "origin")] : null;
           const OG = PCB6().offGrid;
           let ch;
           if (e.off_grid === true) {
-            const rep = OG.offGridReport(doc2, { grid: grid2, origin, tolerance: e.tolerance, graphics: e.graphics === true, footprints: e.footprints, vias: e.vias, tracks: e.tracks });
-            ch = OG.fixOffGridChanges(doc2, rep.rows.filter((r) => r.kind === "track_end" || !touched.has(r.id)), { grid: grid2, origin });
+            const rep = OG.offGridReport(doc2, { grid: grid3, origin, tolerance: e.tolerance, graphics: e.graphics === true, footprints: e.footprints, vias: e.vias, tracks: e.tracks });
+            ch = OG.fixOffGridChanges(doc2, rep.rows.filter((r) => r.kind === "track_end" || !touched.has(r.id)), { grid: grid3, origin });
           } else {
             const names2 = (Array.isArray(e.refs) ? e.refs : e.ref ? [e.ref] : []).map(String).concat((Array.isArray(e.ids) ? e.ids : e.id ? [e.id] : []).map(String));
             if (!names2.length) throw new ToolError("give refs / ids of the items to put on the grid, or off_grid: true for everything that is off it");
             const items = names2.map((n3) => one(target(doc2, doc2.items.has(n3) ? { op: "align_to_grid", id: n3 } : { op: "align_to_grid", ref: n3 }), e));
-            ch = OG.alignToGridChanges(doc2, items.filter((it) => !touched.has(it.id)).map((it) => it.id), { grid: grid2, origin });
+            ch = OG.alignToGridChanges(doc2, items.filter((it) => !touched.has(it.id)).map((it) => it.id), { grid: grid3, origin });
           }
           if (!ch.length) {
             if (e.if_needed === true || e.off_grid === true) break;
@@ -233638,7 +234226,7 @@ function build3(input) {
             if (it) touch(it, e.op);
             changes.push(c);
           }
-          lines.push({ kind: "modify", text: `Align ${ch.length} item${ch.length === 1 ? "" : "s"} to the ${fmt8(grid2[0])}${grid2[1] !== grid2[0] ? ` \xD7 ${fmt8(grid2[1])}` : ""} mm grid`, ids: ch.map((c) => c.id) });
+          lines.push({ kind: "modify", text: `Align ${ch.length} item${ch.length === 1 ? "" : "s"} to the ${fmt8(grid3[0])}${grid3[1] !== grid3[0] ? ` \xD7 ${fmt8(grid3[1])}` : ""} mm grid`, ids: ch.map((c) => c.id) });
           break;
         }
         case "snap": {
@@ -233656,7 +234244,7 @@ function build3(input) {
           const raw2 = [x - ox, y - oy];
           const fb = doc2.type === "sch" && conn ? [Math.round((conn[0] + raw2[0]) / 1.27) * 1.27 - conn[0], Math.round((conn[1] + raw2[1]) / 1.27) * 1.27 - conn[1]] : raw2;
           const r = new SmartGuides(others, settings4).solve({ box: mine.box, courtyard: mine.courtyard, points: mine.points }, { raw: raw2, fallback: fb, threshold: tol, accept: accept2 });
-          const d = [r46(r.delta[0]), r46(r.delta[1])];
+          const d = [r47(r.delta[0]), r47(r.delta[1])];
           if (Math.abs(d[0]) < 1e-6 && Math.abs(d[1]) < 1e-6) {
             if (e.if_needed === true) break;
             throw new ToolError(`${nameOf2(it)} is already lined up there (nothing within ${fmt8(tol)} mm to snap to, or it is already on it)`);
@@ -233673,17 +234261,17 @@ function build3(input) {
         case "move_region": {
           schOnly(e.op);
           const s2 = SCH9();
-          const box3 = [num24(e.x0, "x0"), num24(e.y0, "y0"), num24(e.x1, "x1"), num24(e.y1, "y1")];
+          const box4 = [num24(e.x0, "x0"), num24(e.y0, "y0"), num24(e.x1, "x1"), num24(e.y1, "y1")];
           const dx = num24(e.dx, "dx"), dy = num24(e.dy, "dy");
-          if (box3[2] <= box3[0] || box3[3] <= box3[1]) throw new ToolError("the box is given as x0, y0 (top left) and x1, y1 (bottom right)");
-          const ids = itemsWithin(doc2, box3);
+          if (box4[2] <= box4[0] || box4[3] <= box4[1]) throw new ToolError("the box is given as x0, y0 (top left) and x1, y1 (bottom right)");
+          const ids = itemsWithin(doc2, box4);
           if (!ids.length) throw new ToolError("nothing lies wholly inside that box");
           for (const id of ids) {
             const it = doc2.items.get(id);
             if (!it || touched.has(id)) continue;
             touch(it, e.op);
             const node2 = k.cloneNode(it.node);
-            s2._.shiftNode(it.kind, node2, r46(dx), r46(dy));
+            s2._.shiftNode(it.kind, node2, r47(dx), r47(dy));
             changes.push(modified(doc2, it, node2));
           }
           lines.push({ kind: "modify", text: `Move ${ids.length} item${ids.length === 1 ? "" : "s"} by (${fmt8(dx)}, ${fmt8(dy)})`, ids });
@@ -233793,7 +234381,7 @@ function build3(input) {
             if (end === (side === "F.Cu" ? copper[copper.length - 1] : copper[0])) throw new ToolError("a backdrill through the whole board is a plain hole; end it before the far side");
             const drillN = k.kid(node2, "drill");
             const hole = drillN ? k.num(drillN[1]) : 0.3;
-            const size2 = e.size === void 0 ? r46(hole + 0.2) : num24(e.size, "size");
+            const size2 = e.size === void 0 ? r47(hole + 0.2) : num24(e.size, "size");
             if (!(size2 > hole)) throw new ToolError(`the backdrill (${fmt8(size2)} mm) must be larger than the via's hole (${fmt8(hole)} mm)`);
             next = { size: size2, end };
           }
@@ -233938,9 +234526,9 @@ function build3(input) {
           const finish = e.finish === void 0 ? oldSt && k.kid(oldSt, "copper_finish") ? k.str(k.kid(oldSt, "copper_finish")[1]) : "None" : String(e.finish);
           if (BS2.COPPER_FINISHES && !BS2.COPPER_FINISHES.includes(finish)) throw new ToolError(`finish is one of: ${BS2.COPPER_FINISHES.join(", ")}`);
           out2.push(`(copper_finish ${q6(finish)})`, `(dielectric_constraints ${e.controlled ? "yes" : "no"})`);
-          for (const key4 of ["edge_connector", "edge_plating"]) {
-            const n3 = oldSt ? k.kid(oldSt, key4) : null;
-            if (n3) out2.push(`(${key4} ${k.str(n3[1])})`);
+          for (const key5 of ["edge_connector", "edge_plating"]) {
+            const n3 = oldSt ? k.kid(oldSt, key5) : null;
+            if (n3) out2.push(`(${key5} ${k.str(n3[1])})`);
           }
           const st = k.parse(`(stackup ${out2.join(" ")})`);
           const setup = oldSetup ? k.parse(BS2.sectionText(oldSetup)) : k.parse("(setup (pad_to_mask_clearance 0) (allow_soldermask_bridges_in_footprints no))");
@@ -233976,7 +234564,7 @@ function build3(input) {
         case "set_page": {
           schOnly(e.op);
           const paper = e.paper === void 0 ? String(doc2.paper || "A4") : text6(e.paper, "paper");
-          const lines4 = ["title", "rev", "date", "company"].filter((key4) => e[key4] !== void 0);
+          const lines4 = ["title", "rev", "date", "company"].filter((key5) => e[key5] !== void 0);
           if (e.paper === void 0 && !lines4.length) throw new ToolError("give paper, or title, rev, date or company for the title block");
           if (e.paper !== void 0 && !["A5", "A4", "A3", "A2", "A1", "A0", "A", "B", "C", "D", "E", "USLetter", "USLegal", "USLedger", "User"].includes(paper)) throw new ToolError("paper is A5, A4, A3, A2, A1, A0, A, B, C, D, E, USLetter, USLegal, USLedger, or User with width and height in millimetres");
           const custom = e.paper !== void 0 && paper === "User";
@@ -233985,22 +234573,22 @@ function build3(input) {
           if (e.paper !== void 0 && !lines4.length && doc2.paper === paper && !doc2.portrait && (!custom || Math.abs(doc2.page[0] - cw) < 0.01 && Math.abs(doc2.page[1] - ch) < 0.01)) throw new ToolError(`the page is already ${paper}`);
           const old = doc2.titleBlock || {};
           const tb = { ...old };
-          for (const key4 of lines4) tb[key4] = String(e[key4]);
+          for (const key5 of lines4) tb[key5] = String(e[key5]);
           const block = (t) => {
             const out2 = [];
-            for (const key4 of ["title", "date", "rev", "company"]) if (t[key4]) out2.push(`(${key4} ${JSON.stringify(String(t[key4]))})`);
+            for (const key5 of ["title", "date", "rev", "company"]) if (t[key5]) out2.push(`(${key5} ${JSON.stringify(String(t[key5]))})`);
             for (let n3 = 1; n3 <= 9; n3++) if (t["comment" + n3]) out2.push(`(comment ${n3} ${JSON.stringify(String(t["comment" + n3]))})`);
             return out2.length ? `(title_block ${out2.join(" ")})` : "";
           };
-          const wasPaper = doc2.paper === "User" ? `(paper "User" ${r46(doc2.page[0])} ${r46(doc2.page[1])})` : `(paper "${doc2.paper || "A4"}"${doc2.portrait ? " portrait" : ""})`;
+          const wasPaper = doc2.paper === "User" ? `(paper "User" ${r47(doc2.page[0])} ${r47(doc2.page[1])})` : `(paper "${doc2.paper || "A4"}"${doc2.portrait ? " portrait" : ""})`;
           changes.push({
             id: "00000000-0000-0000-0000-0000000d0c00",
             kind: "MODIFIED",
             typeName: "PAGE_SETTINGS",
-            docProps: { paper: e.paper === void 0 ? wasPaper : custom ? `(paper "User" ${r46(cw)} ${r46(ch)})` : `(paper "${paper}")`, titleBlock: block(tb) },
+            docProps: { paper: e.paper === void 0 ? wasPaper : custom ? `(paper "User" ${r47(cw)} ${r47(ch)})` : `(paper "${paper}")`, titleBlock: block(tb) },
             was: { titleBlock: block(old), paper: wasPaper }
           });
-          lines.push({ kind: "modify", text: (e.paper !== void 0 ? `Page size ${doc2.paper || "A4"} \u2192 ${custom ? `${fmt8(cw)} x ${fmt8(ch)} mm` : paper}` : "Title block") + (lines4.length ? `: ${lines4.map((key4) => `${key4} "${e[key4]}"`).join(", ")}` : ""), ids: [] });
+          lines.push({ kind: "modify", text: (e.paper !== void 0 ? `Page size ${doc2.paper || "A4"} \u2192 ${custom ? `${fmt8(cw)} x ${fmt8(ch)} mm` : paper}` : "Title block") + (lines4.length ? `: ${lines4.map((key5) => `${key5} "${e[key5]}"`).join(", ")}` : ""), ids: [] });
           break;
         }
         default: {
@@ -234026,6 +234614,40 @@ function build3(input) {
   });
   if (problems.length) throw new ToolError(`No proposal was shown, because ${problems.length === 1 ? "an edit is" : "some edits are"} invalid:
 - ${problems.join("\n- ")}`);
+  if (placements2.size) {
+    arrangePassives(doc2, placements2, changes);
+    for (const c of changes) if (placements2.has(c.id)) c.sexpr = SCH9()._.itemSexpr(doc2, "symbol", placements2.get(c.id));
+  }
+  if (dividers.length) {
+    const scratch = { ...doc2, items: new Map(doc2.items), lib: new Map(doc2.lib) };
+    for (const c of changes) {
+      if (c.kind === "REMOVED") scratch.items.delete(c.id);
+      else if (c.sexpr) k.applyChange(scratch, c, ED().IU);
+    }
+    const { full: full3, list } = pieces2(scratch);
+    const obstacles = [...full3].filter(([id]) => {
+      const it = scratch.items.get(id);
+      return it.kind !== "rectangle" && !isDivider(it);
+    }).map(([, box4]) => box4);
+    const edges = list.filter((p) => p.kind === "frame").map((p) => p.box);
+    const ids = [];
+    for (const line3 of dividers) {
+      const vertical = line3[0] === line3[2];
+      const parallel = edges.filter((b) => vertical ? b[0] === b[2] && b[0] === line3[0] : b[1] === b[3] && b[1] === line3[1]);
+      for (const span of dividerSpans(line3, obstacles, parallel)) {
+        const [x0, y0, x1, y1] = span, node2 = SCH9()._.polylineNode([[x0, y0], [x1, y1]]);
+        const stroke = k.kid(node2, "stroke");
+        k.kid(stroke, "type")[1] = "dash";
+        k.kid(stroke, "width")[1] = 0.13;
+        stroke.push(["color", 159, 58, 51, 1]);
+        const change = added(doc2, node2);
+        changes.push(change);
+        edges.push(span);
+        ids.push(change.id);
+      }
+    }
+    lines.push({ kind: "add", text: `Draw ${ids.length} clear section dividers`, ids });
+  }
   return {
     id: "p" + Math.random().toString(36).slice(2, 9),
     title: String(input.title || "Proposed change").slice(0, 120),
@@ -234035,6 +234657,7 @@ function build3(input) {
     lines,
     changes,
     basis,
+    optimized,
     status: "pending",
     rules,
     details: details.length ? details : void 0,
@@ -234045,7 +234668,7 @@ function connectivityDiff(doc2, changes) {
   try {
     const k = K6();
     const ed = ED();
-    const scratch = Object.assign({}, doc2, { items: new Map(doc2.items) });
+    const scratch = Object.assign({}, doc2, { items: new Map(doc2.items), lib: new Map(doc2.lib) });
     for (const c of changes) {
       if (c.kind === "REMOVED") scratch.items.delete(c.id);
       else k.applyChange(scratch, c, ed.IU);
@@ -234066,9 +234689,9 @@ function connectivityDiff(doc2, changes) {
       if (!now) continue;
       const lost = was.filter((q6) => after2.has(q6) && !now.includes(q6)), gained = now.filter((q6) => before.has(q6) && !was.includes(q6));
       if (!lost.length && !gained.length) continue;
-      const key4 = [pin, ...lost, "|", ...gained].sort().join(",");
-      if (seen.has(key4)) continue;
-      seen.add(key4);
+      const key5 = [pin, ...lost, "|", ...gained].sort().join(",");
+      if (seen.has(key5)) continue;
+      seen.add(key5);
       out2.push(`${pin}: ${lost.length ? `no longer connected to ${lost.slice(0, 6).join(", ")}` : ""}${lost.length && gained.length ? "; " : ""}${gained.length ? `now connected to ${gained.slice(0, 6).join(", ")}` : ""}`);
     }
     return out2.slice(0, 24);
@@ -234089,10 +234712,18 @@ function staleReason(p) {
     if (k.serialize(it.node) !== was) return `${nameOf2(it)} has been edited since this was proposed.`;
   }
   for (const c of p.changes) if (c.kind === "ADDED" && doc2.items.has(c.id)) return "This has already been applied.";
+  if (p.optimized) {
+    const stale2 = "The symbol or its surroundings have changed. Propose the symbol trim again.";
+    try {
+      if (optimizeSymbol(doc2, doc2.items.get(p.optimized))?.sexpr !== p.changes[0].sexpr) return stale2;
+    } catch {
+      return stale2;
+    }
+  }
   return null;
 }
 function writeRules(pro, r) {
-  if (Object.keys(r).every((key4) => key4 === "pro_edits")) {
+  if (Object.keys(r).every((key5) => key5 === "pro_edits")) {
     for (const ed of JSON.parse(String(r.pro_edits))) setPath3(pro, ed.path, ed.value);
     return;
   }
@@ -234120,7 +234751,7 @@ function writeRules(pro, r) {
     };
     ns2.classes.push(c);
   }
-  for (const key4 of ["clearance", "track_width", "via_diameter", "via_drill"]) if (typeof r[key4] === "number") c[key4] = r[key4];
+  for (const key5 of ["clearance", "track_width", "via_diameter", "via_drill"]) if (typeof r[key5] === "number") c[key5] = r[key5];
   const board3 = pro.board = pro.board || {};
   const ds = board3.design_settings = board3.design_settings || {};
   const rules = ds.rules = ds.rules || {};
@@ -234145,9 +234776,9 @@ function writeRules(pro, r) {
 }
 function setPath3(pro, path2, value) {
   let at7 = pro;
-  for (const key4 of path2.slice(0, -1)) {
-    if (!at7[key4] || typeof at7[key4] !== "object") at7[key4] = {};
-    at7 = at7[key4];
+  for (const key5 of path2.slice(0, -1)) {
+    if (!at7[key5] || typeof at7[key5] !== "object") at7[key5] = {};
+    at7 = at7[key5];
   }
   const last4 = path2[path2.length - 1];
   if (value === void 0) delete at7[last4];
@@ -234198,7 +234829,7 @@ function showPreview(p, quiet3 = false) {
   previewOf = p.id;
   previewed = p;
   lastZoom = ed.zoom;
-  const scratch = Object.assign({}, doc2, { items: /* @__PURE__ */ new Map() });
+  const scratch = Object.assign({}, doc2, { items: /* @__PURE__ */ new Map(), lib: new Map(doc2.lib) });
   for (const c of p.changes) if (c.kind !== "REMOVED") {
     try {
       k.applyChange(scratch, c, ed.IU);
@@ -234279,7 +234910,7 @@ function showPreview(p, quiet3 = false) {
     }
   }
 }
-var W14, SCH9, PCB6, r46, num24, text6, fmt8, one, all, nameOf2, HIER, hierHere, VENDOR_FIELDS3, ROUTER_MODES, twinAsked, OP_FIELDS, SKETCH_OPS, ENGINE_OPS, RULE_KEYS, NS4, COLOR2, previewOf, previewed, lastZoom, previewing, noScroll;
+var W14, SCH9, PCB6, r47, num24, text6, fmt8, one, all, nameOf2, HIER, hierHere, VENDOR_FIELDS3, ROUTER_MODES, twinAsked, OP_FIELDS, SKETCH_OPS, ENGINE_OPS, RULE_KEYS, NS4, COLOR2, previewOf, previewed, lastZoom, previewing, noScroll;
 var init_proposals2 = __esm({
   "web/domains/pcb/ai/proposals.ts"() {
     "use strict";
@@ -234290,6 +234921,9 @@ var init_proposals2 = __esm({
     init_labels();
     init_smart_guides();
     init_design();
+    init_layout();
+    init_schematic_format();
+    init_optimize_symbol();
     init_design();
     init_library();
     init_layout();
@@ -234304,7 +234938,7 @@ var init_proposals2 = __esm({
     W14 = window;
     SCH9 = () => W14.CollabTools && W14.CollabTools.sch || null;
     PCB6 = () => W14.PcbTools || null;
-    r46 = (v) => Math.round(v * 1e4) / 1e4;
+    r47 = (v) => Math.round(v * 1e4) / 1e4;
     num24 = (v, what) => {
       if (typeof v !== "number" || !isFinite(v)) throw new ToolError(`${what} must be a number.`);
       return v;
@@ -234313,7 +234947,7 @@ var init_proposals2 = __esm({
       if (typeof v !== "string" || !v.trim()) throw new ToolError(`${what} is required.`);
       return v;
     };
-    fmt8 = (v) => String(r46(v));
+    fmt8 = (v) => String(r47(v));
     one = (t, e) => {
       if (Array.isArray(t)) {
         if (t.length > 1 && e.op !== "set_field" && e.op !== "remove") throw new ToolError(`${e.ref} has ${t.length} units; address one by id`);
@@ -234333,6 +234967,7 @@ var init_proposals2 = __esm({
       return e.engine === "ts" || e.engine !== "core" && !!env && !!env.env && env.env.JX_AUTOROUTE === "ts";
     };
     OP_FIELDS = {
+      optimize_symbol: ["ref", "id"],
       autoroute: [
         "nets",
         "net_options",
@@ -234675,16 +235310,16 @@ function jsonSpan(t, path2) {
       }
       if (t[i] !== '"') return null;
       const ke = skipString(t, i);
-      let key4;
+      let key5;
       try {
-        key4 = JSON.parse(t.slice(i, ke));
+        key5 = JSON.parse(t.slice(i, ke));
       } catch (e) {
         return null;
       }
       i = skipWs(t, ke);
       if (t[i] !== ":") return null;
       i = skipWs(t, i + 1);
-      if (key4 === path2[d]) {
+      if (key5 === path2[d]) {
         found = true;
         break;
       }
@@ -234801,10 +235436,10 @@ var PcbSizes = class {
   }
   /** Take the project's settings (.kicad_pro text or object; empty = no project).  The same source again is a no-op. */
   load(src) {
-    const key4 = src === null || src === "" ? void 0 : src;
-    if (key4 === this.src) return false;
-    this.src = key4;
-    this.sizes = boardSizes(key4);
+    const key5 = src === null || src === "" ? void 0 : src;
+    if (key5 === this.src) return false;
+    this.src = key5;
+    this.sizes = boardSizes(key5);
     if (this.trackIndex >= this.sizes.trackWidths.length) this.trackIndex = 0;
     if (this.viaIndex >= this.sizes.vias.length) this.viaIndex = 0;
     if (this.diffPairIndex >= this.sizes.diffPairs.length) this.diffPairIndex = 0;
@@ -235518,8 +236153,8 @@ var nm = (v) => {
   const x = Number(v);
   return isNaN(x) ? 0 : Math.round(x * 1e6);
 };
-function pt(node2, key4) {
-  const k = kid(node2, key4);
+function pt(node2, key5) {
+  const k = kid(node2, key5);
   return k ? [nm(k[1]), nm(k[2])] : null;
 }
 function cmpPt(a, b) {
@@ -235875,9 +236510,9 @@ function footprintNode(doc2) {
   if (!n3) throw new Error("footprint does not parse");
   return n3;
 }
-function headerKids(doc2, key4) {
+function headerKids(doc2, key5) {
   const d = doc2;
-  return d.fpState ? kids(d.fpState.fp, key4) : [];
+  return d.fpState ? kids(d.fpState.fp, key5) : [];
 }
 function footprintDocUrl(fields, descr) {
   const ds = (fields.Datasheet || "").trim();
@@ -236087,8 +236722,8 @@ function parseDoc2(text7, docType) {
     } else if (k === "symbol_instances" && type === "sch") {
       const m = /* @__PURE__ */ new Map();
       for (const p of kids(node2, "path")) {
-        const f5 = (key4) => {
-          const c = kid(p, key4);
+        const f5 = (key5) => {
+          const c = kid(p, key5);
           return c ? str(c[1]) : "";
         };
         m.set(str(p[1]), { reference: f5("reference"), unit: num((kid(p, "unit") || [])[1], 1), value: f5("value"), footprint: f5("footprint") });
@@ -237218,8 +237853,8 @@ function collectKeys(map, name, inst2, busMembers = false) {
 function nameIndex(map) {
   const idx = /* @__PURE__ */ new Map();
   for (const e of map.values()) for (const m of e.members) {
-    const key4 = m.inst + "|" + m.id + (m.kind === "pin" || m.kind === "sheet_pin" ? "#pin:" + m.pin : "");
-    if (!idx.has(key4) || idx.get(key4) !== e.name && !e.bus) idx.set(key4, e.name);
+    const key5 = m.inst + "|" + m.id + (m.kind === "pin" || m.kind === "sheet_pin" ? "#pin:" + m.pin : "");
+    if (!idx.has(key5) || idx.get(key5) !== e.name && !e.bus) idx.set(key5, e.name);
   }
   return idx;
 }
@@ -237404,9 +238039,9 @@ var PIN_TYPE_NAMES = {
   open_emitter: "Open emitter",
   no_connect: "Unconnected"
 };
-var yes5 = (n3, key4) => {
-  const k = kid(n3, key4);
-  return k ? str(k[1]) !== "no" : has(n3, key4);
+var yes5 = (n3, key5) => {
+  const k = kid(n3, key5);
+  return k ? str(k[1]) !== "no" : has(n3, key5);
 };
 var tf = (x, y) => [x, -y];
 var IDENT = [1, 0, 0, 1];
@@ -238075,12 +238710,12 @@ installStrokeFontExt(NEWSTROKE_EXT);
   var cls2 = (k) => k === "point" ? "p" : k === "vertex" ? "v" : "b";
   var matches3 = (m, t) => m === "handle" || cls2(m) === cls2(t);
   var weight3 = (k) => k === "point" || k === "vertex" ? 0.5 : 1;
-  function features2(axis, box3, courtyard, points2, s2, target2, outline2, vertices) {
+  function features2(axis, box4, courtyard, points2, s2, target2, outline2, vertices) {
     const out2 = [], o = axis === 0 ? 1 : 0;
-    if (box3) {
-      const lo = box3[o], hi = box3[o + 2];
-      if (s2.edges) out2.push({ v: box3[axis], kind: "edge", lo, hi, target: target2 }, { v: box3[axis + 2], kind: "edge", lo, hi, target: target2 });
-      if (s2.centers) out2.push({ v: (box3[axis] + box3[axis + 2]) / 2, kind: "center", lo, hi, target: target2 });
+    if (box4) {
+      const lo = box4[o], hi = box4[o + 2];
+      if (s2.edges) out2.push({ v: box4[axis], kind: "edge", lo, hi, target: target2 }, { v: box4[axis + 2], kind: "edge", lo, hi, target: target2 });
+      if (s2.centers) out2.push({ v: (box4[axis] + box4[axis + 2]) / 2, kind: "center", lo, hi, target: target2 });
     }
     if (!outline2 && courtyard && s2.courtyard) {
       const lo = courtyard[o], hi = courtyard[o + 2];
@@ -238268,7 +238903,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
           for (let i = lowerBound3(idx, f5.v - 1e-4); i < idx.length && idx[i].v <= f5.v + 1e-4; i++) {
             const t = idx[i];
             if (!matches3(f5.kind, t.kind)) continue;
-            const key4 = `${cls2(t.kind)}${t.v.toFixed(4)}`, ex = byAt.get(key4);
+            const key5 = `${cls2(t.kind)}${t.v.toFixed(4)}`, ex = byAt.get(key5);
             const lo = Math.min(f5.lo, t.lo), hi = Math.max(f5.hi, t.hi);
             const kind = f5.kind === "handle" || rank2[t.kind] < rank2[f5.kind] ? t.kind : f5.kind;
             const line3 = ex || { axis: axis === 0 ? "x" : "y", at: t.v, from: lo, to: hi, kind, marks: [] };
@@ -238276,7 +238911,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
             line3.to = Math.max(line3.to, hi);
             if (rank2[kind] < rank2[line3.kind]) line3.kind = kind;
             for (const p of [f5.p, t.p]) if (p && !line3.marks.some((q6) => Math.abs(q6[0] - p[0]) < EPS3 && Math.abs(q6[1] - p[1]) < EPS3)) line3.marks.push([p[0], p[1]]);
-            byAt.set(key4, line3);
+            byAt.set(key5, line3);
             aligned.add(t.target);
           }
         }
@@ -238377,9 +239012,9 @@ installStrokeFontExt(NEWSTROKE_EXT);
     c.textBaseline = "middle";
     const seen = /* @__PURE__ */ new Set();
     for (const g2 of r.gaps) {
-      const mx = (g2.a[0] + g2.b[0]) / 2, my = (g2.a[1] + g2.b[1]) / 2, key4 = `${mx.toFixed(3)},${my.toFixed(3)}`;
-      if (seen.has(key4)) continue;
-      seen.add(key4);
+      const mx = (g2.a[0] + g2.b[0]) / 2, my = (g2.a[1] + g2.b[1]) / 2, key5 = `${mx.toFixed(3)},${my.toFixed(3)}`;
+      if (seen.has(key5)) continue;
+      seen.add(key5);
       const text7 = fmtGap(g2.value, units2), w = c.measureText ? c.measureText(text7).width + 8 * px : text7.length * fs2 * 0.6, hgt = fs2 + 4 * px;
       c.fillStyle = color2;
       roundRect(c, mx - w / 2, my - hgt / 2, w, hgt, 3 * px);
@@ -238603,7 +239238,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
     imageWait: false
   };
   var deep = (n3) => K23.cloneNode(n3);
-  var r47 = (v) => +(+v).toFixed(4);
+  var r48 = (v) => +(+v).toFixed(4);
   var same = (a, b, tol) => Math.abs(a[0] - b[0]) <= (tol || 1e-3) && Math.abs(a[1] - b[1]) <= (tol || 1e-3);
   function segDist5(p, a, b) {
     const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
@@ -238624,8 +239259,8 @@ installStrokeFontExt(NEWSTROKE_EXT);
     if (i >= 0) node2[i] = child2;
     else node2.push(child2);
   }
-  function dropKid(node2, key4) {
-    const i = node2.findIndex((c) => Array.isArray(c) && c[0] === key4);
+  function dropKid(node2, key5) {
+    const i = node2.findIndex((c) => Array.isArray(c) && c[0] === key5);
     if (i >= 0) node2.splice(i, 1);
   }
   function typeNameFor(item) {
@@ -238735,7 +239370,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
   }
   function snapCursor(ctx) {
     const c = cursorOf(ctx);
-    return ctx.snap([c[0], c[1]]).map(r47);
+    return ctx.snap([c[0], c[1]]).map(r48);
   }
   function editable(ctx) {
     if (ctx.viewOnly) {
@@ -238801,13 +239436,13 @@ installStrokeFontExt(NEWSTROKE_EXT);
   ]);
   var newAxisLock = () => ({ lock: "", lastKey: null });
   var OPPOSITE = { left: "right", right: "left", up: "down", down: "up" };
-  function axisLockKey(s2, key4) {
-    const axis = key4 === "left" || key4 === "right" ? "h" : "v";
+  function axisLockKey(s2, key5) {
+    const axis = key5 === "left" || key5 === "right" ? "h" : "v";
     let lock = s2.lock;
     if (lock === axis) {
-      if (s2.lastKey === OPPOSITE[key4]) lock = "";
+      if (s2.lastKey === OPPOSITE[key5]) lock = "";
     } else lock = axis;
-    return { lock, lastKey: key4 };
+    return { lock, lastKey: key5 };
   }
   function applyAxisLock(lock, p, prev) {
     if (lock === "h") return [p[0], prev[1]];
@@ -239627,8 +240262,8 @@ installStrokeFontExt(NEWSTROKE_EXT);
       const a = kid13(p, "at");
       if (!a) continue;
       const [dx, dy] = f5(num25(a[1]) - ax, num25(a[2]) - ay);
-      a[1] = r47(ax + dx);
-      a[2] = r47(ay + dy);
+      a[1] = r48(ax + dx);
+      a[2] = r48(ay + dy);
     }
     return o;
   }
@@ -239734,8 +240369,8 @@ installStrokeFontExt(NEWSTROKE_EXT);
       if (!a) continue;
       const isr = INTERSHEET_FIELD2.test(str20(p[1])), h3 = K23.effectsOf(p).size;
       if (isr && props2.length === 1) {
-        a[1] = r47(x);
-        a[2] = r47(y);
+        a[1] = r48(x);
+        a[2] = r48(y);
         setFieldAngle(p, 0);
         setFieldHJustify(p, "left");
         continue;
@@ -239763,8 +240398,8 @@ installStrokeFontExt(NEWSTROKE_EXT);
         if (isr) dx = labelLen + margin;
         else dy = accumulated + h3 / 2;
       }
-      a[1] = r47(x + dx);
-      a[2] = r47(y + dy);
+      a[1] = r48(x + dx);
+      a[2] = r48(y + dy);
       if (isr) accumulated += h3 + margin;
     }
   }
@@ -239780,8 +240415,8 @@ installStrokeFontExt(NEWSTROKE_EXT);
     const a = kid13(p, "at");
     if (!a) return;
     const [dx, dy] = SCREEN_OP[ccw ? "ccw" : "cw"](num25(a[1]) - C3[0], num25(a[2]) - C3[1]);
-    a[1] = r47(C3[0] + dx);
-    a[2] = r47(C3[1] + dy);
+    a[1] = r48(C3[0] + dx);
+    a[2] = r48(C3[1] + dy);
   }
   function rotateLabelFields(kind, node2, cw, autoplace2 = autoplaceLabelFields) {
     const props2 = kids9(node2, "property");
@@ -239802,8 +240437,8 @@ installStrokeFontExt(NEWSTROKE_EXT);
       } else if ((directive ? leftRight : along3) && hj !== "center") setFieldHJustify(p, hj === "left" ? "right" : "left");
       const a = kid13(p, "at");
       if (!a) continue;
-      if (leftRight) a[1] = r47(x + (x - num25(a[1])));
-      else a[2] = r47(y + (y - num25(a[2])));
+      if (leftRight) a[1] = r48(x + (x - num25(a[1])));
+      else a[2] = r48(y + (y - num25(a[2])));
     }
   }
   function rotateNode(kind, node2, cw) {
@@ -239816,8 +240451,8 @@ installStrokeFontExt(NEWSTROKE_EXT);
       const s2 = kid13(node2, "size");
       if (!s2) return;
       const [dx, dy] = SCREEN_OP[cw ? "cw" : "ccw"](num25(s2[1]), num25(s2[2]));
-      s2[1] = r47(dx);
-      s2[2] = r47(dy);
+      s2[1] = r48(dx);
+      s2[2] = r48(dy);
       return true;
     }
     if (TEXT_KINDS.has(kind)) {
@@ -239837,8 +240472,8 @@ installStrokeFontExt(NEWSTROKE_EXT);
       const s2 = kid13(node2, "size");
       if (!s2) return;
       const [dx, dy] = SCREEN_OP[axis](num25(s2[1]), num25(s2[2]));
-      s2[1] = r47(dx);
-      s2[2] = r47(dy);
+      s2[1] = r48(dx);
+      s2[2] = r48(dy);
       return true;
     }
     if (TEXT_KINDS.has(kind)) {
@@ -239882,8 +240517,8 @@ installStrokeFontExt(NEWSTROKE_EXT);
   function shiftAt(n3, dx, dy) {
     const a = kid13(n3, "at");
     if (a) {
-      a[1] = r47(num25(a[1]) + dx);
-      a[2] = r47(num25(a[2]) + dy);
+      a[1] = r48(num25(a[1]) + dx);
+      a[2] = r48(num25(a[2]) + dy);
     }
   }
   function shiftNode(kind, node2, dx, dy) {
@@ -239893,11 +240528,11 @@ installStrokeFontExt(NEWSTROKE_EXT);
       return;
     }
     if (SHAPE_KINDS3.has(kind)) {
-      for (const key4 of SHAPE_POINTS[kind]) {
-        const k = kid13(node2, key4);
+      for (const key5 of SHAPE_POINTS[kind]) {
+        const k = kid13(node2, key5);
         if (k) {
-          k[1] = r47(num25(k[1]) + dx);
-          k[2] = r47(num25(k[2]) + dy);
+          k[1] = r48(num25(k[1]) + dx);
+          k[2] = r48(num25(k[2]) + dy);
         }
       }
       return;
@@ -239912,7 +240547,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
       return;
     }
     const [x, y] = atOf3(node2);
-    setAt3(node2, r47(x + dx), r47(y + dy));
+    setAt3(node2, r48(x + dx), r48(y + dy));
     for (const pr of kids9(node2, "property")) shiftAt(pr, dx, dy);
     if (kind === "sheet") for (const pin of kids9(node2, "pin")) shiftAt(pin, dx, dy);
   }
@@ -239932,16 +240567,16 @@ installStrokeFontExt(NEWSTROKE_EXT);
   }
   var fontNode = (size2) => ["font", ["size", size2, size2]];
   function lineNode(kind, a, b) {
-    return [kind, ["pts", ["xy", r47(a[0]), r47(a[1])], ["xy", r47(b[0]), r47(b[1])]], ["stroke", ["width", 0], ["type", "default"]]];
+    return [kind, ["pts", ["xy", r48(a[0]), r48(a[1])], ["xy", r48(b[0]), r48(b[1])]], ["stroke", ["width", 0], ["type", "default"]]];
   }
   function junctionNode(p) {
-    return ["junction", ["at", r47(p[0]), r47(p[1])], ["diameter", 0], ["color", 0, 0, 0, 0]];
+    return ["junction", ["at", r48(p[0]), r48(p[1])], ["diameter", 0], ["color", 0, 0, 0, 0]];
   }
   function noConnectNode(p) {
-    return ["no_connect", ["at", r47(p[0]), r47(p[1])]];
+    return ["no_connect", ["at", r48(p[0]), r48(p[1])]];
   }
   function busEntryNode(p, dx, dy) {
-    return ["bus_entry", ["at", r47(p[0]), r47(p[1])], ["size", dx, dy], ["stroke", ["width", 0], ["type", "default"]]];
+    return ["bus_entry", ["at", r48(p[0]), r48(p[1])], ["size", dx, dy], ["stroke", ["width", 0], ["type", "default"]]];
   }
   function labelJustify(kind, rot22) {
     const right = rot22 === 180 || rot22 === 270;
@@ -239955,20 +240590,20 @@ installStrokeFontExt(NEWSTROKE_EXT);
   }
   function labelNode(kind, text7, p, rot22) {
     rot22 = (Math.round(rot22 || 0) % 360 + 360) % 360;
-    const at24 = ["at", r47(p[0]), r47(p[1]), rot22];
+    const at24 = ["at", r48(p[0]), r48(p[1]), rot22];
     if (kind === "label") return ["label", text7, at24, ["effects", fontNode(1.27), labelJustify(kind, rot22)]];
     if (kind === "text") return ["text", text7, ["exclude_from_sim", "no"], at24, ["effects", fontNode(1.27), labelJustify(kind, rot22)]];
     const n3 = [kind, text7, ["shape", "input"], at24];
     if (kind === "global_label") n3.push(["fields_autoplaced", "yes"]);
     n3.push(["effects", fontNode(1.27), labelJustify(kind, rot22)], ["uuid", K23.newUuid()]);
-    if (kind === "global_label") n3.push(fieldNode2("Intersheetrefs", "${INTERSHEET_REFS}", ["at", r47(p[0]), r47(p[1]), 0], { hidden: true, effects: ["effects", fontNode(1.27), ["justify", "left"]] }));
+    if (kind === "global_label") n3.push(fieldNode2("Intersheetrefs", "${INTERSHEET_REFS}", ["at", r48(p[0]), r48(p[1]), 0], { hidden: true, effects: ["effects", fontNode(1.27), ["justify", "left"]] }));
     return n3;
   }
   var stroke0 = () => ["stroke", ["width", 0], ["type", "default"]];
   var fillNone = () => ["fill", ["type", "none"]];
-  var xy2 = (p) => ["xy", r47(p[0]), r47(p[1])];
+  var xy2 = (p) => ["xy", r48(p[0]), r48(p[1])];
   function corners2(a, b) {
-    return [r47(Math.min(a[0], b[0])), r47(Math.min(a[1], b[1])), r47(Math.max(a[0], b[0])), r47(Math.max(a[1], b[1]))];
+    return [r48(Math.min(a[0], b[0])), r48(Math.min(a[1], b[1])), r48(Math.max(a[0], b[0])), r48(Math.max(a[1], b[1]))];
   }
   function rectangleNode(a, b) {
     const [x0, y0, x1, y1] = corners2(a, b);
@@ -239997,9 +240632,9 @@ installStrokeFontExt(NEWSTROKE_EXT);
   function ellipseNode(e, arc) {
     return [
       arc ? "ellipse_arc" : "ellipse",
-      ["center", r47(e.cx), r47(e.cy)],
-      ["major_radius", r47(e.major)],
-      ["minor_radius", r47(e.minor)],
+      ["center", r48(e.cx), r48(e.cy)],
+      ["major_radius", r48(e.major)],
+      ["minor_radius", r48(e.minor)],
       ["rotation_angle", angle10(e.rotation)],
       ...arc ? [["start_angle", angle10(e.start)], ["end_angle", angle10(e.end)]] : [],
       stroke0(),
@@ -240007,15 +240642,15 @@ installStrokeFontExt(NEWSTROKE_EXT);
     ];
   }
   function circleNode(c, r) {
-    return ["circle", ["center", r47(c[0]), r47(c[1])], ["radius", r47(r)], stroke0(), fillNone()];
+    return ["circle", ["center", r48(c[0]), r48(c[1])], ["radius", r48(r)], stroke0(), fillNone()];
   }
   function arcNode(a, m, b) {
-    return ["arc", ["start", r47(a[0]), r47(a[1])], ["mid", r47(m[0]), r47(m[1])], ["end", r47(b[0]), r47(b[1])], stroke0(), fillNone()];
+    return ["arc", ["start", r48(a[0]), r48(a[1])], ["mid", r48(m[0]), r48(m[1])], ["end", r48(b[0]), r48(b[1])], stroke0(), fillNone()];
   }
   function polylineNode(pts2) {
     return ["polyline", ["pts", ...pts2.map(xy2)], stroke0(), fillNone()];
   }
-  var TEXTBOX_MARGIN2 = r47(1.27 * 0.75);
+  var TEXTBOX_MARGIN2 = r48(1.27 * 0.75);
   function textBoxNode(text7, a, b) {
     const [x0, y0, x1, y1] = corners2(a, b);
     return [
@@ -240023,7 +240658,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
       text7,
       ["exclude_from_sim", "no"],
       ["at", x0, y0, 0],
-      ["size", r47(x1 - x0), r47(y1 - y0)],
+      ["size", r48(x1 - x0), r48(y1 - y0)],
       ["margins", TEXTBOX_MARGIN2, TEXTBOX_MARGIN2, TEXTBOX_MARGIN2, TEXTBOX_MARGIN2],
       stroke0(),
       fillNone(),
@@ -240031,8 +240666,8 @@ installStrokeFontExt(NEWSTROKE_EXT);
     ];
   }
   var SHEET_BORDER = 0.1524;
-  var SHEET_NAME_OFF = r47(SHEET_BORDER / 2 + 4e-4 + 1.27 * 0.5);
-  var SHEET_FILE_OFF = r47(SHEET_BORDER / 2 + 4e-4 + 1.27 * 0.4);
+  var SHEET_NAME_OFF = r48(SHEET_BORDER / 2 + 4e-4 + 1.27 * 0.5);
+  var SHEET_FILE_OFF = r48(SHEET_BORDER / 2 + 4e-4 + 1.27 * 0.4);
   function autoplaceSheetFields(node2, defaultLineWidth = SHEET_BORDER) {
     const at24 = kid13(node2, "at"), sz = kid13(node2, "size");
     if (!at24 || !sz) return;
@@ -240057,17 +240692,17 @@ installStrokeFontExt(NEWSTROKE_EXT);
       const fs2 = kid13(kid13(ef, "font") || [], "size"), ts = fs2 ? Math.max(num25(fs2[1]), num25(fs2[2])) : 1.27;
       const margin = border + Math.round(ts * (name === "Sheetname" ? 0.5 : 0.4) * 1e4) / 1e4;
       const pos2 = name === "Sheetname" ? vertical ? [x - margin, y + h3] : [x, y - margin] : vertical ? [x + w + margin, y + h3] : [x, y + h3 + margin];
-      replaceKid2(pr, ["at", r47(pos2[0]), r47(pos2[1]), vertical ? 90 : 0]);
+      replaceKid2(pr, ["at", r48(pos2[0]), r48(pos2[1]), vertical ? 90 : 0]);
       replaceKid2(ef, ["justify", "left", name === "Sheetname" ? "bottom" : "top"]);
     }
   }
-  function sheetCorner(p0, cur2, grid2, gridY) {
-    const g2 = grid2 > 0 ? grid2 : 1.27, gY = gridY && gridY > 0 ? gridY : g2, minW = 12.7, minH = 3.81;
+  function sheetCorner(p0, cur2, grid3, gridY) {
+    const g2 = grid3 > 0 ? grid3 : 1.27, gY = gridY && gridY > 0 ? gridY : g2, minW = 12.7, minH = 3.81;
     const w = Math.max(cur2[0] - p0[0], minW), h3 = Math.max(cur2[1] - p0[1], minH);
     let gx = Math.round((p0[0] + w) / g2) * g2, gy = Math.round((p0[1] + h3) / gY) * gY;
     if (gx - p0[0] < minW - 1e-9) gx += g2;
     if (gy - p0[1] < minH - 1e-9) gy += gY;
-    return [r47(gx), r47(gy)];
+    return [r48(gx), r48(gy)];
   }
   function hexColorNode(hex2) {
     const m = /^#([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(String(hex2 || "").trim());
@@ -240078,12 +240713,12 @@ installStrokeFontExt(NEWSTROKE_EXT);
   function sheetNode(a, b, name, file) {
     const [x0, y0, x1, y1] = corners2(a, b);
     const border = hexColorNode(S8.sheetBorder), back = hexColorNode(S8.sheetBackground);
-    const mils = Number(S8.defaultLineThickness), bw2 = Number.isFinite(mils) && mils > 0 ? r47(mils * 0.0254) : SHEET_BORDER;
-    const margin = Math.round(bw2 / 2 * 1e4) / 1e4 + 4e-4, nameOff = bw2 === SHEET_BORDER ? SHEET_NAME_OFF : r47(margin + 1.27 * 0.5), fileOff = bw2 === SHEET_BORDER ? SHEET_FILE_OFF : r47(margin + 1.27 * 0.4);
+    const mils = Number(S8.defaultLineThickness), bw2 = Number.isFinite(mils) && mils > 0 ? r48(mils * 0.0254) : SHEET_BORDER;
+    const margin = Math.round(bw2 / 2 * 1e4) / 1e4 + 4e-4, nameOff = bw2 === SHEET_BORDER ? SHEET_NAME_OFF : r48(margin + 1.27 * 0.5), fileOff = bw2 === SHEET_BORDER ? SHEET_FILE_OFF : r48(margin + 1.27 * 0.4);
     return [
       "sheet",
       ["at", x0, y0],
-      ["size", r47(x1 - x0), r47(y1 - y0)],
+      ["size", r48(x1 - x0), r48(y1 - y0)],
       ["exclude_from_sim", "no"],
       ["in_bom", "yes"],
       ["on_board", "yes"],
@@ -240092,39 +240727,39 @@ installStrokeFontExt(NEWSTROKE_EXT);
       ["stroke", ["width", bw2], ["type", "solid"], ...border ? [border] : []],
       ["fill", back || ["color", 0, 0, 0, 0]],
       ["uuid", K23.newUuid()],
-      fieldNode2("Sheetname", name, ["at", x0, r47(y0 - nameOff), 0], { effects: ["effects", fontNode(1.27), ["justify", "left", "bottom"]] }),
-      fieldNode2("Sheetfile", file, ["at", x0, r47(y1 + fileOff), 0], { effects: ["effects", fontNode(1.27), ["justify", "left", "top"]] })
+      fieldNode2("Sheetname", name, ["at", x0, r48(y0 - nameOff), 0], { effects: ["effects", fontNode(1.27), ["justify", "left", "bottom"]] }),
+      fieldNode2("Sheetfile", file, ["at", x0, r48(y1 + fileOff), 0], { effects: ["effects", fontNode(1.27), ["justify", "left", "top"]] })
     ];
   }
   var PIN_SIDE = { right: [0, "right"], top: [90, "right"], left: [180, "left"], bottom: [270, "left"] };
   function sheetPinNode(name, p, side, textSize = 1.27) {
     const [rot22, just] = PIN_SIDE[side] || PIN_SIDE.left;
-    return ["pin", name, "input", ["at", r47(p[0]), r47(p[1]), rot22], ["uuid", K23.newUuid()], ["effects", fontNode(textSize), ["justify", just]]];
+    return ["pin", name, "input", ["at", r48(p[0]), r48(p[1]), rot22], ["uuid", K23.newUuid()], ["effects", fontNode(textSize), ["justify", just]]];
   }
-  function tableNode(a, b, rows3, cols, grid2) {
+  function tableNode(a, b, rows3, cols, grid3) {
     const [x0, y0, x1, y1] = corners2(a, b);
-    grid2 = grid2 > 0 ? grid2 : 1.27;
+    grid3 = grid3 > 0 ? grid3 : 1.27;
     rows3 = Math.max(1, rows3 | 0);
     cols = Math.max(1, cols | 0);
-    const cw = r47(Math.max(5 * grid2, Math.round((x1 - x0) / cols / grid2) * grid2)), ch = r47(Math.max(2 * grid2, Math.round((y1 - y0) / rows3 / grid2) * grid2));
+    const cw = r48(Math.max(5 * grid3, Math.round((x1 - x0) / cols / grid3) * grid3)), ch = r48(Math.max(2 * grid3, Math.round((y1 - y0) / rows3 / grid3) * grid3));
     return tableGridNode([x0, y0], rows3, cols, cw, ch);
   }
   var DEFAULT_TEXT_SIZE = 1.27;
-  function drawTableSize(origin, cur2, grid2, textSize = DEFAULT_TEXT_SIZE, gridY) {
-    const IU32 = 1e4, iu8 = (v) => Math.round(v * IU32), g2 = iu8(grid2 > 0 ? grid2 : 1.27), gY = gridY && gridY > 0 ? iu8(gridY) : g2, fs2 = Math.max(1, iu8(textSize > 0 ? textSize : DEFAULT_TEXT_SIZE));
+  function drawTableSize(origin, cur2, grid3, textSize = DEFAULT_TEXT_SIZE, gridY) {
+    const IU32 = 1e4, iu8 = (v) => Math.round(v * IU32), g2 = iu8(grid3 > 0 ? grid3 : 1.27), gY = gridY && gridY > 0 ? iu8(gridY) : g2, fs2 = Math.max(1, iu8(textSize > 0 ? textSize : DEFAULT_TEXT_SIZE));
     const dx = iu8(cur2[0]) - iu8(origin[0]), dy = iu8(cur2[1]) - iu8(origin[1]);
     const cols = Math.max(1, Math.trunc(dx / (fs2 * 15))), rows3 = Math.max(1, Math.trunc(dy / (fs2 * 2)));
     let cw = Math.max(g2 * 5, Math.trunc(dx / cols)), ch = Math.max(gY * 2, Math.trunc(dy / rows3));
     cw = Math.round(cw / g2) * g2;
     ch = Math.round(ch / gY) * gY;
-    return { rows: rows3, cols, cw: r47(cw / IU32), ch: r47(ch / IU32) };
+    return { rows: rows3, cols, cw: r48(cw / IU32), ch: r48(ch / IU32) };
   }
-  function drawTableNode(origin, cur2, grid2, textSize = DEFAULT_TEXT_SIZE, gridY) {
-    const z2 = drawTableSize(origin, cur2, grid2, textSize, gridY);
+  function drawTableNode(origin, cur2, grid3, textSize = DEFAULT_TEXT_SIZE, gridY) {
+    const z2 = drawTableSize(origin, cur2, grid3, textSize, gridY);
     return tableGridNode(origin, z2.rows, z2.cols, z2.cw, z2.ch, textSize > 0 ? textSize : DEFAULT_TEXT_SIZE);
   }
-  function drawTableLines(origin, cur2, grid2, textSize = DEFAULT_TEXT_SIZE, gridY) {
-    const z2 = drawTableSize(origin, cur2, grid2, textSize, gridY), [x0, y0] = origin, x1 = x0 + z2.cols * z2.cw, y1 = y0 + z2.rows * z2.ch, out2 = [];
+  function drawTableLines(origin, cur2, grid3, textSize = DEFAULT_TEXT_SIZE, gridY) {
+    const z2 = drawTableSize(origin, cur2, grid3, textSize, gridY), [x0, y0] = origin, x1 = x0 + z2.cols * z2.cw, y1 = y0 + z2.rows * z2.ch, out2 = [];
     for (let r = 0; r <= z2.rows; r++) out2.push([x0, y0 + r * z2.ch, x1, y0 + r * z2.ch]);
     for (let c = 0; c <= z2.cols; c++) out2.push([x0 + c * z2.cw, y0, x0 + c * z2.cw, y1]);
     return out2;
@@ -240136,12 +240771,12 @@ installStrokeFontExt(NEWSTROKE_EXT);
       "table_cell",
       "",
       ["exclude_from_sim", "no"],
-      ["at", r47(x0 + c * cw), r47(y0 + r * ch), 0],
+      ["at", r48(x0 + c * cw), r48(y0 + r * ch), 0],
       ["size", cw, ch],
       ["margins", TEXTBOX_MARGIN2, TEXTBOX_MARGIN2, TEXTBOX_MARGIN2, TEXTBOX_MARGIN2],
       ["span", 1, 1],
       fillNone(),
-      ["effects", fontNode(r47(textSize)), ["justify", "left", "top"]],
+      ["effects", fontNode(r48(textSize)), ["justify", "left", "top"]],
       ["uuid", K23.newUuid()]
     ]);
     return [
@@ -240176,7 +240811,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
   function imageNode(p, base643) {
     const chunks = [];
     for (let i = 0; i < base643.length; i += IMAGE_LINE) chunks.push(base643.slice(i, i + IMAGE_LINE));
-    return ["image", ["at", r47(p[0]), r47(p[1])], ["uuid", K23.newUuid()], ["data", ...chunks]];
+    return ["image", ["at", r48(p[0]), r48(p[1])], ["uuid", K23.newUuid()], ["data", ...chunks]];
   }
   function imageData(node2) {
     const d = kid13(node2, "data");
@@ -240225,10 +240860,10 @@ installStrokeFontExt(NEWSTROKE_EXT);
   }
   var FLAG_LENGTH = 2.54;
   var FLAG_SYMBOL = 0.508;
-  var FLAG_MARGIN = r47(0.15 * 1.27);
+  var FLAG_MARGIN = r48(0.15 * 1.27);
   function flagFieldAt(p, rot22) {
     const off = rot22 === 180 ? [FLAG_SYMBOL + FLAG_MARGIN, FLAG_LENGTH] : rot22 === 90 ? [-FLAG_LENGTH, -(FLAG_SYMBOL + FLAG_MARGIN)] : rot22 === 270 ? [FLAG_LENGTH, -(FLAG_SYMBOL + FLAG_MARGIN)] : [FLAG_SYMBOL + FLAG_MARGIN, -FLAG_LENGTH];
-    return ["at", r47(p[0] + off[0]), r47(p[1] + off[1]), rot22 === 90 || rot22 === 270 ? 90 : 0];
+    return ["at", r48(p[0] + off[0]), r48(p[1] + off[1]), rot22 === 90 || rot22 === 270 ? 90 : 0];
   }
   function placeFlagFields(node2) {
     const at24 = kid13(node2, "at");
@@ -240242,7 +240877,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
     for (const pr of kids9(node2, "property")) {
       if (str20(pr[2]) === "") continue;
       const off = rot22 === 180 ? [symbolWidth + margin, origin] : rot22 === 90 ? [-origin, -(symbolWidth + margin)] : rot22 === 270 ? [origin, -(symbolWidth + margin)] : [symbolWidth + margin, -origin];
-      const a = ["at", r47(x + off[0]), r47(y + off[1]), rot22 === 90 || rot22 === 270 ? 90 : 0];
+      const a = ["at", r48(x + off[0]), r48(y + off[1]), rot22 === 90 || rot22 === 270 ? 90 : 0];
       const i = pr.findIndex((c) => Array.isArray(c) && c[0] === "at");
       if (i >= 0) pr[i] = a;
       else pr.splice(3, 0, a);
@@ -240265,7 +240900,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
       "",
       ["length", FLAG_LENGTH],
       ["shape", "round"],
-      ["at", r47(p[0]), r47(p[1]), rot22],
+      ["at", r48(p[0]), r48(p[1]), rot22],
       ["fields_autoplaced", "yes"],
       ["effects", fontNode(1.27), ["justify", "left", "bottom"]],
       ["uuid", K23.newUuid()],
@@ -240276,8 +240911,8 @@ installStrokeFontExt(NEWSTROKE_EXT);
   function symbolNode(doc2, libId, p, rot22, mirror) {
     const lib = K23.resolveLib(doc2, libId);
     const T = tFrom(rot22 || 0, mirror || "");
-    const tf2 = (lx, ly) => [r47(p[0] + T[0] * lx + T[1] * ly), r47(p[1] + T[2] * lx + T[3] * ly)];
-    const n3 = ["symbol", ["lib_id", libId], ["at", r47(p[0]), r47(p[1]), rot22 || 0]];
+    const tf2 = (lx, ly) => [r48(p[0] + T[0] * lx + T[1] * ly), r48(p[1] + T[2] * lx + T[3] * ly)];
+    const n3 = ["symbol", ["lib_id", libId], ["at", r48(p[0]), r48(p[1]), rot22 || 0]];
     if (mirror) n3.push(["mirror", mirror]);
     n3.push(["unit", 1], ["body_style", 1], ["exclude_from_sim", "no"], ["in_bom", "yes"], ["on_board", "yes"], ["dnp", "no"], ["uuid", K23.newUuid()]);
     const isPrivate = (lp) => str20(lp[1]) === "private" && lp.length > 3 && !Array.isArray(lp[2]) && !Array.isArray(lp[3]);
@@ -240291,8 +240926,8 @@ installStrokeFontExt(NEWSTROKE_EXT);
       const [px, py] = tf2(lx, ly);
       const h3 = lp && kid13(lp, "hide");
       const hidden22 = lp ? h3 ? str20(h3[1]) !== "no" : lp.includes("hide") : name !== "Reference" && name !== "Value";
-      const flag22 = (key4) => {
-        const f5 = lp && kid13(lp, key4);
+      const flag22 = (key5) => {
+        const f5 = lp && kid13(lp, key5);
         return !!f5 && (f5.length < 2 || str20(f5[1]) !== "no");
       };
       const ef = lp && kid13(lp, "effects");
@@ -240429,7 +241064,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
       const pts2 = ptsOf4(it.node);
       if (pts2.length !== 2) continue;
       const a = deep(it.node);
-      setPts2(a, [pts2[0], [r47(p[0]), r47(p[1])]]);
+      setPts2(a, [pts2[0], [r48(p[0]), r48(p[1])]]);
       const tail = lineNode(it.kind, p, pts2[1]), st = kid13(it.node, "stroke");
       if (st) replaceKid2(tail, deep(st));
       const b = addNode(doc2, tail);
@@ -240787,7 +241422,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
       dof = first || nonlinear.length >= 2 ? 0 : 1;
     }
     if (!isFinite(x) || !isFinite(y) || Math.abs(x) > 2e6 || Math.abs(y) > 2e6) return null;
-    const p = [r47(x), r47(y)];
+    const p = [r48(x), r48(y)];
     for (const e of eqs) {
       const res = Math.abs(e.a * p[0] + e.b * p[1] - e.c) / Math.hypot(e.a, e.b);
       if (e.exact ? res > 1e-7 : res > 2e-4) return null;
@@ -240849,11 +241484,11 @@ installStrokeFontExt(NEWSTROKE_EXT);
     setConstructionChangeCallback(() => {
       if (ctx.requestRender) ctx.requestRender();
     });
-    const grid2 = useGrid ? ctx.snap([mm6[0], mm6[1]]).map(r47) : [mm6[0], mm6[1]];
+    const grid3 = useGrid ? ctx.snap([mm6[0], mm6[1]]).map(r48) : [mm6[0], mm6[1]];
     const retained = S8.snapItem;
     const visible = queryVisible(ctx, mm6, range, skip || null);
     const cands = [];
-    const aid = (p2) => "anchor:" + r47(p2[0]) + "," + r47(p2[1]);
+    const aid = (p2) => "anchor:" + r48(p2[0]) + "," + r48(p2[1]);
     const ids = [];
     const anchors = enableSnap ? snapAnchors(ctx, mm6, kind, Math.max(snapOut, range), skip, ids) : [];
     const all2 = anchors.map((p2, i) => ({ p: p2, id: ids[i] ?? null, constructed: false }));
@@ -240885,7 +241520,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
         const g2 = q6.g, sub6 = q6.ext ? "extension" : "finite", res = q6.d / Math.max(1e-9, range);
         if (g2.t === "seg" || g2.t === "line" || g2.t === "half") cands.push({ id: q6.id, tier: TIER_OBJECT, sub: g2.t === "seg" && !q6.ext ? "finite" : "extension", rel: "line", o: g2.a, dir: [g2.b[0] - g2.a[0], g2.b[1] - g2.a[1]], finite: g2.t === "seg" && !q6.ext, manifold: g2.t === "half" ? g2 : void 0, dof: 1, res });
         else if (g2.t === "circle" || g2.t === "arc") cands.push({ id: q6.id, tier: TIER_OBJECT, sub: sub6, rel: "curve", o: nearestOn(g2, mm6), manifold: g2, dof: 1, res });
-        else cands.push({ id: q6.id, tier: TIER_OBJECT, sub: sub6, rel: "pt", o: nearestOn(g2, mm6).map(r47), manifold: g2, dof: 2, res });
+        else cands.push({ id: q6.id, tier: TIER_OBJECT, sub: sub6, rel: "pt", o: nearestOn(g2, mm6).map(r48), manifold: g2, dof: 2, res });
       }
       const X2 = eligible.slice(0, 12);
       for (let i = 0; i < X2.length; i++) for (let j = i + 1; j < X2.length; j++) {
@@ -240894,7 +241529,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
           const A = a, B = b;
           if (Math.abs((A.b[0] - A.a[0]) * (B.b[1] - B.a[1]) - (A.b[1] - A.a[1]) * (B.b[0] - B.a[0])) < 1e-15) continue;
         }
-        const pts2 = intersections(a, b).map((q6) => [r47(q6[0]), r47(q6[1])]).filter((q6, k, arr4) => arr4.findIndex((w) => w[0] === q6[0] && w[1] === q6[1]) === k);
+        const pts2 = intersections(a, b).map((q6) => [r48(q6[0]), r48(q6[1])]).filter((q6, k, arr4) => arr4.findIndex((w) => w[0] === q6[0] && w[1] === q6[1]) === k);
         pts2.forEach((q6, k) => {
           const d = Math.hypot(q6[0] - mm6[0], q6[1] - mm6[1]);
           if (d <= range) cands.push({ id: "x:" + X2[i].id + "|" + X2[j].id + "|" + k, tier: TIER_OBJECT, sub: "intersection", rel: "pt", o: q6, dof: 2, res: d / Math.max(1e-9, range) });
@@ -240912,13 +241547,13 @@ installStrokeFontExt(NEWSTROKE_EXT);
       if (at24 >= 0) cands[at24] = c;
       else cands.push(c);
     }
-    if (useGrid) cands.push({ id: "grid:x", tier: TIER_GRID, sub: "grid", rel: "gx", o: grid2, dof: 1, res: Math.abs(grid2[0] - mm6[0]) / scale2 }, { id: "grid:y", tier: TIER_GRID, sub: "grid", rel: "gy", o: grid2, dof: 1, res: Math.abs(grid2[1] - mm6[1]) / scale2 });
+    if (useGrid) cands.push({ id: "grid:x", tier: TIER_GRID, sub: "grid", rel: "gx", o: grid3, dof: 1, res: Math.abs(grid3[0] - mm6[0]) / scale2 }, { id: "grid:y", tier: TIER_GRID, sub: "grid", rel: "gy", o: grid3, dof: 1, res: Math.abs(grid3[1] - mm6[1]) / scale2 });
     const out2 = resolveCandidates(mm6, cands, schSticky, retainedId, 5 / 25);
     schSticky = new Set(out2.accepted.map((c) => c.id));
     const shown2 = out2.accepted.find((c) => c.anchor);
     let keep = false, anchor2 = null;
     if (shown2 && shown2.anchor) {
-      const a = shown2.anchor, held3 = [r47(a.p[0]), r47(a.p[1])];
+      const a = shown2.anchor, held3 = [r48(a.p[0]), r48(a.p[1])];
       held3.owner = a.id;
       held3.constructed = a.constructed;
       S8.snapItem = held3;
@@ -240940,7 +241575,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
       }
     }
     if (!keep) cancelConstructionProposal();
-    const p = [r47(out2.p[0]), r47(out2.p[1])];
+    const p = [r48(out2.p[0]), r48(out2.p[1])];
     lastSnap = { mm: [mm6[0], mm6[1]], kind, anchor: anchor2 };
     return { p, anchor: anchor2 };
   }
@@ -241011,7 +241646,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
         best = q6.p;
       }
     }
-    return best ? [r47(best[0]), r47(best[1])] : [mouse[0], mouse[1]];
+    return best ? [r48(best[0]), r48(best[1])] : [mouse[0], mouse[1]];
   }
   function fontSize(node2) {
     const e = kid13(node2, "effects"), f5 = e && kid13(e, "font"), s2 = f5 && kid13(f5, "size");
@@ -241190,15 +241825,15 @@ installStrokeFontExt(NEWSTROKE_EXT);
   }
   var isList17 = Array.isArray;
   var str32 = (v) => v === void 0 || v === null ? "" : String(v);
-  var kid22 = (n3, key4) => {
+  var kid22 = (n3, key5) => {
     if (!n3) return null;
     for (let i = 1; i < n3.length; i++) {
       const c = n3[i];
-      if (isList17(c) && c[0] === key4) return c;
+      if (isList17(c) && c[0] === key5) return c;
     }
     return null;
   };
-  var kids22 = (n3, key4) => n3 ? n3.filter((c) => isList17(c) && c[0] === key4) : [];
+  var kids22 = (n3, key5) => n3 ? n3.filter((c) => isList17(c) && c[0] === key5) : [];
   var clone7 = (n3) => JSON.parse(JSON.stringify(n3));
   var boolOf3 = (k, dflt) => k ? k.length < 2 || /^(yes|true)$/.test(str32(k[1])) : dflt;
   var cmpCode2 = (a, b) => a < b ? -1 : a > b ? 1 : 0;
@@ -241211,8 +241846,8 @@ installStrokeFontExt(NEWSTROKE_EXT);
   var variantKeys2 = (ver) => variantInBomPositive2(ver) ? SYM_KEYS2 : SYM_KEYS2.map(([k, f5, inv]) => [k, f5, k === "in_bom" ? false : inv]);
   function symbolFlags2(sym) {
     const out2 = {};
-    for (const [key4, f5, inv] of SYM_KEYS2) {
-      const k = kid22(sym, key4);
+    for (const [key5, f5, inv] of SYM_KEYS2) {
+      const k = kid22(sym, key5);
       out2[f5] = inv ? !boolOf3(k, true) : boolOf3(k, false);
     }
     return out2;
@@ -241232,8 +241867,8 @@ installStrokeFontExt(NEWSTROKE_EXT);
     const v = symVariantIn2(symbolInstance4(sym, path2), name);
     if (!v) return null;
     const base4 = symbolFlags2(sym), flags = { ...base4 };
-    for (const [key4, f5, inv] of variantKeys2(ver)) {
-      const k = kid22(v, key4);
+    for (const [key5, f5, inv] of variantKeys2(ver)) {
+      const k = kid22(v, key5);
       if (k) flags[f5] = inv ? !boolOf3(k, true) : boolOf3(k, false);
     }
     const fields = /* @__PURE__ */ new Map();
@@ -241264,7 +241899,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
     }
     const old = symVariantIn2(inst2, name);
     const node2 = ["variant", ["name", name]];
-    for (const [key4, f5, inv] of keys) if (st.flags[f5] !== base4[f5]) node2.push([key4, (inv ? !st.flags[f5] : st.flags[f5]) ? "yes" : "no"]);
+    for (const [key5, f5, inv] of keys) if (st.flags[f5] !== base4[f5]) node2.push([key5, (inv ? !st.flags[f5] : st.flags[f5]) ? "yes" : "no"]);
     for (const k of [...st.fields.keys()].sort(cmpCode2)) node2.push(["field", ["name", k], ["value", st.fields.get(k)]]);
     const rest = old ? old.slice(1).filter((c) => isList17(c) && !["name", "dnp", "exclude_from_sim", "in_bom", "on_board", "in_pos_files", "field"].includes(str32(c[0]))) : out2[0] === "symbol" && kid22(out2, "pin_map_override") ? [clone7(kid22(out2, "pin_map_override"))] : [];
     const rank22 = (c) => c[0] === "symbol_override" ? 0 : c[0] === "pin_map_override" ? 1 : 2;
@@ -241670,18 +242305,18 @@ installStrokeFontExt(NEWSTROKE_EXT);
   PCB_ORDER2.push("Margin", "Edge.Cuts", "Eco2.User", "Eco1.User", "Cmts.User", "Dwgs.User");
   var PCB_ZMAP2 = new Map(PCB_ORDER2.map((l, i) => [l, i * 10]));
   var isList22 = Array.isArray;
-  function kid32(node2, key4) {
+  function kid32(node2, key5) {
     for (let j = 1; j < node2.length; j++) {
       const c = node2[j];
-      if (isList22(c) && c[0] === key4) return c;
+      if (isList22(c) && c[0] === key5) return c;
     }
     return null;
   }
-  function kids32(node2, key4) {
+  function kids32(node2, key5) {
     const out2 = [];
     for (let j = 1; j < node2.length; j++) {
       const c = node2[j];
-      if (isList22(c) && c[0] === key4) out2.push(c);
+      if (isList22(c) && c[0] === key5) out2.push(c);
     }
     return out2;
   }
@@ -243016,8 +243651,8 @@ installStrokeFontExt(NEWSTROKE_EXT);
         if (it.kind !== "symbol") continue;
         const inst2 = instanceOf2(it.node, p.path);
         if (!inst2.entry) continue;
-        const key4 = suffixKey2(it.id, p.path), ref = inst2.ref;
-        base4.set(key4, ref);
+        const key5 = suffixKey2(it.id, p.path), ref = inst2.ref;
+        base4.set(key5, ref);
         if (unitCount3(p.doc, it.node) > 1) {
           let own = null;
           if (!sfx) own = ref;
@@ -243026,7 +243661,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
             if (s2 !== null) own = s2;
           }
           if (own !== null) {
-            base4.set(key4, own);
+            base4.set(key5, own);
             const k = pk2(own, libIdOf3(it.node), sfx);
             let u = packages.get(k);
             if (!u) {
@@ -243035,11 +243670,11 @@ installStrokeFontExt(NEWSTROKE_EXT);
             }
             u.add(inst2.unit);
           }
-          if (sfx) multi.push({ key: key4, stored: ref, suffix: sfx, unit: inst2.unit, lib: libIdOf3(it.node), ownBase: own });
+          if (sfx) multi.push({ key: key5, stored: ref, suffix: sfx, unit: inst2.unit, lib: libIdOf3(it.node), ownBase: own });
         } else {
           const s2 = stripRefSuffix2(ref, sfx);
-          if (s2 !== null) base4.set(key4, s2);
-          else if (sfx && !ref.endsWith("?")) lacks.add(key4);
+          if (s2 !== null) base4.set(key5, s2);
+          else if (sfx && !ref.endsWith("?")) lacks.add(key5);
         }
       }
     }
@@ -243076,7 +243711,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
       const f5 = firstUnit.get(it.id);
       if (f5 === void 0) firstUnit.set(it.id, inst2.unit);
       else if (f5 !== inst2.unit) split.add(it.id);
-      const key4 = suffixKey2(it.id, p.path), b = base4.get(key4) || "";
+      const key5 = suffixKey2(it.id, p.path), b = base4.get(key5) || "";
       if (!b || b.endsWith("?")) continue;
       const gk = b + "\0" + libIdOf3(it.node);
       let us = units2.get(gk);
@@ -243091,7 +243726,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
         g2 = [];
         groups.set(gk, g2);
       }
-      g2.push({ key: key4, unit: inst2.unit, suffix: suffix(p.path) });
+      g2.push({ key: key5, unit: inst2.unit, suffix: suffix(p.path) });
     }
     for (const [gk, members] of groups) {
       if (repeated.has(gk)) continue;
@@ -243190,7 +243825,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
     }
     return null;
   }
-  function computeBreakPoint(doc2, seg2, next, pos2, mode2, posture, grid2) {
+  function computeBreakPoint(doc2, seg2, next, pos2, mode2, posture, grid3) {
     pos2 = [pos2[0], pos2[1]];
     const start = seg2[0], delta = [pos2[0] - start[0], pos2[1] - start[1]];
     const xDir = delta[0] > 0 ? 1 : -1, yDir = delta[1] > 0 ? 1 : -1;
@@ -243205,7 +243840,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
     }
     const pin = doc2 ? sheetPinSideAt(doc2, start) : null;
     if (pin && (pin.side === "left" || pin.side === "right")) {
-      if (Math.abs(pos2[0] - pin.x) < 1e-6) pos2[0] = r47(pos2[0] + (grid2 || 1.27) * (pin.side === "left" ? -1 : 1));
+      if (Math.abs(pos2[0] - pin.x) < 1e-6) pos2[0] = r48(pos2[0] + (grid3 || 1.27) * (pin.side === "left" ? -1 : 1));
       preferH = true;
       preferV = false;
     }
@@ -243232,7 +243867,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
       if (Math.abs(delta[0]) < Math.abs(delta[1])) breakVertical();
       else breakHorizontal();
     }
-    mid2 = [r47(mid2[0]), r47(mid2[1])];
+    mid2 = [r48(mid2[0]), r48(mid2[1])];
     seg2[1] = mid2;
     next[0] = mid2.slice();
     next[1] = pos2.slice();
@@ -243334,8 +243969,8 @@ installStrokeFontExt(NEWSTROKE_EXT);
     const n3 = w.segs.length, l2 = w.segs[n3 - 1], l1 = w.segs[n3 - 2];
     if (S8.lineMode === "90") {
       const d2 = [l2[1][0] - l2[0][0], l2[1][1] - l2[0][1]], d1 = [l1[1][0] - l1[0][0], l1[1][1] - l1[0][1]];
-      l2[0] = [r47(l2[1][0] - d1[0]), r47(l2[1][1] - d1[1])];
-      l1[1] = [r47(l1[0][0] + d2[0]), r47(l1[0][1] + d2[1])];
+      l2[0] = [r48(l2[1][0] - d1[0]), r48(l2[1][1] - d1[1])];
+      l1[1] = [r48(l1[0][0] + d2[0]), r48(l1[0][1] + d2[1])];
     } else computeBreakPoint(ctx.doc, l1, l2, w.cur || l2[1], S8.lineMode, S8.posture, ctx.gridPitch);
     ctx.requestRender();
     return true;
@@ -243584,7 +244219,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
   function screenConnections2(doc2) {
     const out2 = [], seen = /* @__PURE__ */ new Set();
     for (const it of doc2.items.values()) for (const p of connPoints2(doc2, it)) {
-      const k = r47(p[0]) + "," + r47(p[1]);
+      const k = r48(p[0]) + "," + r48(p[1]);
       if (!seen.has(k)) {
         seen.add(k);
         out2.push(p);
@@ -243597,7 +244232,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
     if (!extra.length && !(points2 && points2.length)) return [];
     const conns = screenConnections2(doc2);
     const push = (p) => {
-      const k = r47(p[0]) + "," + r47(p[1]);
+      const k = r48(p[0]) + "," + r48(p[1]);
       if (!seen.has(k)) {
         seen.add(k);
         pts2.push(p);
@@ -243675,7 +244310,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
       const s2 = segOf(it);
       if (!s2) continue;
       const a = deep(it.node);
-      setPts2(a, [s2[0], [r47(p[0]), r47(p[1])]]);
+      setPts2(a, [s2[0], [r48(p[0]), r48(p[1])]]);
       t.modify(it, a);
       const tail = lineNode(it.kind, p, s2[1]), st = kid13(it.node, "stroke");
       if (st) replaceKid2(tail, deep(st));
@@ -243749,7 +244384,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
     for (const list of [junctions, ncs]) {
       const at24 = /* @__PURE__ */ new Set();
       for (const it of list) {
-        const a = atOf3(it.node), k = r47(a[0]) + "," + r47(a[1]);
+        const a = atOf3(it.node), k = r48(a[0]) + "," + r48(a[1]);
         if (at24.has(k)) t.remove(it);
         else at24.add(k);
       }
@@ -243862,7 +244497,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
         }
         const seen = /* @__PURE__ */ new Set();
         for (const p of newEnds) {
-          const k = r47(p[0]) + "," + r47(p[1]);
+          const k = r48(p[0]) + "," + r48(p[1]);
           if (seen.has(k)) continue;
           seen.add(k);
           if (explicitJunctionNeeded2(doc2, p)) txnAddJunction(t, doc2, p);
@@ -243902,14 +244537,14 @@ installStrokeFontExt(NEWSTROKE_EXT);
     if (!en || !lb) return;
     const sz = kid13(en.node, "size"), sx = p[0] - u.origin[0] < 0 ? -1 : 1, sy = p[1] - u.origin[1] < 0 ? -1 : 1;
     if (sz && (Math.sign(num25(sz[1])) !== sx || Math.sign(num25(sz[2])) !== sy)) {
-      sz[1] = r47(Math.abs(num25(sz[1])) * sx);
-      sz[2] = r47(Math.abs(num25(sz[2])) * sy);
+      sz[1] = r48(Math.abs(num25(sz[1])) * sx);
+      sz[2] = r48(Math.abs(num25(sz[2])) * sy);
       K23.replaceChange(doc2, en);
-      const end = [r47(u.origin[0] + num25(sz[1])), r47(u.origin[1] + num25(sz[2]))];
+      const end = [r48(u.origin[0] + num25(sz[1])), r48(u.origin[1] + num25(sz[2]))];
       w.segs[0][0] = end.slice();
       if (twoSegments2() && w.segs.length >= 2 && segNull(w.segs[0])) w.segs[1][0] = end.slice();
     }
-    setAt3(lb.node, r47(p[0]), r47(p[1]));
+    setAt3(lb.node, r48(p[0]), r48(p[1]));
     K23.replaceChange(doc2, lb);
   }
   function switchTool(ctx, id) {
@@ -244313,12 +244948,12 @@ installStrokeFontExt(NEWSTROKE_EXT);
     if (!a) return 1;
     return a.method === 1 ? page * 100 + 1 : a.method === 2 ? page * 1e3 + 1 : (a.startNum | 0) + 1;
   }
-  function packageUnits(locked2, ref) {
+  function packageUnits(locked3, ref) {
     const units2 = /* @__PURE__ */ new Set([ref.unit]);
-    for (const r of locked2) if (compareValue(r.value, ref.value) === 0 && r.lib === ref.lib) units2.add(r.unit);
+    for (const r of locked3) if (compareValue(r.value, ref.value) === 0 && r.lib === ref.lib) units2.add(r.unit);
     return [...units2].sort((a, b) => a - b);
   }
-  function annotateList(list, locked2, additional, o) {
+  function annotateList(list, locked3, additional, o) {
     if (o.order === "y") list.sort(sortY);
     else if (o.order !== "unsorted") list.sort(sortX);
     const interval = o.sheetInterval | 0, useSheetNum = interval > 0, start = o.start | 0;
@@ -244333,7 +244968,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
       list.push(c);
     }
     const lockedOf = /* @__PURE__ */ new Map(), ikey = (r) => r.uuid + "\0" + (r.sheet ? r.sheet.path || "" : "");
-    for (const key4 of [...locked2.keys()].sort()) for (const r of locked2.get(key4)) if (!lockedOf.has(ikey(r))) lockedOf.set(ikey(r), locked2.get(key4));
+    for (const key5 of [...locked3.keys()].sort()) for (const r of locked3.get(key5)) if (!lockedOf.has(ikey(r))) lockedOf.set(ikey(r), locked3.get(key5));
     const destinations = /* @__PURE__ */ new Map();
     if (o.destinationsOf) list.forEach((r, i) => {
       const d = i < originalSize ? o.destinationsOf(r) : null;
@@ -244425,11 +245060,11 @@ installStrokeFontExt(NEWSTROKE_EXT);
     const m = /* @__PURE__ */ new Map();
     for (const r of refs) {
       if (r.units <= 1 || r.ref.endsWith("?")) continue;
-      const key4 = r.ref + (r.suffix || "");
-      let l = m.get(key4);
+      const key5 = r.ref + (r.suffix || "");
+      let l = m.get(key5);
       if (!l) {
         l = [];
-        m.set(key4, l);
+        m.set(key5, l);
       }
       l.push(Object.assign({}, r));
     }
@@ -244494,11 +245129,11 @@ installStrokeFontExt(NEWSTROKE_EXT);
     const composed = /* @__PURE__ */ new Map();
     for (const r of list) {
       if (r.isNew) continue;
-      const key4 = r.ref + r.numRefStr + sfx(r);
-      let units2 = composed.get(key4);
+      const key5 = r.ref + r.numRefStr + sfx(r);
+      let units2 = composed.get(key5);
       if (!units2) {
         units2 = /* @__PURE__ */ new Map();
-        composed.set(key4, units2);
+        composed.set(key5, units2);
       }
       let first = units2.get(r.unit);
       if (!first && units2.size) first = units2.get(Math.min(...units2.keys()));
@@ -244524,7 +245159,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
         refs.splice(i, 1);
       }
     }
-    let locked2 = regroup ? /* @__PURE__ */ new Map() : multiUnitMap(refs);
+    let locked3 = regroup ? /* @__PURE__ */ new Map() : multiUnitMap(refs);
     const prevOf = /* @__PURE__ */ new Map();
     const allRefs = [];
     for (const s2 of sheets2) allRefs.push(...sheetReferences(s2, null, false, rs));
@@ -244545,7 +245180,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
         return { changes: /* @__PURE__ */ new Map(), messages: [], errors: [], fatal: `Sheets ${humanPath(a)} and ${humanPath(b)} use ${b && b.file || ""} with the same reference suffix. Give each sheet a distinct suffix before annotating.` };
       }
     }
-    if (reset2) removeUnitConflicts(locked2);
+    if (reset2) removeUnitConflicts(locked3);
     const firstPath = /* @__PURE__ */ new Map();
     for (const s2 of sheets2) if (!firstPath.has(s2.doc)) firstPath.set(s2.doc, s2);
     const shares = (r) => !rs || !rs.split.has(r.uuid);
@@ -244564,8 +245199,8 @@ installStrokeFontExt(NEWSTROKE_EXT);
       }
       refs.length = 0;
       refs.push(...reps);
-      locked2 = lockedForRepresentatives(refs, locked2, shares);
-      removeUnitConflicts(locked2);
+      locked3 = lockedForRepresentatives(refs, locked3, shares);
+      removeUnitConflicts(locked3);
     }
     if (reset2) for (const r of refs) r.isNew = true;
     const additional = [];
@@ -244579,7 +245214,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
     for (const ref of o.reserved || []) additional.push(foreignRef(str20(ref)));
     additional.push(...pinned);
     const pathsOf = (doc2) => sheets2.filter((x) => x.doc === doc2);
-    if (suffixMode) renumberBasesUsedBy(refs, additional, locked2, rs, pathsOf, shares);
+    if (suffixMode) renumberBasesUsedBy(refs, additional, locked3, rs, pathsOf, shares);
     const known = hierarchyRefPrefixes(sheets2.map((x) => x.sheets));
     if (o.refPrefix !== void 0 && cleanRefPrefix(o.refPrefix)) known.push(cleanRefPrefix(o.refPrefix));
     if (known.length) for (const r of refs) {
@@ -244589,7 +245224,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
       r.ref = prefixedUnannotated(r.ref, want2, known, libRef ? str20(libRef[2]).replace(/[0-9?]+$/, "") : void 0);
     }
     for (const r of refs) splitInto(r);
-    annotateList(refs, locked2, additional, {
+    annotateList(refs, locked3, additional, {
       order: o.order === "y" ? "y" : "x",
       sheetInterval: o.sheetInterval,
       start: o.start,
@@ -244814,23 +245449,23 @@ installStrokeFontExt(NEWSTROKE_EXT);
     if (!rs || !r.sheet) return base4 + sub6;
     return composedRef2(rs, r.uuid, r.sheet.path || "", base4, r.units, sub6, { includeUnit: true });
   }
-  function removeUnitConflicts(locked2) {
-    for (const [k, l] of [...locked2]) {
+  function removeUnitConflicts(locked3) {
+    for (const [k, l] of [...locked3]) {
       const seen = /* @__PURE__ */ new Set();
-      if (l.some((r) => seen.has(r.unit) || (seen.add(r.unit), false))) locked2.delete(k);
+      if (l.some((r) => seen.has(r.unit) || (seen.add(r.unit), false))) locked3.delete(k);
     }
   }
   var memberKey = (r, shares) => r.uuid + "\0" + (shares(r) ? "" : r.sheet && r.sheet.path || "");
-  function lockedForRepresentatives(refs, locked2, shares) {
+  function lockedForRepresentatives(refs, locked3, shares) {
     const indexOf = /* @__PURE__ */ new Map(), parent = refs.map((_r, i) => i), inLocked = /* @__PURE__ */ new Set();
     refs.forEach((r, i) => indexOf.set(memberKey(r, shares), i));
     const rootOf = (i) => {
       while (parent[i] !== i) i = parent[i] = parent[parent[i]];
       return i;
     };
-    for (const key4 of [...locked2.keys()].sort()) {
+    for (const key5 of [...locked3.keys()].sort()) {
       let first = null;
-      for (const r of locked2.get(key4)) {
+      for (const r of locked3.get(key5)) {
         const i = indexOf.get(memberKey(r, shares));
         if (i === void 0) continue;
         inLocked.add(i);
@@ -244850,17 +245485,17 @@ installStrokeFontExt(NEWSTROKE_EXT);
     }
     return out2;
   }
-  function renumberBasesUsedBy(refs, others, locked2, rs, pathsOf, shares) {
+  function renumberBasesUsedBy(refs, others, locked3, rs, pathsOf, shares) {
     const packageOf2 = /* @__PURE__ */ new Map(), packageUnits2 = /* @__PURE__ */ new Map(), renumberedPackages = /* @__PURE__ */ new Set();
-    for (const [key4, group] of locked2) for (const r of group) {
-      packageOf2.set(memberKey(r, shares), key4);
-      let u = packageUnits2.get(key4);
+    for (const [key5, group] of locked3) for (const r of group) {
+      packageOf2.set(memberKey(r, shares), key5);
+      let u = packageUnits2.get(key5);
       if (!u) {
         u = /* @__PURE__ */ new Set();
-        packageUnits2.set(key4, u);
+        packageUnits2.set(key5, u);
       }
       u.add(r.unit);
-      if (r.ref !== group[0].ref) renumberedPackages.add(key4);
+      if (r.ref !== group[0].ref) renumberedPackages.add(key5);
     }
     const packageFor = (r) => packageOf2.get(memberKey(r, shares));
     const joins2 = (r, other) => {
@@ -245253,29 +245888,29 @@ installStrokeFontExt(NEWSTROKE_EXT);
   var VARIANT_FLAG = { dnp: "dnp", in_bom: "excludedFromBOM", exclude_from_sim: "excludedFromSim", on_board: "excludedFromBoard", in_pos_files: "excludedFromPosFiles" };
   var FLAG_KEYS = { setDNP: ["dnp", "yes", "no"], setExcludeFromBOM: ["in_bom", "no", "yes"], setExcludeFromSim: ["exclude_from_sim", "yes", "no"], setExcludeFromBoard: ["on_board", "no", "yes"], setExcludeFromPosFiles: ["in_pos_files", "no", "yes"] };
   var FLAG_AFTER = { exclude_from_sim: ["body_style", "convert", "unit", "mirror", "at", "lib_id"], in_bom: ["exclude_from_sim"], on_board: ["in_bom"], in_pos_files: ["on_board"], dnp: ["in_pos_files", "on_board"] };
-  function withFlag(node2, key4, val) {
-    const n3 = deep(node2), k = kid13(n3, key4);
+  function withFlag(node2, key5, val) {
+    const n3 = deep(node2), k = kid13(n3, key5);
     if (k) {
       k[1] = val;
       return n3;
     }
     let at24 = -1;
-    for (const a of FLAG_AFTER[key4] || []) {
+    for (const a of FLAG_AFTER[key5] || []) {
       at24 = n3.findIndex((c, j) => j > 0 && Array.isArray(c) && c[0] === a);
       if (at24 > 0) break;
     }
-    n3.splice(at24 > 0 ? at24 + 1 : n3.length, 0, [key4, val]);
+    n3.splice(at24 > 0 ? at24 + 1 : n3.length, 0, [key5, val]);
     return n3;
   }
   function toggleSymbolFlag(ctx, which) {
     if (!editable(ctx)) return false;
-    const [key4, onVal, offVal] = FLAG_KEYS[which];
+    const [key5, onVal, offVal] = FLAG_KEYS[which];
     const kinds = which === "setExcludeFromPosFiles" ? ["symbol"] : ["symbol", "sheet", "rule_area"];
     const cr = carried(ctx);
     if (cr) {
       if (cr.item.kind !== "symbol") return false;
-      const k = kid13(cr.item.node, key4);
-      cr.write(withFlag(cr.item.node, key4, k && str20(k[1]) === onVal ? offVal : onVal));
+      const k = kid13(cr.item.node, key5);
+      cr.write(withFlag(cr.item.node, key5, k && str20(k[1]) === onVal ? offVal : onVal));
       return true;
     }
     const items = selectedItems(ctx).filter((it) => kinds.includes(it.kind));
@@ -245283,14 +245918,14 @@ installStrokeFontExt(NEWSTROKE_EXT);
     const variant = String(root8.CollabEditor && root8.CollabEditor.currentVariant || "");
     const ed = root8.CollabEditor;
     const path2 = variant && ed && ed.currentSheetPathOf ? ed.currentSheetPathOf() : null, ver = ctx.doc.version;
-    const vf = VARIANT_FLAG[key4];
-    const viaVariant = (n3) => !!variant && !!vf && (n3[0] === "symbol" || n3[0] === "sheet" && key4 !== "on_board");
+    const vf = VARIANT_FLAG[key5];
+    const viaVariant = (n3) => !!variant && !!vf && (n3[0] === "symbol" || n3[0] === "sheet" && key5 !== "on_board");
     const isOn = (n3) => {
       if (viaVariant(n3)) return symbolFlagsForVariant2(n3, variant, path2, ver)[vf];
-      const k = kid13(n3, key4);
+      const k = kid13(n3, key5);
       return !!k && str20(k[1]) === onVal;
     };
-    const set2 = (n3, on22) => viaVariant(n3) ? setSymbolVariant2(n3, variant, { flags: { [vf]: on22 } }, path2, ver) : withFlag(n3, key4, on22 ? onVal : offVal);
+    const set2 = (n3, on22) => viaVariant(n3) ? setSymbolVariant2(n3, variant, { flags: { [vf]: on22 } }, path2, ver) : withFlag(n3, key5, on22 ? onVal : offVal);
     const hook = root8.CollabEditor && root8.CollabEditor.toggleAttribute;
     if (hook) return hook(ctx, items, isOn, set2);
     let on2 = false;
@@ -245471,7 +246106,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
   function txnNeededJunctions(t, doc2, items) {
     const conns = screenConnections2(doc2), pts2 = [], seen = /* @__PURE__ */ new Set();
     const push = (p) => {
-      const k = r47(p[0]) + "," + r47(p[1]);
+      const k = r48(p[0]) + "," + r48(p[1]);
       if (!seen.has(k)) {
         seen.add(k);
         pts2.push(p);
@@ -245519,7 +246154,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
         if (LABEL_KINDS2.has(lp.kind) && !incrementLabelNode(lp.kind, node2, S8.repeatIncrement)) warn = true;
         if (lp.kind === "symbol") {
           const p = snapCursor(ctx), a = anchorOf2("symbol", node2);
-          shiftNode("symbol", node2, r47(p[0] - a[0]), r47(p[1] - a[1]));
+          shiftNode("symbol", node2, r48(p[0] - a[0]), r48(p[1] - a[1]));
           annotate2(node2);
         } else shiftNode(lp.kind, node2, S8.repeatOffset[0], S8.repeatOffset[1]);
         const it = addNode(doc2, node2).item;
@@ -245541,7 +246176,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
         }
         if (lp.kind === "symbol") {
           const p = snapCursor(ctx), a = anchorOf2("symbol", node2);
-          shiftNode("symbol", node2, r47(p[0] - a[0]), r47(p[1] - a[1]));
+          shiftNode("symbol", node2, r48(p[0] - a[0]), r48(p[1] - a[1]));
           annotate2(node2);
         } else shiftNode(lp.kind, node2, S8.repeatOffset[0], S8.repeatOffset[1]);
         const it = t.add(node2);
@@ -245607,10 +246242,10 @@ installStrokeFontExt(NEWSTROKE_EXT);
     if (!c) return;
     const gridOnly = c.kind === "symbol" || c.kind === "text" || SHAPE_KINDS3.has(c.kind) || c.kind === "text_box" || c.kind === "image" || c.kind === "table" || c.kind === "bezier" || c.kind === "rule_area" || c.kind === "sheet";
     const noGrid = !!(ev && (ev.ctrlKey || ev.metaKey));
-    const p = gridOnly ? (noGrid ? [mm6[0], mm6[1]] : ctx.snap([mm6[0], mm6[1]])).map(r47) : snapConn(ctx, mm6, c.kind === "bus" ? "bus" : "wire", ev);
+    const p = gridOnly ? (noGrid ? [mm6[0], mm6[1]] : ctx.snap([mm6[0], mm6[1]])).map(r48) : snapConn(ctx, mm6, c.kind === "bus" ? "bus" : "wire", ev);
     if (c.pos && same(c.pos, p)) return;
     const a = anchorOf2(c.kind, c.node);
-    shiftNode(c.kind, c.node, r47(p[0] - a[0]), r47(p[1] - a[1]));
+    shiftNode(c.kind, c.node, r48(p[0] - a[0]), r48(p[1] - a[1]));
     c.pos = p;
     c.item = ghost(ctx.doc, c.node);
     ctx.requestRender();
@@ -246253,9 +246888,9 @@ installStrokeFontExt(NEWSTROKE_EXT);
           const os2 = this.options, s2 = this.current();
           if (this.label) fillRow2(this.label, s2);
           const icons = os2.some((o) => o.hasAttribute("data-icon") || o.hasAttribute("data-swatch"));
-          const all2 = os2.filter((o) => !this.isSep(o)).map((o) => o.label || o.text), key4 = (icons ? "" : "") + all2.join("");
-          if (this.sizer && key4 !== this.sizedFor) {
-            this.sizedFor = key4;
+          const all2 = os2.filter((o) => !this.isSep(o)).map((o) => o.label || o.text), key5 = (icons ? "" : "") + all2.join("");
+          if (this.sizer && key5 !== this.sizedFor) {
+            this.sizedFor = key5;
             this.sizer.replaceChildren(...all2.map((t) => {
               const e = document.createElement("span");
               e.textContent = t;
@@ -246297,10 +246932,10 @@ installStrokeFontExt(NEWSTROKE_EXT);
         return r;
       }
       /** Scrolls the row into the visible part of the list: clear of the arrow strips of a list cut on a Mac (menufit.ts). */
-      scrollRow(box3, row3) {
-        const pad2 = menuArrowPad2(box3);
-        if (row3.offsetTop - pad2 < box3.scrollTop) box3.scrollTop = Math.max(0, row3.offsetTop - pad2);
-        else if (row3.offsetTop + row3.offsetHeight + pad2 > box3.scrollTop + box3.clientHeight) box3.scrollTop = row3.offsetTop + row3.offsetHeight + pad2 - box3.clientHeight;
+      scrollRow(box4, row3) {
+        const pad2 = menuArrowPad2(box4);
+        if (row3.offsetTop - pad2 < box4.scrollTop) box4.scrollTop = Math.max(0, row3.offsetTop - pad2);
+        else if (row3.offsetTop + row3.offsetHeight + pad2 > box4.scrollTop + box4.clientHeight) box4.scrollTop = row3.offsetTop + row3.offsetHeight + pad2 - box4.clientHeight;
       }
       // ------------------------------------------------------------ the popup list
       open() {
@@ -246564,7 +247199,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
   }
   defineKSelect2();
   var HALF_GRID = 0.635;
-  var halfGrid = (v) => r47(Math.round(v / HALF_GRID) * HALF_GRID);
+  var halfGrid = (v) => r48(Math.round(v / HALF_GRID) * HALF_GRID);
   function itemsBox3(items) {
     let b = null;
     for (const it of items) {
@@ -246620,7 +247255,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
   }
   function mapPoint(op, C3, p) {
     const [dx, dy] = SCREEN_OP[op](p[0] - C3[0], p[1] - C3[1]);
-    return [r47(C3[0] + dx), r47(C3[1] + dy)];
+    return [r48(C3[0] + dx), r48(C3[1] + dy)];
   }
   function setFlagRot(node2, rot22, cw = false) {
     rot22 = (rot22 % 360 + 360) % 360;
@@ -246630,8 +247265,8 @@ installStrokeFontExt(NEWSTROKE_EXT);
     else a.push(rot22);
     rotateLabelFields("netclass_flag", node2, cw, (_k, n3) => placeFlagFields(n3));
   }
-  function sideOfEdge(p, box3) {
-    const d = [["left", Math.abs(p[0] - box3[0])], ["right", Math.abs(p[0] - box3[2])], ["top", Math.abs(p[1] - box3[1])], ["bottom", Math.abs(p[1] - box3[3])]];
+  function sideOfEdge(p, box4) {
+    const d = [["left", Math.abs(p[0] - box4[0])], ["right", Math.abs(p[0] - box4[2])], ["top", Math.abs(p[1] - box4[1])], ["bottom", Math.abs(p[1] - box4[3])]];
     d.sort((a, b) => a[1] - b[1]);
     return d[0][0];
   }
@@ -246647,7 +247282,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
     const mapPts = (n3) => setPts2(n3, ptsOf4(n3).map((p) => mapPoint(op, C3, p)));
     const moveTo = (p0) => {
       const p1 = mapPoint(op, C3, p0);
-      shiftNode(kind, node2, r47(p1[0] - p0[0]), r47(p1[1] - p0[1]));
+      shiftNode(kind, node2, r48(p1[0] - p0[0]), r48(p1[1] - p0[1]));
     };
     switch (kind) {
       case "symbol": {
@@ -246695,7 +247330,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
       case "image": {
         mapAt(node2);
         if (rot22) {
-          const r = kid13(node2, "rotate"), a = (((r ? num25(r[1], 0) : 0) + (op === "ccw" ? 90 : 270)) % 360 + 360) % 360, v = r47(a);
+          const r = kid13(node2, "rotate"), a = (((r ? num25(r[1], 0) : 0) + (op === "ccw" ? 90 : 270)) % 360 + 360) % 360, v = r48(a);
           if (!v) {
             if (r) node2.splice(node2.indexOf(r), 1);
           } else if (r) r[1] = v;
@@ -246711,8 +247346,8 @@ installStrokeFontExt(NEWSTROKE_EXT);
         const s2 = kid13(node2, "size");
         if (s2) {
           const [dx, dy] = SCREEN_OP[op](num25(s2[1]), num25(s2[2]));
-          s2[1] = r47(dx);
-          s2[2] = r47(dy);
+          s2[1] = r48(dx);
+          s2[2] = r48(dy);
         }
         return true;
       }
@@ -246756,11 +247391,11 @@ installStrokeFontExt(NEWSTROKE_EXT);
         c[1] = p[0];
         c[2] = p[1];
         const ra = kid13(node2, "rotation_angle"), phi = ra ? num25(ra[1]) : 0;
-        const set2 = (key4, v) => {
-          const k = kid13(node2, key4);
-          v = r47(v);
+        const set2 = (key5, v) => {
+          const k = kid13(node2, key5);
+          v = r48(v);
           if (k) k[1] = v;
-          else node2.push([key4, v]);
+          else node2.push([key5, v]);
         };
         if (rot22) set2("rotation_angle", phi + (op === "ccw" ? -90 : 90));
         else {
@@ -246779,8 +247414,8 @@ installStrokeFontExt(NEWSTROKE_EXT);
         return true;
       }
       case "arc": {
-        for (const key4 of ["start", "mid", "end"]) {
-          const k = kid13(node2, key4);
+        for (const key5 of ["start", "mid", "end"]) {
+          const k = kid13(node2, key5);
           if (k) {
             const p = mapPoint(op, C3, [num25(k[1]), num25(k[2])]);
             k[1] = p[0];
@@ -246795,8 +247430,8 @@ installStrokeFontExt(NEWSTROKE_EXT);
         const [x0, y0, x1, y1] = corners2(mapPoint(op, C3, [x, y]), mapPoint(op, C3, [x + num25(s2[1]), y + num25(s2[2])]));
         const vertical = a === 90 || a === 270;
         setAt3(node2, x0, y0, rot22 ? vertical ? 0 : 90 : a);
-        s2[1] = r47(x1 - x0);
-        s2[2] = r47(y1 - y0);
+        s2[1] = r48(x1 - x0);
+        s2[2] = r48(y1 - y0);
         if (!rot22 && (op === "y" && !vertical || op === "x" && vertical)) {
           const ef = kid13(node2, "effects"), j = ef && kid13(ef, "justify");
           if (j) {
@@ -246820,13 +247455,13 @@ installStrokeFontExt(NEWSTROKE_EXT);
           a[2] = q0[1];
           if (a.length >= 4) a[3] = na;
           else a.push(na);
-          sz[1] = r47(q1[0] - q0[0]);
-          sz[2] = r47(q1[1] - q0[1]);
+          sz[1] = r48(q1[0] - q0[0]);
+          sz[2] = r48(q1[1] - q0[1]);
         }
         K23.tableModel.normalizeTable(node2, false);
         const now = tableRawCentre(node2);
         const to = lone ? C3 : mapPoint(op, C3, before), from = lone ? [halfGrid(now[0]), halfGrid(now[1])] : now;
-        const dx = r47(to[0] - from[0]), dy = r47(to[1] - from[1]);
+        const dx = r48(to[0] - from[0]), dy = r48(to[1] - from[1]);
         if (dx || dy) K23.shiftTable(node2, dx, dy);
         return true;
       }
@@ -246835,8 +247470,8 @@ installStrokeFontExt(NEWSTROKE_EXT);
         if (!s2) return false;
         const [x0, y0, x1, y1] = corners2(mapPoint(op, C3, [x, y]), mapPoint(op, C3, [x + num25(s2[1]), y + num25(s2[2])]));
         setAt3(node2, x0, y0);
-        s2[1] = r47(x1 - x0);
-        s2[2] = r47(y1 - y0);
+        s2[1] = r48(x1 - x0);
+        s2[2] = r48(y1 - y0);
         for (const pin of kids9(node2, "pin")) {
           const pp2 = mapPoint(op, C3, atOf3(pin).slice(0, 2)), [prot, just] = PIN_SIDE[sideOfEdge(pp2, [x0, y0, x1, y1])];
           setAt3(pin, pp2[0], pp2[1], prot);
@@ -246849,7 +247484,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
         }
         const auto = kid13(node2, "fields_autoplaced") && str20(kid13(node2, "fields_autoplaced")[1]) !== "no";
         if (rot22 && auto) autoplaceSheetFields(node2);
-        else for (const pr of kids9(node2, "property")) shiftAt(pr, r47(x0 - x), r47(y0 - y));
+        else for (const pr of kids9(node2, "property")) shiftAt(pr, r48(x0 - x), r48(y0 - y));
         return true;
       }
       default:
@@ -246863,8 +247498,9 @@ installStrokeFontExt(NEWSTROKE_EXT);
       return;
     }
     if (item.kind !== "symbol" || !apPrefs().enable || !autoplaceAlgo({ node: n3 })) return;
+    const opts2 = { ...autoplaceAlgo({ node: n3, id: item.id }), compactPower: S8.carry?.node === n3 };
     try {
-      const a = autoplaceNode(doc2, Object.assign({}, item, { node: n3 }), autoplaceAlgo({ node: n3, id: item.id }));
+      const a = autoplaceNode(doc2, Object.assign({}, item, { node: n3 }), opts2);
       if (a) {
         n3.length = 0;
         n3.push(...a);
@@ -246886,7 +247522,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
       const p = pins2[pin] && atOf3(pins2[pin]);
       if (!p || moved.has(nc.id) || same(atOf3(nc.node), p)) continue;
       const n3 = deep(nc.node);
-      setAt3(n3, r47(p[0]), r47(p[1]));
+      setAt3(n3, r48(p[0]), r48(p[1]));
       out2.push(modChange(doc2, nc, n3));
       moved.add(nc.id);
     }
@@ -247065,7 +247701,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
       let ok2 = true;
       for (let k = 0; k < turns && ok2; k++) ok2 = transformNode(it.kind, n3, "ccw", C3, items.length === 1) !== false;
       if (!ok2) continue;
-      shiftNode(it.kind, n3, r47(dx || 0), r47(dy || 0));
+      shiftNode(it.kind, n3, r48(dx || 0), r48(dy || 0));
       for (const p of connPoints2(doc2, it)) touched.push(p);
       for (const p of connPoints2(doc2, { kind: it.kind, node: n3, id: it.id })) touched.push(p);
       out2.push(modChange(doc2, it, n3));
@@ -247145,8 +247781,8 @@ installStrokeFontExt(NEWSTROKE_EXT);
         const af = kid13(f5, "at"), ag = kid13(g2, "at");
         if (af && ag) {
           const ra = [num25(af[1]) - pa[0], num25(af[2]) - pa[1], num25(af[3], 0)], rb = [num25(ag[1]) - pb[0], num25(ag[2]) - pb[1], num25(ag[3], 0)];
-          replaceKid2(f5, ["at", r47(pa[0] + rb[0]), r47(pa[1] + rb[1]), rb[2]]);
-          replaceKid2(g2, ["at", r47(pb[0] + ra[0]), r47(pb[1] + ra[1]), ra[2]]);
+          replaceKid2(f5, ["at", r48(pa[0] + rb[0]), r48(pa[1] + rb[1]), rb[2]]);
+          replaceKid2(g2, ["at", r48(pb[0] + ra[0]), r48(pb[1] + ra[1]), ra[2]]);
         }
         const ja = justifyOf(f5), jb = justifyOf(g2);
         setJustify(f5, jb);
@@ -247162,8 +247798,8 @@ installStrokeFontExt(NEWSTROKE_EXT);
     for (let i = 0; i < items.length - 1; i++) {
       const A = nodes[i], B = nodes[i + 1], ka = items[i].kind, kb = items[i + 1].kind;
       const pa = itemPosition(ka, A), pb = itemPosition(kb, B);
-      shiftNode(ka, A, r47(pb[0] - pa[0]), r47(pb[1] - pa[1]));
-      shiftNode(kb, B, r47(pa[0] - pb[0]), r47(pa[1] - pb[1]));
+      shiftNode(ka, A, r48(pb[0] - pa[0]), r48(pb[1] - pa[1]));
+      shiftNode(kb, B, r48(pa[0] - pb[0]), r48(pa[1] - pb[1]));
       if (ka !== kb && !(FLAG_KINDS.has(ka) && FLAG_KINDS.has(kb))) continue;
       if (LABEL_KINDS2.has(ka)) {
         const ra = atOf3(A)[2] || 0, rb = atOf3(B)[2] || 0, va = vJustify(A), vb = vJustify(B);
@@ -247226,8 +247862,8 @@ installStrokeFontExt(NEWSTROKE_EXT);
   }
   function alignToGridChanges(ctx, items) {
     const doc2 = ctx.doc, t = editTxn(doc2, ctx.IU || 1e4), touched = [], keep = /* @__PURE__ */ new Set();
-    const snap2 = (p) => ctx.snap([p[0], p[1]]).map(r47), sel = new Set(items.map((it) => it.id));
-    const cur2 = (it) => doc2.items.get(it.id), off = (p, q6) => [r47(q6[0] - p[0]), r47(q6[1] - p[1])], nz = (d) => !!(d[0] || d[1]);
+    const snap2 = (p) => ctx.snap([p[0], p[1]]).map(r48), sel = new Set(items.map((it) => it.id));
+    const cur2 = (it) => doc2.items.get(it.id), off = (p, q6) => [r48(q6[0] - p[0]), r48(q6[1] - p[1])], nz = (d) => !!(d[0] || d[1]);
     const flagged = /* @__PURE__ */ new Set();
     const collect2 = (it, pts2) => {
       const g2 = { ends: /* @__PURE__ */ new Map(), riders: /* @__PURE__ */ new Map(), stubs: [] };
@@ -247260,7 +247896,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
     const apply4 = (g2, d) => {
       for (const { item, idx } of g2.ends.values()) {
         const c = cur2(item), n3 = deep(c.node), q6 = ptsOf4(n3).map((v) => v.slice());
-        for (const i of idx) q6[i] = [r47(q6[i][0] + d[0]), r47(q6[i][1] + d[1])];
+        for (const i of idx) q6[i] = [r48(q6[i][0] + d[0]), r48(q6[i][1] + d[1])];
         touched.push(...ptsOf4(c.node), ...q6);
         setPts2(n3, q6);
         t.modify(c, n3);
@@ -247268,11 +247904,11 @@ installStrokeFontExt(NEWSTROKE_EXT);
       for (const it of g2.riders.values()) {
         const c = cur2(it), n3 = deep(c.node), a = atOf3(n3);
         shiftNode(c.kind, n3, d[0], d[1]);
-        touched.push([a[0], a[1]], [r47(a[0] + d[0]), r47(a[1] + d[1])]);
+        touched.push([a[0], a[1]], [r48(a[0] + d[0]), r48(a[1] + d[1])]);
         t.modify(c, n3);
       }
       for (const a of g2.stubs) {
-        const to = [r47(a.p[0] + d[0]), r47(a.p[1] + d[1])];
+        const to = [r48(a.p[0] + d[0]), r48(a.p[1] + d[1])];
         if (a.stub.split) {
           const m = cur2(a.stub.split), mp = ptsOf4(m.node);
           if (mp.length === 2 && !same(mp[0], a.p) && !same(mp[1], a.p)) {
@@ -247288,11 +247924,11 @@ installStrokeFontExt(NEWSTROKE_EXT);
         touched.push(a.p, to);
       }
     };
-    const sheetPinPos = /* @__PURE__ */ new Set(), key4 = (p) => r47(p[0]) + "," + r47(p[1]), pinWires = /* @__PURE__ */ new Map(), lineEnds0 = /* @__PURE__ */ new Map();
+    const sheetPinPos = /* @__PURE__ */ new Set(), key5 = (p) => r48(p[0]) + "," + r48(p[1]), pinWires = /* @__PURE__ */ new Map(), lineEnds0 = /* @__PURE__ */ new Map();
     for (const it of doc2.items.values()) if (LINE_KINDS.has(it.kind) && ptsOf4(it.node).length === 2) lineEnds0.set(it.id, ptsOf4(it.node).map((v) => v.slice()));
-    for (const it of items) if (it.kind === "sheet") for (const pin of kids9(it.node, "pin")) sheetPinPos.add(key4(atOf3(pin)));
+    for (const it of items) if (it.kind === "sheet") for (const pin of kids9(it.node, "pin")) sheetPinPos.add(key5(atOf3(pin)));
     for (const it of items) if (LINE_KINDS.has(it.kind) && ptsOf4(it.node).length === 2) ptsOf4(it.node).forEach((p, i) => {
-      if (sheetPinPos.has(key4(p)) && !pinWires.has(key4(p))) pinWires.set(key4(p), { item: it, index: i });
+      if (sheetPinPos.has(key5(p)) && !pinWires.has(key5(p))) pinWires.set(key5(p), { item: it, index: i });
     });
     try {
       for (const it0 of items) {
@@ -247322,8 +247958,8 @@ installStrokeFontExt(NEWSTROKE_EXT);
           const tlD = off([x, y], tl);
           if (nz(tlD) || nz(off([x + num25(s2[1]), y + num25(s2[2])], br))) {
             setAt3(n3, tl[0], tl[1]);
-            s2[1] = r47(br[0] - tl[0]);
-            s2[2] = r47(br[1] - tl[1]);
+            s2[1] = r48(br[0] - tl[0]);
+            s2[2] = r48(br[1] - tl[1]);
             for (const pr of kids9(n3, "property")) shiftAt(pr, tlD[0], tlD[1]);
             for (const pin of kids9(n3, "pin")) shiftAt(pin, tlD[0], tlD[1]);
           }
@@ -247331,7 +247967,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
           kids9(n3, "pin").forEach((pin, i) => {
             const orig = pins0[i], [px, py] = atOf3(pin), g2 = grabs[i];
             let target2;
-            const pw = pinWires.get(key4(orig));
+            const pw = pinWires.get(key5(orig));
             if (pw) target2 = ptsOf4(cur2(pw.item).node)[pw.index].slice();
             else {
               let canDrag = true;
@@ -247339,7 +247975,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
                 const o = lineEnds0.get(item.id);
                 if (!o) continue;
                 const other = idx.has(0) ? o[1] : o[0];
-                if (!sheetPinPos.has(key4(other))) {
+                if (!sheetPinPos.has(key5(other))) {
                   canDrag = false;
                   break;
                 }
@@ -247355,10 +247991,10 @@ installStrokeFontExt(NEWSTROKE_EXT);
             const rot0 = atOf3(pin)[2] || 0, mine = rot0 === 180 ? "left" : rot0 === 0 ? "right" : rot0 === 90 ? "top" : "bottom";
             let best = sides.find((sd) => sd[0] === mine);
             for (const sd of sides) if (sd[1] < best[1] - 1e-6) best = sd;
-            setAt3(pin, r47(best[2][0]), r47(best[2][1]), PIN_SIDE[best[0]][0]);
+            setAt3(pin, r48(best[2][0]), r48(best[2][1]), PIN_SIDE[best[0]][0]);
             if (best[0] !== mine) setSheetPinJustify(pin, PIN_SIDE[best[0]][1]);
             const total2 = off(orig, target2);
-            touched.push(orig, [r47(best[2][0]), r47(best[2][1])]);
+            touched.push(orig, [r48(best[2][0]), r48(best[2][1])]);
             if (nz(total2)) apply4(g2, total2);
           });
           if (JSON.stringify(n3) !== JSON.stringify(c.node)) t.modify(cur2(it0), n3);
@@ -247368,7 +248004,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
           const g2 = collect2(c, conns), shifts = /* @__PURE__ */ new Map();
           let most = [0, 0], max = 0;
           for (const p of conns) {
-            const d = off(p, snap2(p)), k = key4(d), cnt = (shifts.get(k) || 0) + 1;
+            const d = off(p, snap2(p)), k = key5(d), cnt = (shifts.get(k) || 0) + 1;
             shifts.set(k, cnt);
             if (cnt > max) {
               most = d;
@@ -247379,7 +248015,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
           const n3 = deep(c.node);
           shiftNode(c.kind, n3, most[0], most[1]);
           t.modify(c, n3);
-          for (const p of conns) touched.push(p, [r47(p[0] + most[0]), r47(p[1] + most[1])]);
+          for (const p of conns) touched.push(p, [r48(p[0] + most[0]), r48(p[1] + most[1])]);
           apply4(g2, most);
         }
       }
@@ -247423,19 +248059,19 @@ installStrokeFontExt(NEWSTROKE_EXT);
     if (boxed.length < 2) return [];
     const edge = (b) => which === "top" ? b[1] : which === "bottom" ? b[3] : which === "left" ? b[0] : which === "right" ? b[2] : which === "centerX" ? (b[0] + b[2]) / 2 : (b[1] + b[3]) / 2;
     const desc = which === "bottom" || which === "right", order = (x, y) => desc ? edge(y.b) - edge(x.b) : edge(x.b) - edge(y.b);
-    const locked2 = boxed.filter((x) => isLockedNode(x.it.node)).sort(order), free = boxed.filter((x) => !isLockedNode(x.it.node)).sort(order);
+    const locked3 = boxed.filter((x) => isLockedNode(x.it.node)).sort(order), free = boxed.filter((x) => !isLockedNode(x.it.node)).sort(order);
     if (!free.length) return [];
-    const c = cursorOf(ctx), pool = locked2.length ? locked2 : free, hit5 = c && pool.find((x) => c[0] >= x.b[0] && c[0] <= x.b[2] && c[1] >= x.b[1] && c[1] <= x.b[3]);
+    const c = cursorOf(ctx), pool = locked3.length ? locked3 : free, hit5 = c && pool.find((x) => c[0] >= x.b[0] && c[0] <= x.b[2] && c[1] >= x.b[1] && c[1] <= x.b[3]);
     const target2 = edge((hit5 || pool[0]).b), horiz = which === "left" || which === "right" || which === "centerX";
     const out2 = [], touched = [], keep = /* @__PURE__ */ new Set();
     for (const { it, b } of free) {
       if (!DRAG_KINDS.has(it.kind)) continue;
-      let d = r47(target2 - edge(b));
+      let d = r48(target2 - edge(b));
       if (!d) continue;
       if (GRID_CONNECTABLE.has(it.kind)) {
         const a = anchorOf2(it.kind, it.node), want2 = [a[0] + (horiz ? d : 0), a[1] + (horiz ? 0 : d)], q6 = ctx.snap(want2);
-        d = r47(horiz ? q6[0] - a[0] : q6[1] - a[1]);
-        const dOther = r47(horiz ? q6[1] - a[1] : q6[0] - a[0]);
+        d = r48(horiz ? q6[0] - a[0] : q6[1] - a[1]);
+        const dOther = r48(horiz ? q6[1] - a[1] : q6[0] - a[0]);
         if (!d && !dOther) continue;
         const n22 = deep(it.node);
         shiftNode(it.kind, n22, horiz ? d : dOther, horiz ? dOther : d);
@@ -247469,19 +248105,19 @@ installStrokeFontExt(NEWSTROKE_EXT);
     const page = doc2.page, ds = doc2.drawingSheet, su = ds && ds.setup || { left: 10, right: 10, top: 10, bottom: 10 };
     return page ? [su.left, su.top, page[0] - su.right, page[1] - su.bottom] : null;
   }
-  function offsetChanges(ctx, items, offs, grid2) {
+  function offsetChanges(ctx, items, offs, grid3) {
     const doc2 = ctx.doc, out2 = [], touched = [], keep = /* @__PURE__ */ new Set();
     for (const it of items) {
       const o = offs.get(it.id);
       if (!o || !DRAG_KINDS.has(it.kind) || isLockedNode(it.node)) continue;
-      let dx = r47(o[0]), dy = r47(o[1]);
-      if (grid2) {
-        dx = r47(Math.round(dx / grid2) * grid2);
-        dy = r47(Math.round(dy / grid2) * grid2);
+      let dx = r48(o[0]), dy = r48(o[1]);
+      if (grid3) {
+        dx = r48(Math.round(dx / grid3) * grid3);
+        dy = r48(Math.round(dy / grid3) * grid3);
       } else if (GRID_CONNECTABLE.has(it.kind)) {
         const a = anchorOf2(it.kind, it.node), q6 = ctx.snap([a[0] + dx, a[1] + dy]);
-        dx = r47(q6[0] - a[0]);
-        dy = r47(q6[1] - a[1]);
+        dx = r48(q6[0] - a[0]);
+        dy = r48(q6[1] - a[1]);
       }
       if (!dx && !dy) continue;
       const n3 = deep(it.node);
@@ -247538,7 +248174,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
     const dx = b[0] - a[0], dy = b[1] - a[1], l2 = dx * dx + dy * dy;
     let t = l2 ? ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2 : 0;
     t = Math.max(0, Math.min(1, t));
-    return [r47(a[0] + t * dx), r47(a[1] + t * dy)];
+    return [r48(a[0] + t * dx), r48(a[1] + t * dy)];
   }
   function breakWire(ctx, mode2) {
     if (!editable(ctx)) return false;
@@ -247553,7 +248189,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
     const doc2 = ctx.doc, label = mode2 === "slice" ? "Slice Wire" : "Break Wire";
     const atFor = (it) => {
       const q6 = ptsOf4(it.node);
-      return lines.length === 1 ? snapCursor(ctx) : [r47((q6[0][0] + q6[1][0]) / 2), r47((q6[0][1] + q6[1][1]) / 2)];
+      return lines.length === 1 ? snapCursor(ctx) : [r48((q6[0][0] + q6[1][0]) / 2), r48((q6[0][1] + q6[1][1]) / 2)];
     };
     if (!canFollow(ctx)) {
       const changes = [], cuts2 = [];
@@ -247602,7 +248238,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
   function splitLocal(doc2, brk, item, at24, force) {
     const pts2 = ptsOf4(item.node);
     if (pts2.length !== 2) return null;
-    const q6 = force ? [r47(at24[0]), r47(at24[1])] : closestOnSeg(at24, pts2[0], pts2[1]);
+    const q6 = force ? [r48(at24[0]), r48(at24[1])] : closestOnSeg(at24, pts2[0], pts2[1]);
     if (!force && (same(q6, pts2[0]) || same(q6, pts2[1]))) return null;
     if (!brk.orig.has(item.id) && !brk.local.has(item.id)) brk.orig.set(item.id, deep(item.node));
     const tailNode = deep(item.node);
@@ -247696,7 +248332,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
       for (const c of changes) K23.applyChange(doc2, c, ctx.IU || 1e4);
       const seen = /* @__PURE__ */ new Set();
       for (const p of touched) {
-        const k = r47(p[0]) + "," + r47(p[1]);
+        const k = r48(p[0]) + "," + r48(p[1]);
         if (seen.has(k)) continue;
         seen.add(k);
         if (!junctionAt(doc2, p[0], p[1]) && (needsJunction(doc2, p[0], p[1], "wire") || needsJunction(doc2, p[0], p[1], "bus"))) {
@@ -247758,7 +248394,7 @@ installStrokeFontExt(NEWSTROKE_EXT);
     const dropped = [], edited = /* @__PURE__ */ new Map(), merged = /* @__PURE__ */ new Map(), seen = /* @__PURE__ */ new Set();
     try {
       for (const { p, kind } of pts2) {
-        const key4 = r47(p[0]) + "," + r47(p[1]);
+        const key5 = r48(p[0]) + "," + r48(p[1]);
         const j = junctionAt(doc2, p[0], p[1]), own = list.some((it) => it.kind === "junction" && same(atOf3(it.node), p));
         if (!j && !own) continue;
         if (j) {
@@ -247768,8 +248404,8 @@ installStrokeFontExt(NEWSTROKE_EXT);
           doc2.items.delete(j.id);
           dropped.push(j);
         }
-        if (seen.has(key4)) continue;
-        seen.add(key4);
+        if (seen.has(key5)) continue;
+        seen.add(key5);
         for (const m of junctionMerges(doc2, p)) {
           const it = doc2.items.get(m.id);
           if (!it) continue;
@@ -248053,10 +248689,10 @@ Link '${target2}' to this file?`)) return null;
   }
   function sheetPinPoint(ctx, edge, p) {
     const g2 = ctx.snap([p[0], p[1]]), clamp4 = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
-    if (edge.side === "left") return [r47(edge.x), r47(clamp4(g2[1], edge.y, edge.y + edge.h))];
-    if (edge.side === "right") return [r47(edge.x + edge.w), r47(clamp4(g2[1], edge.y, edge.y + edge.h))];
-    if (edge.side === "top") return [r47(clamp4(g2[0], edge.x, edge.x + edge.w)), r47(edge.y)];
-    return [r47(clamp4(g2[0], edge.x, edge.x + edge.w)), r47(edge.y + edge.h)];
+    if (edge.side === "left") return [r48(edge.x), r48(clamp4(g2[1], edge.y, edge.y + edge.h))];
+    if (edge.side === "right") return [r48(edge.x + edge.w), r48(clamp4(g2[1], edge.y, edge.y + edge.h))];
+    if (edge.side === "top") return [r48(clamp4(g2[0], edge.x, edge.x + edge.w)), r48(edge.y)];
+    return [r48(clamp4(g2[0], edge.x, edge.x + edge.w)), r48(edge.y + edge.h)];
   }
   function sheetAt(doc2, p, tol) {
     let best = null, area22 = Infinity;
@@ -248179,7 +248815,7 @@ Link '${target2}' to this file?`)) return null;
     const node2 = deep(orig), pin = kids9(node2, "pin")[index];
     if (!pin) return node2;
     const [rot22, just] = PIN_SIDE[side] || PIN_SIDE.left;
-    K23.setAt(pin, r47(p[0]), r47(p[1]), rot22);
+    K23.setAt(pin, r48(p[0]), r48(p[1]), rot22);
     let ef = kid13(pin, "effects");
     if (!ef) {
       ef = ["effects"];
@@ -248227,7 +248863,7 @@ Link '${target2}' to this file?`)) return null;
         if (q6.length !== 2) continue;
         const hit5 = q6.map((v) => Math.abs(v[0] - mv2.at0[0]) < 1e-4 && Math.abs(v[1] - mv2.at0[1]) < 1e-4);
         if (!hit5[0] && !hit5[1]) continue;
-        const n3 = deep(it.node), np = q6.map((v, i) => hit5[i] ? [r47(place3.p[0]), r47(place3.p[1])] : v.slice());
+        const n3 = deep(it.node), np = q6.map((v, i) => hit5[i] ? [r48(place3.p[0]), r48(place3.p[1])] : v.slice());
         K23.setPts(n3, np);
         changes.push(modChange(ctx.doc, it, n3));
       }
@@ -248672,8 +249308,8 @@ ${body}
         set2 = /* @__PURE__ */ new Set();
         taken.set(s2.prefix, set2);
       }
-      const key4 = /\?$/.test(s2.ref) || refNumber2(s2.ref) < 0 ? null : s2.prefix + "\0" + s2.ref + "\0" + s2.lib;
-      const held3 = key4 ? pkg.get(key4) : void 0;
+      const key5 = /\?$/.test(s2.ref) || refNumber2(s2.ref) < 0 ? null : s2.prefix + "\0" + s2.ref + "\0" + s2.lib;
+      const held3 = key5 ? pkg.get(key5) : void 0;
       let n3;
       if (held3 && !held3.units.has(s2.unit)) {
         n3 = held3.n;
@@ -248681,7 +249317,7 @@ ${body}
       } else {
         n3 = 1;
         while (set2.has(n3)) n3++;
-        if (key4) pkg.set(key4, { n: n3, units: /* @__PURE__ */ new Set([s2.unit]) });
+        if (key5) pkg.set(key5, { n: n3, units: /* @__PURE__ */ new Set([s2.unit]) });
       }
       set2.add(n3);
       used.add(s2.prefix + n3);
@@ -248772,9 +249408,9 @@ ${body}
     for (const it of items) {
       const line3 = isNetLine(it.kind);
       for (const p of line3 ? ptsOf4(it.node) : connPoints2(doc2, it)) {
-        const key4 = r47(p[0]) + "," + r47(p[1]);
-        if (seen.has(key4)) continue;
-        seen.add(key4);
+        const key5 = r48(p[0]) + "," + r48(p[1]);
+        if (seen.has(key5)) continue;
+        seen.add(key5);
         if (junctionAt(doc2, p[0], p[1])) continue;
         const need = line3 ? needsJunction(doc2, p[0], p[1], it.kind) : needsJunction(doc2, p[0], p[1], "wire") || needsJunction(doc2, p[0], p[1], "bus");
         if (need) {
@@ -249190,7 +249826,7 @@ ${body}
       const top2 = conn || lead, child2 = top2[0] === "group" ? firstChild(top2) : null;
       ref = child2 ? itemPosition(child2[0], child2) : conn ? cp2 : lp;
     }
-    const dx = r47(at24[0] - ref[0]), dy = r47(at24[1] - ref[1]);
+    const dx = r48(at24[0] - ref[0]), dy = r48(at24[1] - ref[1]);
     for (const n3 of flat) shiftNode(n3[0], n3, dx, dy);
     const changes = [], items = [];
     for (const n3 of fresh2) {
@@ -249497,8 +250133,8 @@ was dropped because the destination already has the sheet or one of its subsheet
   }
   var NET_PICK = /* @__PURE__ */ new Set(["wire", "bus", "junction", "bus_entry", "label", "global_label", "hierarchical_label", "netclass_flag", "directive_label"]);
   function terminalsOf(doc2, it) {
-    const k = it.kind, n3 = it.node, at24 = () => atOf3(n3).slice(0, 2).map(r47);
-    if (isNetLine(k)) return ptsOf4(n3).map((p) => ({ p: p.map(r47), net: k }));
+    const k = it.kind, n3 = it.node, at24 = () => atOf3(n3).slice(0, 2).map(r48);
+    if (isNetLine(k)) return ptsOf4(n3).map((p) => ({ p: p.map(r48), net: k }));
     if (k === "junction" || k === "netclass_flag" || k === "directive_label") return [{ p: at24(), net: "any" }];
     if (k === "bus_entry") return connPoints2(doc2, it).map((p) => ({ p, net: "any" }));
     if (k === "label") return [{ p: at24(), net: "any", key: "local:" + str20(n3[1]) }];
@@ -249506,10 +250142,10 @@ was dropped because the destination already has the sheet or one of its subsheet
     if (k === "hierarchical_label") return [{ p: at24(), net: "any", key: "hier:" + str20(n3[1]) }];
     if (k === "symbol") {
       const libId = str20((kid13(n3, "lib_id") || [])[1]), value = kids9(n3, "property").find((p) => str20(p[1]) === "Value");
-      const key4 = isPowerSymbol(doc2, libId) && value && symbolPins(doc2, it).some((q6) => q6.type === "power_in") ? "global:" + str20(value[2]) : void 0;
-      return K23.pinPoints(doc2, it).map((q6) => ({ p: [r47(q6.x), r47(q6.y)], net: "wire", key: key4 }));
+      const key5 = isPowerSymbol(doc2, libId) && value && symbolPins(doc2, it).some((q6) => q6.type === "power_in") ? "global:" + str20(value[2]) : void 0;
+      return K23.pinPoints(doc2, it).map((q6) => ({ p: [r48(q6.x), r48(q6.y)], net: "wire", key: key5 }));
     }
-    if (k === "sheet") return kids9(n3, "pin").map((pin) => ({ p: atOf3(pin).slice(0, 2).map(r47), net: "any" }));
+    if (k === "sheet") return kids9(n3, "pin").map((pin) => ({ p: atOf3(pin).slice(0, 2).map(r48), net: "any" }));
     return [];
   }
   var conducts = (it) => isNetLine(it.kind) || it.kind === "junction" || it.kind === "bus_entry";
@@ -249567,9 +250203,9 @@ was dropped because the destination already has the sheet or one of its subsheet
       }
       const fresh2 = Array.from(keys).filter((k) => !keysDone.has(k));
       if (!fresh2.length) break;
-      for (const key4 of fresh2) {
-        keysDone.add(key4);
-        for (const [o, ts] of terms) for (const u of ts) if (u.key === key4 && !done2.has(u)) reach(o, u);
+      for (const key5 of fresh2) {
+        keysDone.add(key5);
+        for (const [o, ts] of terms) for (const u of ts) if (u.key === key5 && !done2.has(u)) reach(o, u);
       }
     }
     return { ids: set2, reached: reached2 };
@@ -249733,11 +250369,11 @@ was dropped because the destination already has the sheet or one of its subsheet
   function pinHelper(ctx, pins2, what, sheetRef) {
     const doc2 = ctx.doc, changes = [], ids = [];
     const ed = root8.CollabEditor;
-    let grid2 = ctx.gridPitch > 0 ? ctx.gridPitch : 1.27, gridY = ctx.gridPitchY && ctx.gridPitchY > 0 ? ctx.gridPitchY : grid2;
+    let grid3 = ctx.gridPitch > 0 ? ctx.gridPitch : 1.27, gridY = ctx.gridPitchY && ctx.gridPitchY > 0 ? ctx.gridPitchY : grid3;
     try {
       const g2 = ed && ed.gridForClassXY ? ed.gridForClassXY("wires") : ed && ed.gridForClass ? [ed.gridForClass("wires"), 0] : null;
       if (g2 && g2[0] > 0) {
-        grid2 = g2[0];
+        grid3 = g2[0];
         gridY = g2[1] > 0 ? g2[1] : g2[0];
       }
     } catch (e) {
@@ -249750,7 +250386,7 @@ was dropped because the destination already has the sheet or one of its subsheet
       if (what === "noconnect") node2 = noConnectNode(p);
       else if (what === "wire") {
         const d = SIDE_DIR[side] || [1, 0];
-        node2 = lineNode("wire", p, [r47(p[0] + d[0] * grid2), r47(p[1] + d[1] * gridY)]);
+        node2 = lineNode("wire", p, [r48(p[0] + d[0] * grid3), r48(p[1] + d[1] * gridY)]);
       } else {
         const alt = pinAltFunction(doc2, h3.item, h3.pin.number);
         let text7 = alt ? alt.name : shownName(h3.pin);
@@ -249794,7 +250430,7 @@ was dropped because the destination already has the sheet or one of its subsheet
       kind: "wire",
       orig: null,
       anchor0: p0,
-      grab: [r47(c[0] - p0[0]), r47(c[1] - p0[1])],
+      grab: [r48(c[0] - p0[0]), r48(c[1] - p0[1])],
       last: [0, 0],
       applied: [0, 0],
       moved: true,
@@ -250180,40 +250816,40 @@ was dropped because the destination already has the sheet or one of its subsheet
     if (BOXED.has(it.kind)) return !!it.bbox && contains2(inflate22(it.bbox, acc), p);
     return false;
   }
-  function candInBox(doc2, c, box3, contained) {
+  function candInBox(doc2, c, box4, contained) {
     const it = c.item;
     if (c.kind === "pin" || c.kind === "field") {
       const b2 = candBox(doc2, c);
-      return contained ? boxIn(box3, b2) : boxMeets(box3, b2);
+      return contained ? boxIn(box4, b2) : boxMeets(box4, b2);
     }
     if (it.kind === "symbol") {
       const b2 = bodyBox(doc2, it);
-      return contained ? boxIn(box3, b2) : boxMeets(box3, b2);
+      return contained ? boxIn(box4, b2) : boxMeets(box4, b2);
     }
     if (it.kind === "sheet") {
       const b2 = sheetBody(it);
-      return contained ? boxIn(box3, b2) : boxMeets(box3, b2);
+      return contained ? boxIn(box4, b2) : boxMeets(box4, b2);
     }
     if (isSchLine(it)) {
       const q6 = ptsOf4(it.node);
-      return contained ? contains2(box3, q6[0]) && contains2(box3, q6[1]) : segHitsBox2(q6[0], q6[1], box3);
+      return contained ? contains2(box4, q6[0]) && contains2(box4, q6[1]) : segHitsBox2(q6[0], q6[1], box4);
     }
     if (it.kind === "junction") {
       const b2 = candBox(doc2, c);
-      if (contained) return boxIn(box3, b2);
+      if (contained) return boxIn(box4, b2);
       const [x, y] = atOf3(it.node);
-      return boxDist(box3, x, y) <= junctionRadius(it);
+      return boxDist(box4, x, y) <= junctionRadius(it);
     }
     if (isShape(it)) {
       const b2 = it.bbox;
       if (!b2) return false;
-      if (contained) return boxIn(box3, b2);
-      if (!boxMeets(box3, b2)) return false;
-      if (boxIn(box3, b2)) return true;
+      if (contained) return boxIn(box4, b2);
+      if (!boxMeets(box4, b2)) return false;
+      if (boxIn(box4, b2)) return true;
       for (const g2 of it.geom || []) {
         if (g2.noStroke) continue;
         try {
-          if (K23.geomTouchesRect(g2, box3[0], box3[1], box3[2], box3[3])) return true;
+          if (K23.geomTouchesRect(g2, box4[0], box4[1], box4[2], box4[3])) return true;
         } catch (e) {
           return true;
         }
@@ -250222,10 +250858,10 @@ was dropped because the destination already has the sheet or one of its subsheet
     }
     if (it.kind === "bus_entry") {
       const [a, e] = busEntryEnds(it), b2 = [Math.min(a[0], e[0]), Math.min(a[1], e[1]), Math.max(a[0], e[0]), Math.max(a[1], e[1])];
-      return contained ? boxIn(box3, b2) : boxMeets(box3, b2);
+      return contained ? boxIn(box4, b2) : boxMeets(box4, b2);
     }
     const b = candBox(doc2, c);
-    return contained ? boxIn(box3, b) : boxMeets(box3, b);
+    return contained ? boxIn(box4, b) : boxMeets(box4, b);
   }
   var editor3 = () => root8.CollabEditor || {};
   function directiveOnlyArea(doc2, it) {
@@ -250382,16 +251018,16 @@ was dropped because the destination already has the sheet or one of its subsheet
     }
     return coll;
   }
-  function candOfKey(doc2, key4, hidden22) {
-    const pi2 = key4.indexOf("#pin:"), fi = key4.indexOf("@field:");
+  function candOfKey(doc2, key5, hidden22) {
+    const pi2 = key5.indexOf("#pin:"), fi = key5.indexOf("@field:");
     if (pi2 > 0) {
-      const it2 = doc2.items.get(key4.slice(0, pi2));
-      if (it2 && it2.kind === "sheet") return sheetPinCands(it2).find((c) => c.pin.number === key4.slice(pi2 + 5)) || null;
-      const pin = it2 ? symbolPins(doc2, it2).find((p) => p.number === key4.slice(pi2 + 5)) : null;
-      return it2 && pin ? { key: key4, kind: "pin", item: it2, pin } : null;
+      const it2 = doc2.items.get(key5.slice(0, pi2));
+      if (it2 && it2.kind === "sheet") return sheetPinCands(it2).find((c) => c.pin.number === key5.slice(pi2 + 5)) || null;
+      const pin = it2 ? symbolPins(doc2, it2).find((p) => p.number === key5.slice(pi2 + 5)) : null;
+      return it2 && pin ? { key: key5, kind: "pin", item: it2, pin } : null;
     }
     if (fi > 0) {
-      const it2 = doc2.items.get(key4.slice(0, fi));
+      const it2 = doc2.items.get(key5.slice(0, fi));
       if (!it2) return null;
       let boxes = [];
       try {
@@ -250399,11 +251035,11 @@ was dropped because the destination already has the sheet or one of its subsheet
       } catch (e) {
         boxes = [];
       }
-      const f5 = boxes.find((q6) => q6.name === key4.slice(fi + 7));
-      return f5 ? { key: key4, kind: "field", item: it2, field: f5.name, quad: f5.pts } : null;
+      const f5 = boxes.find((q6) => q6.name === key5.slice(fi + 7));
+      return f5 ? { key: key5, kind: "field", item: it2, field: f5.name, quad: f5.pts } : null;
     }
-    const it = doc2.items.get(key4);
-    return it ? { key: key4, kind: "item", item: it } : null;
+    const it = doc2.items.get(key5);
+    return it ? { key: key5, kind: "item", item: it } : null;
   }
   function polyArea5(poly) {
     let a = 0;
@@ -250468,11 +251104,11 @@ was dropped because the destination already has the sheet or one of its subsheet
     return pathInPoly(poly, boxPath(candBox(doc2, c)), true, contained);
   }
   function areaCandidates(ctx, area22) {
-    const doc2 = ctx.doc, ed = editor3(), contained = area22.contained, box3 = area22.box || null, poly = area22.poly || null;
+    const doc2 = ctx.doc, ed = editor3(), contained = area22.contained, box4 = area22.box || null, poly = area22.poly || null;
     const hidden22 = ed.hiddenLayers || null, showHidden = !!(ed.renderOpts && ed.renderOpts.showHiddenPins);
-    const hit5 = (c, cont) => box3 ? candInBox(doc2, c, box3, cont) : candInPoly(doc2, c, poly, cont);
-    const boxContained = (b) => box3 ? boxIn(box3, b) : pathInPoly(poly, boxPath(b), true, true);
-    const inside4 = (p) => box3 ? contains2(box3, p) : pointInPts(p, poly);
+    const hit5 = (c, cont) => box4 ? candInBox(doc2, c, box4, cont) : candInPoly(doc2, c, poly, cont);
+    const boxContained = (b) => box4 ? boxIn(box4, b) : pathInPoly(poly, boxPath(b), true, true);
+    const inside4 = (p) => box4 ? contains2(box4, p) : pointInPts(p, poly);
     const allows = (kind, it) => !(ed.schCandRejects ? ed.schCandRejects(kind, it) : kind === "item" && ed.pickAllowed && !ed.pickAllowed(it) ? "-" : null);
     const groupItems = /* @__PURE__ */ new Set(), viaGroup = /* @__PURE__ */ new Set();
     for (const g2 of doc2.items.values()) {
@@ -250605,10 +251241,10 @@ was dropped because the destination already has the sheet or one of its subsheet
     }
     finish(ctx, pk2, cands[0].key);
   }
-  function finish(ctx, pk2, key4) {
+  function finish(ctx, pk2, key5) {
     ST.memberPick = null;
     ctx.setTool("select");
-    pk2.done(key4);
+    pk2.done(key5);
   }
   function drawMemberPrompt(c, px) {
     const pk2 = ST.memberPick, at24 = S8.cursor;
@@ -250680,7 +251316,7 @@ was dropped because the destination already has the sheet or one of its subsheet
     const last4 = pts2[pts2.length - 1], v = [end[0] - last4[0], end[1] - last4[1]];
     if (pts2.length < 2) {
       const s2 = snap45(v);
-      return [last4, [r47(last4[0] + s2[0]), r47(last4[1] + s2[1])]];
+      return [last4, [r48(last4[0] + s2[0]), r48(last4[1] + s2[1])]];
     }
     const prev = pts2[pts2.length - 2], lineA = deg(v), prevA = deg(snap45([last4[0] - prev[0], last4[1] - prev[1]]));
     const vertical = Math.abs(v[1]) > Math.abs(v[0]), horizontal = Math.abs(v[1]) < Math.abs(v[0]);
@@ -250695,7 +251331,7 @@ was dropped because the destination already has the sheet or one of its subsheet
       if (vertical) mid2 = [end[0], v[1] > 0 ? last4[1] + Math.abs(v[0]) : last4[1] - Math.abs(v[0])];
       else if (horizontal) mid2 = [v[0] > 0 ? last4[0] + Math.abs(v[1]) : last4[0] - Math.abs(v[1]), end[1]];
     }
-    return [last4, [r47(mid2[0]), r47(mid2[1])], end];
+    return [last4, [r48(mid2[0]), r48(mid2[1])], end];
   }
   function ruleAreaLeader(pts2, end) {
     if (!pts2.length) return { leader: [], loop: [] };
@@ -250842,7 +251478,7 @@ was dropped because the destination already has the sheet or one of its subsheet
       }
       case "bezier": {
         const n3 = pts2.length, e = n3 > 2 ? pts2[2] : cur2;
-        const c = n3 === 1 ? [p0, cur2, cur2, cur2] : n3 === 2 ? [p0, pts2[1], cur2, cur2] : [p0, pts2[1], [r47(2 * e[0] - cur2[0]), r47(2 * e[1] - cur2[1])], e];
+        const c = n3 === 1 ? [p0, cur2, cur2, cur2] : n3 === 2 ? [p0, pts2[1], cur2, cur2] : [p0, pts2[1], [r48(2 * e[0] - cur2[0]), r48(2 * e[1] - cur2[1])], e];
         return bezierNode(c[0], c[1], c[2], c[3]);
       }
       case "table":
@@ -250887,7 +251523,7 @@ was dropped because the destination already has the sheet or one of its subsheet
       label = "Draw Rule Area";
     } else if (d.shape === "bezier") {
       if (pts2.length === 4) {
-        const e = pts2[2], c2 = [r47(2 * e[0] - pts2[3][0]), r47(2 * e[1] - pts2[3][1])];
+        const e = pts2[2], c2 = [r48(2 * e[0] - pts2[3][0]), r48(2 * e[1] - pts2[3][1])];
         node2 = bezierNode(pts2[0], pts2[1], c2, e);
       }
     } else if (d.shape === "table") {
@@ -250915,7 +251551,7 @@ was dropped because the destination already has the sheet or one of its subsheet
         const pre = S8.sheetPreset;
         S8.sheetPreset = null;
         const sn = pre ? sheetNode(pts2[0], pts2[1], pre.name, pre.file) : sheetNode(pts2[0], pts2[1], "Untitled Sheet", "untitled" + SHEET_EXT);
-        if (pre && pre.fields) for (const [name, value] of pre.fields) sn.push(fieldNode2(name, value, ["at", r47(Math.min(pts2[0][0], pts2[1][0])), r47(Math.min(pts2[0][1], pts2[1][1])), 0], { hidden: true, effects: ["effects", fontNode(1.27)] }));
+        if (pre && pre.fields) for (const [name, value] of pre.fields) sn.push(fieldNode2(name, value, ["at", r48(Math.min(pts2[0][0], pts2[1][0])), r48(Math.min(pts2[0][1], pts2[1][1])), 0], { hidden: true, effects: ["effects", fontNode(1.27)] }));
         const inst2 = sheetInstance(ctx, ctx.doc, nextPage2(ctx, ctx.doc));
         if (inst2) sn.push(inst2);
         const it = { id: "", kind: "sheet", node: sn, geom: [], bbox: null };
@@ -251073,7 +251709,7 @@ was dropped because the destination already has the sheet or one of its subsheet
   }
   function syncSchArc(d) {
     const g2 = d.arc;
-    d.pts = g2.hasPreview() ? [fromNm(g2.pts[0]).map(r47)] : [];
+    d.pts = g2.hasPreview() ? [fromNm(g2.pts[0]).map(r48)] : [];
   }
   function switchSchArcMode(ctx, m) {
     setSchArcDrawMode(m);
@@ -251123,7 +251759,7 @@ was dropped because the destination already has the sheet or one of its subsheet
   function schArcPoints(d) {
     const sh = d.arc ? d.arc.shape() : null;
     if (!sh) return null;
-    return { start: fromNm(sh.start).map(r47), mid: fromNm(sh.mid).map(r47), end: fromNm(sh.end).map(r47) };
+    return { start: fromNm(sh.start).map(r48), mid: fromNm(sh.mid).map(r48), end: fromNm(sh.end).map(r48) };
   }
   function commitSchArc(ctx, d, next) {
     const a = schArcPoints(d);
@@ -251233,7 +251869,7 @@ was dropped because the destination already has the sheet or one of its subsheet
       const width = seg2.kind === "bus" ? 0.3048 : 0.1524;
       for (let i = 1; i < seg2.pts.length; i++) out2.push([seg2.pts[i - 1][0], seg2.pts[i - 1][1], seg2.pts[i][0], seg2.pts[i][1], width]);
     }
-    const box3 = (b) => {
+    const box4 = (b) => {
       if (b && out2.length < 120) out2.push([b[0], b[1], b[2], b[1], 0.1524], [b[2], b[1], b[2], b[3], 0.1524], [b[2], b[3], b[0], b[3], 0.1524], [b[0], b[3], b[0], b[1], 0.1524]);
     };
     const path2 = (pts2) => {
@@ -251242,9 +251878,9 @@ was dropped because the destination already has the sheet or one of its subsheet
     const d = S8.drag;
     if (d && d.moved) for (const e of d.items) {
       if (LINE_KINDS.has(e.kind)) path2(ptsOf4(e.item.node));
-      else box3(e.item.bbox || rectOf(e.item));
+      else box4(e.item.bbox || rectOf(e.item));
     }
-    if (S8.carry && S8.carry.item) box3(S8.carry.item.bbox || rectOf(S8.carry.item));
+    if (S8.carry && S8.carry.item) box4(S8.carry.item.bbox || rectOf(S8.carry.item));
     const dr = S8.draw;
     if (dr && dr.arc) {
       const a = schArcPoints(dr), arc = a ? K23.arcFrom3(a.start, a.mid, a.end) : null;
@@ -251260,8 +251896,8 @@ was dropped because the destination already has the sheet or one of its subsheet
       const a = dr.pts[0], c = dr.cur;
       if (dr.shape === "table") {
         for (const l of drawTableLines(a, c, S8.ctx && S8.ctx.gridPitch || 1.27, labelDefaults2().textSize, S8.ctx ? S8.ctx.gridPitchY : void 0)) if (out2.length < 120) out2.push([l[0], l[1], l[2], l[3], 0.1524]);
-      } else if (dr.shape === "sheet") box3(corners2(a, dr.await && dr.pts[1] ? dr.pts[1] : sheetCorner(a, c, S8.ctx && S8.ctx.gridPitch || 1.27, S8.ctx ? S8.ctx.gridPitchY : void 0)));
-      else if (dr.shape === "rect" || dr.shape === "textbox") box3(corners2(a, c));
+      } else if (dr.shape === "sheet") box4(corners2(a, dr.await && dr.pts[1] ? dr.pts[1] : sheetCorner(a, c, S8.ctx && S8.ctx.gridPitch || 1.27, S8.ctx ? S8.ctx.gridPitchY : void 0)));
+      else if (dr.shape === "rect" || dr.shape === "textbox") box4(corners2(a, c));
       else if (dr.shape === "ellipse" || dr.shape === "ellipse_arc") {
         const e = ellipseFromBox(a, dr.pts[1] || c), r = e.rotation * Math.PI / 180, ring2 = [];
         for (let i = 0; i <= 32; i++) {
@@ -251315,9 +251951,9 @@ was dropped because the destination already has the sheet or one of its subsheet
     const r = kid13(n3, "radius");
     return r ? Math.max(0, num25(r[1])) : 0;
   };
-  function rectRadiusFor(box3, x) {
-    const maxR = Math.min(box3[2] - box3[0], box3[3] - box3[1]) / 2;
-    return box3[2] - Math.min(Math.max(x, box3[2] - maxR), box3[2]);
+  function rectRadiusFor(box4, x) {
+    const maxR = Math.min(box4[2] - box4[0], box4[3] - box4[1]) / 2;
+    return box4[2] - Math.min(Math.max(x, box4[2] - maxR), box4[2]);
   }
   function circleOf(a, b, c) {
     const d = 2 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]));
@@ -251325,8 +251961,8 @@ was dropped because the destination already has the sheet or one of its subsheet
     const a2 = a[0] * a[0] + a[1] * a[1], b2 = b[0] * b[0] + b[1] * b[1], c2 = c[0] * c[0] + c[1] * c[1];
     return [(a2 * (b[1] - c[1]) + b2 * (c[1] - a[1]) + c2 * (a[1] - b[1])) / d, (a2 * (c[0] - b[0]) + b2 * (a[0] - c[0]) + c2 * (b[0] - a[0])) / d];
   }
-  var kp = (n3, key4) => {
-    const k = kid13(n3, key4);
+  var kp = (n3, key5) => {
+    const k = kid13(n3, key5);
     return k ? [num25(k[1]), num25(k[2])] : null;
   };
   function editPoints(doc2, item) {
@@ -251460,7 +252096,7 @@ was dropped because the destination already has the sheet or one of its subsheet
   function ellipseOf(n3) {
     const c = kp(n3, "center");
     if (!c) return null;
-    const v = (key4) => num25((kid13(n3, key4) || [])[1], 0);
+    const v = (key5) => num25((kid13(n3, key5) || [])[1], 0);
     return { c, a: v("major_radius"), b: v("minor_radius"), phi: v("rotation_angle"), t0: v("start_angle"), t1: v("end_angle") };
   }
   function ellipseAt(e, deg2) {
@@ -251498,8 +252134,8 @@ was dropped because the destination already has the sheet or one of its subsheet
     (S8.imgOrigin || (S8.imgOrigin = /* @__PURE__ */ new Map())).set(id, o);
   }
   var IMAGE_MIN_SIZE = 50 * 0.0254;
-  function setImageToken(n3, key4, v, dflt) {
-    const k = kid13(n3, key4), i = k ? n3.indexOf(k) : -1;
+  function setImageToken(n3, key5, v, dflt) {
+    const k = kid13(n3, key5), i = k ? n3.indexOf(k) : -1;
     if (Math.abs(v - dflt) < 1e-12) {
       if (i >= 0) n3.splice(i, 1);
       return;
@@ -251508,8 +252144,8 @@ was dropped because the destination already has the sheet or one of its subsheet
       k[1] = v;
       return;
     }
-    const after2 = key4 === "scale" ? kid13(n3, "rotate") || kid13(n3, "at") : kid13(n3, "at");
-    n3.splice(after2 ? n3.indexOf(after2) + 1 : 1, 0, [key4, v]);
+    const after2 = key5 === "scale" ? kid13(n3, "rotate") || kid13(n3, "at") : kid13(n3, "at");
+    n3.splice(after2 ? n3.indexOf(after2) + 1 : 1, 0, [key5, v]);
   }
   function editHandles(ep) {
     return ep.pts.concat(ep.lines.map(([a, b]) => [(ep.pts[a][0] + ep.pts[b][0]) / 2, (ep.pts[a][1] + ep.pts[b][1]) / 2]));
@@ -251550,8 +252186,8 @@ was dropped because the destination already has the sheet or one of its subsheet
       tr[0] = br[0];
     }
   }
-  function editBox(box3, ep, idx, p, minW, minH) {
-    let [x0, y0, x1, y1] = box3;
+  function editBox(box4, ep, idx, p, minW, minH) {
+    let [x0, y0, x1, y1] = box4;
     const np = ep.pts.length;
     if (idx < 4) {
       const tl = [x0, y0], tr = [x1, y0], bl2 = [x0, y1], br = [x1, y1], c = [tl, tr, bl2, br][idx];
@@ -251587,17 +252223,17 @@ was dropped because the destination already has the sheet or one of its subsheet
   var MIN_SHEET_WIDTH = 12.7;
   var MIN_SHEET_HEIGHT = 3.81;
   function bumpToNextGrid(val, dir) {
-    const grid2 = 12700;
-    let base4 = Math.trunc(val / grid2);
-    const excess = Math.abs(val % grid2);
+    const grid3 = 12700;
+    let base4 = Math.trunc(val / grid3);
+    const excess = Math.abs(val % grid3);
     if (val < 0 && excess > 0) --base4;
-    if (dir > 0) return (base4 + 1) * grid2;
-    if (excess > 0) return base4 * grid2;
-    return (base4 - 1) * grid2;
+    if (dir > 0) return (base4 + 1) * grid3;
+    if (excess > 0) return base4 * grid3;
+    return (base4 - 1) * grid3;
   }
-  function sheetMin(node2, box3, fromRight, fromBottom) {
+  function sheetMin(node2, box4, fromRight, fromBottom) {
     const IU32 = 1e4, iu8 = (mm6) => Math.round(mm6 * IU32);
-    const x0 = iu8(box3[0]), y0 = iu8(box3[1]), x1 = iu8(box3[2]), y1 = iu8(box3[3]);
+    const x0 = iu8(box4[0]), y0 = iu8(box4[1]), x1 = iu8(box4[2]), y1 = iu8(box4[3]);
     let pinsLeft = x1, pinsRight = x0, pinsTop = y1, pinsBottom = y0;
     for (const pin of kids9(node2, "pin")) {
       const [x, y, rot22] = atOf3(pin), r = (Math.round(rot22 || 0) % 360 + 360) % 360;
@@ -251630,7 +252266,7 @@ was dropped because the destination already has the sheet or one of its subsheet
     if (text7.includes("~{")) h3 += ext / 6;
     const mg = kid13(node2, "margins"), m = mg ? [num25(mg[1]), num25(mg[2]), num25(mg[3]), num25(mg[4])] : [TEXTBOX_MARGIN2, TEXTBOX_MARGIN2, TEXTBOX_MARGIN2, TEXTBOX_MARGIN2];
     const rot22 = Math.round(num25((kid13(node2, "at") || [])[3], 0)) % 180;
-    return rot22 === 90 ? [r47(h3 + m[0] + m[2]), 0] : [0, r47(h3 + m[1] + m[3])];
+    return rot22 === 90 ? [r48(h3 + m[0] + m[2]), 0] : [0, r48(h3 + m[1] + m[3])];
   }
   var crossZ2 = (a, b) => a[0] * b[1] - a[1] * b[0];
   var unit2 = (v) => {
@@ -251642,10 +252278,10 @@ was dropped because the destination already has the sheet or one of its subsheet
     let [s2, m, e] = pts2;
     const c = pts2[3];
     const swap = crossZ2(sub22(m, s2), sub22(e, m)) < 0;
-    let key4 = idx;
+    let key5 = idx;
     if (swap) {
       [s2, e] = [e, s2];
-      key4 = idx === 0 ? 2 : idx === 2 ? 0 : idx;
+      key5 = idx === 0 ? 2 : idx === 2 ? 0 : idx;
     }
     const from = (cc2, a, b) => {
       const r = Math.hypot(a[0] - cc2[0], a[1] - cc2[1]), a0 = Math.atan2(a[1] - cc2[1], a[0] - cc2[0]);
@@ -251656,25 +252292,25 @@ was dropped because the destination already has the sheet or one of its subsheet
     const out2 = (g2) => g2 && swap ? [g2[2], g2[1], g2[0]] : g2;
     const keep = [s2, m, e];
     if (mode2 === "radius") {
-      if (key4 !== 0 && key4 !== 2) return null;
+      if (key5 !== 0 && key5 !== 2) return null;
       const v = unit2(sub22(p, c)), r = Math.hypot(s2[0] - c[0], s2[1] - c[1]);
       if (!v[0] && !v[1]) return out2(keep);
       const n1 = [c[0] + v[0] * r, c[1] + v[1] * r];
-      return out2(key4 === 0 ? from(c, n1, e) : from(c, s2, n1));
+      return out2(key5 === 0 ? from(c, n1, e) : from(c, s2, n1));
     }
-    if (key4 === 3) {
+    if (key5 === 3) {
       const mid2 = [(s2[0] + e[0]) / 2, (s2[1] + e[1]) / 2], n3 = unit2([-(e[1] - s2[1]), e[0] - s2[0]]);
       const t = dot22(sub22(p, mid2), n3);
       return out2(from([mid2[0] + n3[0] * t, mid2[1] + n3[1] * t], s2, e));
     }
-    if (key4 === 1) {
+    if (key5 === 1) {
       const ch = [(s2[0] + e[0]) / 2, (s2[1] + e[1]) / 2], u = unit2(sub22(m, ch)), justOff = Math.hypot(s2[0] - e[0], s2[1] - e[1]) / 100;
       const A = [ch[0] + u[0] * justOff, ch[1] + u[1] * justOff], t = Math.max(0, dot22(sub22(raw2, A), u));
       const nm5 = [A[0] + u[0] * t, A[1] + u[1] * t];
       if (Math.abs(crossZ2(sub22(nm5, s2), sub22(e, s2))) < 1e-12) return out2(keep);
       return out2([s2, nm5, e]);
     }
-    const movingStart = key4 === 0, p1 = movingStart ? e : s2;
+    const movingStart = key5 === 0, p1 = movingStart ? e : s2;
     let v1 = sub22(p1, c), v2 = sub22(p, c);
     const v3 = sub22(m, c);
     if (!Math.hypot(v1[0], v1[1]) || !Math.hypot(v2[0], v2[1])) return out2(keep);
@@ -251702,11 +252338,11 @@ was dropped because the destination already has the sheet or one of its subsheet
     for (const f5 of pe.followers) restoreNode(f5.item.node, f5.orig);
     const touched = [item];
     if ((k === "polyline" || k === "rule_area") && idx >= ep.pts.length) {
-      const pts2 = polygonEdgeDrag(ep.pts, idx - ep.pts.length, p).map((q6) => [r47(q6[0]), r47(q6[1])]);
+      const pts2 = polygonEdgeDrag(ep.pts, idx - ep.pts.length, p).map((q6) => [r48(q6[0]), r48(q6[1])]);
       setPts2(k === "rule_area" ? kid13(n3, "polyline") : n3, pts2);
     } else if (k === "polyline" || k === "bezier") {
       const pts2 = ep.pts.map((q6) => q6.slice());
-      pts2[idx] = [r47(p[0]), r47(p[1])];
+      pts2[idx] = [r48(p[0]), r48(p[1])];
       setPts2(n3, pts2);
       for (const f5 of pe.followers) if (f5.end === idx) {
         const q6 = ptsOf4(f5.item.node);
@@ -251716,7 +252352,7 @@ was dropped because the destination already has the sheet or one of its subsheet
       }
     } else if (k === "rule_area") {
       const pl = kid13(n3, "polyline"), pts2 = ep.pts.map((q6) => q6.slice());
-      pts2[idx] = [r47(p[0]), r47(p[1])];
+      pts2[idx] = [r48(p[0]), r48(p[1])];
       setPts2(pl, pts2);
     } else if (k === "image") {
       const g2 = imageGeom({ ...item, node: pe.orig, w: pe.imgSize0 ? pe.imgSize0[0] : item.w, h: pe.imgSize0 ? pe.imgSize0[1] : item.h }), off0 = pe.imgOrigin0 || [0, 0];
@@ -251727,8 +252363,8 @@ was dropped because the destination already has the sheet or one of its subsheet
         const cv2 = [p[0] - origin[0], p[1] - origin[1]];
         const target2 = Math.atan2(-cv2[1], cv2[0]) * 180 / Math.PI - 90, d = target2 - g2.rot;
         const np = rotDeg([g2.pos[0] - origin[0], g2.pos[1] - origin[1]], d), at24 = kid13(n3, "at");
-        at24[1] = r47(origin[0] + np[0]);
-        at24[2] = r47(origin[1] + np[1]);
+        at24[1] = r48(origin[0] + np[0]);
+        at24[2] = r48(origin[1] + np[1]);
         setImageOriginOffset(item.id, rotDeg(off0, d));
         let a = (g2.rot + d) % 360;
         if (a < 0) a += 360;
@@ -251743,24 +252379,24 @@ was dropped because the destination already has the sheet or one of its subsheet
         ratio = Math.min(Math.max(size2[0] * ratio, IMAGE_MIN_SIZE) / size2[0], Math.max(size2[1] * ratio, IMAGE_MIN_SIZE) / size2[1]);
         if (ratio > 0 && isFinite(ratio)) {
           const noff = [off0[0] * ratio, off0[1] * ratio], at24 = kid13(n3, "at");
-          at24[1] = r47(origin[0] - noff[0]);
-          at24[2] = r47(origin[1] - noff[1]);
+          at24[1] = r48(origin[0] - noff[0]);
+          at24[2] = r48(origin[1] - noff[1]);
           setImageOriginOffset(item.id, noff);
           setImageToken(n3, "scale", +(g2.scale * ratio).toPrecision(6), 1);
         }
       }
     } else if (k === "ellipse" || k === "ellipse_arc") {
       const e = ellipseOf(pe.orig);
-      const set2 = (key4, v) => {
-        const kk = kid13(n3, key4);
-        v = r47(v);
+      const set2 = (key5, v) => {
+        const kk = kid13(n3, key5);
+        v = r48(v);
         if (kk) kk[1] = v;
-        else n3.push([key4, v]);
+        else n3.push([key5, v]);
       };
       if (idx === 0) {
         const ck = kid13(n3, "center");
-        ck[1] = r47(p[0]);
-        ck[2] = r47(p[1]);
+        ck[1] = r48(p[0]);
+        ck[2] = r48(p[1]);
       } else if (idx === 1) {
         const v = [p[0] - e.c[0], p[1] - e.c[1]];
         set2("major_radius", Math.max(PE_IU, Math.hypot(v[0], v[1])));
@@ -251782,11 +252418,11 @@ was dropped because the destination already has the sheet or one of its subsheet
       const c = ep.pts[0];
       if (idx === 0) {
         const ck = kid13(n3, "center");
-        ck[1] = r47(p[0]);
-        ck[2] = r47(p[1]);
+        ck[1] = r48(p[0]);
+        ck[2] = r48(p[1]);
       } else {
         const rk = kid13(n3, "radius");
-        rk[1] = r47(Math.max(PE_MIN, Math.hypot(p[0] - c[0], p[1] - c[1])));
+        rk[1] = r48(Math.max(PE_MIN, Math.hypot(p[0] - c[0], p[1] - c[1])));
       }
     } else if (k === "arc") {
       const [s2, m, e, c] = ep.pts, ccw = normA(Math.atan2(m[1] - c[1], m[0] - c[0]) - Math.atan2(s2[1] - c[1], s2[0] - c[0])) < normA(Math.atan2(e[1] - c[1], e[0] - c[0]) - Math.atan2(s2[1] - c[1], s2[0] - c[0]));
@@ -251820,13 +252456,13 @@ was dropped because the destination already has the sheet or one of its subsheet
         }
       }
       const nm5 = alt ? alt[1] : arcMid(cc2, ns2, ne, ccw);
-      for (const [key4, q6] of [["start", ns2], ["mid", nm5], ["end", ne]]) {
-        const kk = kid13(n3, key4);
-        kk[1] = r47(q6[0]);
-        kk[2] = r47(q6[1]);
+      for (const [key5, q6] of [["start", ns2], ["mid", nm5], ["end", ne]]) {
+        const kk = kid13(n3, key5);
+        kk[1] = r48(q6[0]);
+        kk[2] = r48(q6[1]);
       }
     } else if (k === "rectangle" && idx === 5 && ep.pts.length === 6) {
-      const r = r47(rectRadiusFor(boxOf22({ kind: k, node: pe.orig }), p[0]));
+      const r = r48(rectRadiusFor(boxOf22({ kind: k, node: pe.orig }), p[0]));
       const rk = kid13(n3, "radius"), at24 = rk ? n3.indexOf(rk) : -1;
       if (r > 0) {
         if (rk) rk[1] = r;
@@ -251834,7 +252470,7 @@ was dropped because the destination already has the sheet or one of its subsheet
       } else if (at24 >= 0) n3.splice(at24, 1);
     } else if (k === "rectangle" || k === "text_box") {
       const mn = k === "text_box" ? textBoxMinSize(pe.orig) : [0, 0];
-      const b = editBox(boxOf22({ kind: k, node: pe.orig }), ep, idx, p, Math.max(PE_MIN, mn[0]), Math.max(PE_MIN, mn[1])).map(r47);
+      const b = editBox(boxOf22({ kind: k, node: pe.orig }), ep, idx, p, Math.max(PE_MIN, mn[0]), Math.max(PE_MIN, mn[1])).map(r48);
       if (k === "rectangle") {
         const s2 = kid13(n3, "start"), e = kid13(n3, "end");
         s2[1] = b[0];
@@ -251845,24 +252481,24 @@ was dropped because the destination already has the sheet or one of its subsheet
         const at24 = kid13(n3, "at"), sz = kid13(n3, "size");
         at24[1] = b[0];
         at24[2] = b[1];
-        sz[1] = r47(b[2] - b[0]);
-        sz[2] = r47(b[3] - b[1]);
+        sz[1] = r48(b[2] - b[0]);
+        sz[2] = r48(b[3] - b[1]);
       }
     } else if (k === "sheet") {
       const ob = boxOf22({ kind: k, node: pe.orig }), np = ep.pts.length, edge = idx - np;
       const fromRight = idx === 1 || idx === 3 || edge === 1, fromBottom = idx === 2 || idx === 3 || edge === 2;
       const [mw, mh] = sheetMin(pe.orig, ob, fromRight, fromBottom);
-      const b = editBox(ob, ep, idx, p, mw, mh).map(r47);
-      const at24 = kid13(n3, "at"), sz = kid13(n3, "size"), dx = r47(b[0] - ob[0]), dy = r47(b[1] - ob[1]);
+      const b = editBox(ob, ep, idx, p, mw, mh).map(r48);
+      const at24 = kid13(n3, "at"), sz = kid13(n3, "size"), dx = r48(b[0] - ob[0]), dy = r48(b[1] - ob[1]);
       at24[1] = b[0];
       at24[2] = b[1];
-      sz[1] = r47(b[2] - b[0]);
-      sz[2] = r47(b[3] - b[1]);
+      sz[1] = r48(b[2] - b[0]);
+      sz[2] = r48(b[3] - b[1]);
       if (dx || dy) for (const f5 of kids9(n3, "property")) {
         const fa = kid13(f5, "at");
         if (fa) {
-          fa[1] = r47(num25(fa[1]) + dx);
-          fa[2] = r47(num25(fa[2]) + dy);
+          fa[1] = r48(num25(fa[1]) + dx);
+          fa[2] = r48(num25(fa[2]) + dy);
         }
       }
       const moved = [];
@@ -251870,10 +252506,10 @@ was dropped because the destination already has the sheet or one of its subsheet
         const pa = kid13(pin, "at"), r = (Math.round(num25(pa[3]) || 0) % 360 + 360) % 360, was = [num25(pa[1]), num25(pa[2])];
         if (r === 0 || r === 180) {
           pa[1] = r === 180 ? b[0] : b[2];
-          pa[2] = r47(Math.min(Math.max(num25(pa[2]), b[1]), b[3]));
+          pa[2] = r48(Math.min(Math.max(num25(pa[2]), b[1]), b[3]));
         } else {
           pa[2] = r === 90 ? b[1] : b[3];
-          pa[1] = r47(Math.min(Math.max(num25(pa[1]), b[0]), b[2]));
+          pa[1] = r48(Math.min(Math.max(num25(pa[1]), b[0]), b[2]));
         }
         moved.push([was, [num25(pa[1]), num25(pa[2])]]);
       }
@@ -251981,7 +252617,7 @@ was dropped because the destination already has the sheet or one of its subsheet
     if (ctx.viewOnly || !at24) return false;
     const t = pointEditTarget(ctx), o = t && cornerOutline(t.item);
     if (!o || !o.pts.length) return false;
-    const cursor = noSnap ? [r47(at24[0]), r47(at24[1])] : ctx.snap([at24[0], at24[1]]).map(r47), n3 = o.pts.length;
+    const cursor = noSnap ? [r48(at24[0]), r48(at24[1])] : ctx.snap([at24[0], at24[1]]).map(r48), n3 = o.pts.length;
     let min = Infinity, start = 0;
     for (let i = 0; i < n3; i++) {
       const d = distSeg3(cursor, o.pts[i], o.pts[(i + 1) % n3]);
@@ -252037,15 +252673,15 @@ was dropped because the destination already has the sheet or one of its subsheet
     return true;
   }
   function pointEditSnap(ctx, mm6, ev) {
-    if (ev && (ev.ctrlKey || ev.metaKey)) return [r47(mm6[0]), r47(mm6[1])];
-    return ctx.snap([mm6[0], mm6[1]]).map(r47);
+    if (ev && (ev.ctrlKey || ev.metaKey)) return [r48(mm6[0]), r48(mm6[1])];
+    return ctx.snap([mm6[0], mm6[1]]).map(r48);
   }
   function pointEditMove(ctx, mm6, ev) {
     const pe = S8.pedit;
     if (!pe) return;
     let p = pointEditSnap(ctx, mm6, ev);
     const g2 = smartPointFrame(ctx, pe.item, [mm6[0], mm6[1]], p, { shiftKey: !!(ev && ev.shiftKey), gridOff: !!(ev && (ev.ctrlKey || ev.metaKey)) });
-    p = [r47(g2[0]), r47(g2[1])];
+    p = [r48(g2[0]), r48(g2[1])];
     if (!pe.moved && same(p, pe.start)) return;
     pe.moved = true;
     pe.last = p;
@@ -252113,9 +252749,9 @@ was dropped because the destination already has the sheet or one of its subsheet
   }
   var DANGLE_LABEL_COLOR = { label: "label", global_label: "glabel", hierarchical_label: "hlabel", netclass_flag: "netclass", directive_label: "netclass" };
   function danglingEnds(doc2) {
-    const at24 = /* @__PURE__ */ new Map(), key4 = (p) => r47(p[0]) + "," + r47(p[1]);
+    const at24 = /* @__PURE__ */ new Map(), key5 = (p) => r48(p[0]) + "," + r48(p[1]);
     const add5 = (p, type, item) => {
-      const k = key4(p);
+      const k = key5(p);
       let l = at24.get(k);
       if (!l) at24.set(k, l = []);
       l.push({ type, item });
@@ -252171,14 +252807,14 @@ was dropped because the destination already has the sheet or one of its subsheet
       if (it.kind !== "wire") continue;
       const p = ptsOf4(it.node);
       for (const e of [p[0], p[p.length - 1]]) {
-        const l = at24.get(key4(e)) || [];
+        const l = at24.get(key5(e)) || [];
         if (!l.some((x) => x.item !== it && x.type !== "BUS_END" && x.type !== "BUS_ENTRY_END")) out2.push({ p: e, what: "wire", item: it, color: "wire" });
       }
     }
     const PIN_OK = /* @__PURE__ */ new Set(["PIN_END", "LABEL_END", "SHEET_LABEL_END", "WIRE_END", "NO_CONNECT_END", "JUNCTION_END"]);
     for (const { q: q6, item } of pins2) {
       if (q6.hidden && !globalPowerPin(doc2, item, q6)) continue;
-      const l = at24.get(key4([q6.x, q6.y])) || [];
+      const l = at24.get(key5([q6.x, q6.y])) || [];
       if (!l.some((x) => x.item !== item && PIN_OK.has(x.type))) out2.push({ p: [q6.x, q6.y], what: "pin", item, color: "pin" });
     }
     const LABEL_OK = /* @__PURE__ */ new Set(["PIN_END", "NO_CONNECT_END", "LABEL_END", "SHEET_LABEL_END"]);
@@ -252198,7 +252834,7 @@ was dropped because the destination already has the sheet or one of its subsheet
       }
     }
     for (const lb of labels) {
-      const l = at24.get(key4(lb.p)) || [];
+      const l = at24.get(key5(lb.p)) || [];
       if (l.some((x) => x.item !== lb.item && LABEL_OK.has(x.type))) continue;
       if ((segCells.get(Math.floor(lb.p[0] / 5) + "," + Math.floor(lb.p[1] / 5)) || []).some(([a, b]) => segDist5(lb.p, a, b) <= 1e-3)) continue;
       if ((lb.item.kind === "netclass_flag" || lb.item.kind === "directive_label") && ruleBorders.some((poly) => poly.some((v, i) => segDist5(lb.p, v, poly[(i + 1) % poly.length]) <= 1e-4))) continue;
@@ -252413,7 +253049,7 @@ was dropped because the destination already has the sheet or one of its subsheet
         }
       } else if (d.shape === "rect" || d.shape === "textbox") c.strokeRect(Math.min(p0[0], cur2[0]), Math.min(p0[1], cur2[1]), Math.abs(cur2[0] - p0[0]), Math.abs(cur2[1] - p0[1]));
       else if (d.shape === "ellipse" || d.shape === "ellipse_arc") {
-        const box3 = d.pts.length >= 2 ? d.pts[1] : cur2, e = ellipseFromBox(p0, box3), rad2 = (deg2) => deg2 * Math.PI / 180;
+        const box4 = d.pts.length >= 2 ? d.pts[1] : cur2, e = ellipseFromBox(p0, box4), rad2 = (deg2) => deg2 * Math.PI / 180;
         c.beginPath();
         if (d.shape === "ellipse_arc" && d.pts.length >= 3) {
           const g2 = ellipseArcAngles(e, d.pts[2], cur2);
@@ -252592,9 +253228,9 @@ was dropped because the destination already has the sheet or one of its subsheet
     }
   }
   var yes8 = (n3) => !!n3 && str20(n3[1]) !== "no";
-  var flag6 = (node2, key4) => {
-    const k = kid13(node2, key4);
-    return k ? str20(k[1] ?? "yes") !== "no" : node2.includes(key4);
+  var flag6 = (node2, key5) => {
+    const k = kid13(node2, key5);
+    return k ? str20(k[1] ?? "yes") !== "no" : node2.includes(key5);
   };
   function unescapeString2(s2) {
     return unescapeText2(s2);
@@ -253249,7 +253885,7 @@ was dropped because the destination already has the sheet or one of its subsheet
         const name = str20(f5[1]);
         if (name === name.trim()) continue;
         const at24 = kid13(f5, "at"), p = at24 ? [num25(at24[1]), num25(at24[2])] : atOf3(it.node);
-        mark("field_name_whitespace", "warning", p, `Field name has leading or trailing whitespace: '${name}'`, [it.id], [itemRef2(doc2, it), { x: r47(p[0]), y: r47(p[1]), desc: `Field ${name}` }]);
+        mark("field_name_whitespace", "warning", p, `Field name has leading or trailing whitespace: '${name}'`, [it.id], [itemRef2(doc2, it), { x: r48(p[0]), y: r48(p[1]), desc: `Field ${name}` }]);
       }
     }
     const netOf22 = /* @__PURE__ */ new Map();
@@ -253262,7 +253898,7 @@ was dropped because the destination already has the sheet or one of its subsheet
       if (!termsBySym.has(t.item)) termsBySym.set(t.item, []);
       termsBySym.get(t.item).push(t);
     }
-    const grid2 = Math.round((opts2.connectionGrid || 1.27) * 1e4), off = (p) => Math.round(p[0] * 1e4) % grid2 !== 0 || Math.round(p[1] * 1e4) % grid2 !== 0;
+    const grid3 = Math.round((opts2.connectionGrid || 1.27) * 1e4), off = (p) => Math.round(p[0] * 1e4) % grid3 !== 0 || Math.round(p[1] * 1e4) % grid3 !== 0;
     for (const it of doc2.items.values()) {
       if (it.kind === "symbol") {
         const pins2 = termsBySym.get(it) || [];
@@ -253427,18 +254063,18 @@ was dropped because the destination already has the sheet or one of its subsheet
       const mine = a.sheet === hs ? a : b && b.sheet === hs ? b : null;
       if (!mine || !mine.item) return;
       const other = mine === a ? b : a;
-      const key4 = mine.item.id + "|" + (other && other.item ? other.item.id : "");
-      if (seen.has(key4)) return;
-      seen.add(key4);
+      const key5 = mine.item.id + "|" + (other && other.item ? other.item.id : "");
+      if (seen.has(key5)) return;
+      seen.add(key5);
       const p = atOf3(mine.item.node);
-      out2.push({ code: "duplicate_reference", severity: "error", x: r47(p[0]), y: r47(p[1]), text: msg, ids: other && other.item && other.sheet === hs ? [mine.item.id, other.item.id] : [mine.item.id] });
+      out2.push({ code: "duplicate_reference", severity: "error", x: r48(p[0]), y: r48(p[1]), text: msg, ids: other && other.item && other.sheet === hs ? [mine.item.id, other.item.id] : [mine.item.id] });
     });
     return out2;
   }
   function hierarchyTests(insts, itemRef2, pinRef) {
     const out2 = insts.map(() => []);
     const mark = (i, code, severity, p, text7, ids, items) => {
-      out2[i].push({ code, severity, x: r47(p[0]), y: r47(p[1]), text: text7, ids: Array.from(new Set(ids)), items });
+      out2[i].push({ code, severity, x: r48(p[0]), y: r48(p[1]), text: text7, ids: Array.from(new Set(ids)), items });
     };
     const on2 = (i, r) => Object.assign(r, { sheet: i });
     {
@@ -253601,9 +254237,9 @@ was dropped because the destination already has the sheet or one of its subsheet
   function busTests(doc2, mark, itemRef2, pinRef, opts2) {
     const verts = [];
     const points2 = /* @__PURE__ */ new Map();
-    const key4 = (p) => r47(p[0]) + "," + r47(p[1]);
+    const key5 = (p) => r48(p[0]) + "," + r48(p[1]);
     const addPort = (v, p, kind, bit) => {
-      const k = key4(p);
+      const k = key5(p);
       let e = points2.get(k);
       if (!e) points2.set(k, e = { p, ports: [] });
       e.ports.push({ v, kind, bit });
@@ -253645,7 +254281,7 @@ was dropped because the destination already has the sheet or one of its subsheet
         const power = symbolIsPower(doc2, it), ref = it.ref || propText(n3, "Reference"), onBoard2 = !kid13(n3, "on_board") || str20(kid13(n3, "on_board")[1]) !== "no";
         const groups = /* @__PURE__ */ new Map();
         for (const pin of symbolPins(doc2, it)) {
-          const g2 = pin.number + "@" + key4([pin.x, pin.y]);
+          const g2 = pin.number + "@" + key5([pin.x, pin.y]);
           let v = pin.type === "no_connect" ? void 0 : groups.get(g2);
           const prio = pin.type === "power_in" && (power || pin.hidden) ? 6 : !onBoard2 || ref.startsWith("#") ? 0 : 1;
           if (v === void 0) {
@@ -253670,7 +254306,7 @@ was dropped because the destination already has the sheet or one of its subsheet
     for (const e of points2.values()) {
       for (const [v, i] of segs2) {
         const [a, b] = v.seg;
-        if (key4(a) !== key4(e.p) && key4(b) !== key4(e.p) && onSegMid(e.p, a, b)) e.ports.push({ v: i, kind: v.kind === "bus" ? BUS : WIRE, bit: 0 });
+        if (key5(a) !== key5(e.p) && key5(b) !== key5(e.p) && onSegMid(e.p, a, b)) e.ports.push({ v: i, kind: v.kind === "bus" ? BUS : WIRE, bit: 0 });
       }
       const hasBus = e.ports.some((q6) => q6.kind === BUS);
       for (const q6 of e.ports) {
@@ -253701,7 +254337,7 @@ was dropped because the destination already has the sheet or one of its subsheet
       if (v.kind === "pin" && v.pin) return pinRef({ item: v.it, p: v.pos, net: "wire", pin: v.pin });
       if (v.kind === "sheet_pin") {
         const pin = kids9(v.it.node, "pin").find((q6) => str20(q6[1]) === v.sheetPin), uu = pin ? kid13(pin, "uuid") : null;
-        return { x: r47(v.pos[0]), y: r47(v.pos[1]), desc: `Hierarchical Sheet Pin '${v.sheetPin}'`, id: v.it.id, sheetPin: v.sheetPin, ...uu ? { uuid: str20(uu[1]) } : {} };
+        return { x: r48(v.pos[0]), y: r48(v.pos[1]), desc: `Hierarchical Sheet Pin '${v.sheetPin}'`, id: v.it.id, sheetPin: v.sheetPin, ...uu ? { uuid: str20(uu[1]) } : {} };
       }
       return itemRef2(doc2, v.it);
     };
@@ -253918,13 +254554,13 @@ was dropped because the destination already has the sheet or one of its subsheet
     return best;
   }
   function unfoldBus(ctx, bus2, member, at24) {
-    const doc2 = ctx.doc, c = at24 || cursorOf(ctx), snapped = ctx.snap([c[0], c[1]]).map(r47);
+    const doc2 = ctx.doc, c = at24 || cursorOf(ctx), snapped = ctx.snap([c[0], c[1]]).map(r48);
     const p = nearestOnLine(bus2, snapped);
     if (!p) return null;
-    const dx = 2.54, dy = 2.54, end = [r47(p[0] + dx), r47(p[1] + dy)];
+    const dx = 2.54, dy = 2.54, end = [r48(p[0] + dx), r48(p[1] + dy)];
     const lnode = labelNode("label", member, end, S8.unfoldSpin || 0), size2 = labelDefaults2().textSize;
     replaceKid2(kid13(kid13(lnode, "effects"), "font"), ["size", size2, size2]);
-    const entry2 = addNode(doc2, busEntryNode(p, r47(dx), r47(dy))), label = addNode(doc2, lnode);
+    const entry2 = addNode(doc2, busEntryNode(p, r48(dx), r48(dy))), label = addNode(doc2, lnode);
     switchTool(ctx, "wire");
     startWire(ctx, "wire", end);
     S8.cursor = end.slice();
@@ -253956,8 +254592,8 @@ was dropped because the destination already has the sheet or one of its subsheet
     const p = kids9(n3, "property").find((q6) => str20(q6[1]) === name);
     return p ? str20(p[2]) : "";
   };
-  var flagOn = (n3, key4) => {
-    const k = n3 && kid13(n3, key4);
+  var flagOn = (n3, key5) => {
+    const k = n3 && kid13(n3, key5);
     return !!k && (k.length < 2 || str20(k[1]) !== "no");
   };
   function libPins(lib) {
@@ -254004,7 +254640,7 @@ was dropped because the destination already has the sheet or one of its subsheet
   function libraryTests(insts, lib, itemRef2, pinRef) {
     const out2 = insts.map(() => []);
     const mark = (i, code, p, text7, it, ref) => {
-      out2[i].push({ code, severity: "warning", x: r47(p[0]), y: r47(p[1]), text: text7, ids: [it.id], items: [Object.assign(ref, { sheet: i })] });
+      out2[i].push({ code, severity: "warning", x: r48(p[0]), y: r48(p[1]), text: text7, ids: [it.id], items: [Object.assign(ref, { sheet: i })] });
     };
     const on2 = (code) => lib.enabled(code);
     const fpPads = (id) => {
@@ -254080,8 +254716,8 @@ was dropped because the destination already has the sheet or one of its subsheet
           if (it.kind !== "symbol") continue;
           const embedded = K23.resolveLib(s2.doc, str20((kid13(it.node, "lib_name") || kid13(it.node, "lib_id") || [])[1])) || K23.resolveLib(s2.doc, symbolLibId(it.node));
           if (!embedded) continue;
-          const key4 = insts.findIndex((x) => x.doc === s2.doc) + "|" + it.id;
-          let issues = results.get(key4);
+          const key5 = insts.findIndex((x) => x.doc === s2.doc) + "|" + it.id;
+          let issues = results.get(key5);
           if (!issues) {
             issues = [];
             const e = lib.symbols.get(symbolLibId(it.node));
@@ -254098,7 +254734,7 @@ was dropped because the destination already has the sheet or one of its subsheet
                 if (!dup2 && lib.differs(e.symbol, embedded)) issues.push({ code: "lib_symbol_mismatch", text: `Symbol '${symName2}' doesn't match copy in library '${libName}'` });
               }
             }
-            results.set(key4, issues);
+            results.set(key5, issues);
           }
           for (const x of issues) mark(i, x.code, atOf3(it.node), x.text, it, itemRef2(s2.doc, it));
         }
@@ -254189,20 +254825,20 @@ was dropped because the destination already has the sheet or one of its subsheet
     }
     return i < a.length ? 1 : j < b.length ? -1 : 0;
   }
-  var ptKey = (p) => r47(p[0]) + "," + r47(p[1]);
+  var ptKey = (p) => r48(p[0]) + "," + r48(p[1]);
   function ercNets(doc2) {
     const terms = [];
     for (const it of doc2.items.values()) {
       if (it.kind === "symbol") {
         const power = symbolIsPower(doc2, it), value = kids9(it.node, "property").find((p) => str20(p[1]) === "Value");
         for (const pin of symbolPins(doc2, it)) {
-          let key4;
-          if (power && value && pin.type === "power_in") key4 = "global:" + str20(value[2]);
-          else if (pin.hidden && pin.type === "power_in") key4 = "global:" + pin.name;
-          terms.push({ item: it, p: [pin.x, pin.y], net: "wire", key: key4, pin, power });
+          let key5;
+          if (power && value && pin.type === "power_in") key5 = "global:" + str20(value[2]);
+          else if (pin.hidden && pin.type === "power_in") key5 = "global:" + pin.name;
+          terms.push({ item: it, p: [pin.x, pin.y], net: "wire", key: key5, pin, power });
         }
       } else if (it.kind === "sheet") {
-        for (const pin of kids9(it.node, "pin")) terms.push({ item: it, p: atOf3(pin).slice(0, 2).map(r47), net: "any", sheetPin: str20(pin[1]) });
+        for (const pin of kids9(it.node, "pin")) terms.push({ item: it, p: atOf3(pin).slice(0, 2).map(r48), net: "any", sheetPin: str20(pin[1]) });
       } else for (const t of terminalsOf(doc2, it)) terms.push(Object.assign({ item: it }, t));
     }
     const parent = terms.map((_, i) => i);
@@ -254270,7 +254906,7 @@ was dropped because the destination already has the sheet or one of its subsheet
     const looseNc = [];
     for (const it of doc2.items.values()) {
       if (it.kind !== "no_connect") continue;
-      const idx = byPoint.get(ptKey(atOf3(it.node).slice(0, 2).map(r47))) || [], at24 = idx.find((i) => terms[i].net !== "bus");
+      const idx = byPoint.get(ptKey(atOf3(it.node).slice(0, 2).map(r48))) || [], at24 = idx.find((i) => terms[i].net !== "bus");
       const g2 = at24 === void 0 ? null : terms[at24].sg || null;
       if (g2) {
         if (!g2.nc) g2.nc = it;
@@ -254287,7 +254923,7 @@ was dropped because the destination already has the sheet or one of its subsheet
     const name = t.pin.name && t.pin.name !== "~" ? unesc(t.pin.name) : "", type = PIN_TYPE_TEXT[t.pin.type] || "Unspecified", shape2 = PIN_SHAPE_TEXT[t.pin.shape || "line"] || "Line";
     const what = `${t.pin.hidden ? "Hidden pin" : "Pin"} ${t.pin.number} [${name ? name + ", " : ""}${type}, ${shape2}]`;
     const u = kids9(t.item.node, "pin").find((p) => str20(p[1]) === t.pin.number), uu = u ? kid13(u, "uuid") : null;
-    return { x: r47(t.p[0]), y: r47(t.p[1]), desc: `Symbol ${t.item.ref || "?"} ${what}`, id: t.item.id, pin: t.pin.number, ...uu ? { uuid: str20(uu[1]) } : {} };
+    return { x: r48(t.p[0]), y: r48(t.p[1]), desc: `Symbol ${t.item.ref || "?"} ${what}`, id: t.item.id, pin: t.pin.number, ...uu ? { uuid: str20(uu[1]) } : {} };
   }
   function itemRef(doc2, it) {
     const n3 = it.node, at24 = atOf3(n3), pts2 = it.kind === "wire" || it.kind === "bus" || it.kind === "polyline" ? ptsOf4(n3) : [];
@@ -254304,7 +254940,7 @@ was dropped because the destination already has the sheet or one of its subsheet
   var isPinTerm = (t) => !!t.pin;
   var sheetPinRef = (it, name, p) => {
     const pin = kids9(it.node, "pin").find((q6) => str20(q6[1]) === name), uu = pin ? kid13(pin, "uuid") : null;
-    return { x: r47(p[0]), y: r47(p[1]), desc: `Hierarchical Sheet Pin '${ellipsizeMenuText(name)}'`, id: it.id, sheetPin: name, ...uu ? { uuid: str20(uu[1]) } : {} };
+    return { x: r48(p[0]), y: r48(p[1]), desc: `Hierarchical Sheet Pin '${ellipsizeMenuText(name)}'`, id: it.id, sheetPin: name, ...uu ? { uuid: str20(uu[1]) } : {} };
   };
   function driverPriority(t) {
     if (t.pin) return t.key ? 6 : t.power ? 0 : 1;
@@ -254325,7 +254961,7 @@ was dropped because the destination already has the sheet or one of its subsheet
     const markers = [], mark = (code, severity, p, text7, ids, refs, extra) => {
       const idl = Array.from(new Set(ids || []));
       const items = refs || idl.slice(0, 2).map((id) => doc2.items.get(id)).filter((x) => !!x).map((x) => itemRef(doc2, x));
-      markers.push(Object.assign({ code, severity, x: r47(p[0]), y: r47(p[1]), text: text7, ids: idl, items }, extra || {}));
+      markers.push(Object.assign({ code, severity, x: r48(p[0]), y: r48(p[1]), text: text7, ids: idl, items }, extra || {}));
     };
     const info = ercNets(doc2), { terms, nets: nets2, subgraphs } = info;
     const dangling2 = danglingEnds(doc2), iu8 = (v) => Math.round(v * 1e4);
@@ -254333,7 +254969,7 @@ was dropped because the destination already has the sheet or one of its subsheet
     const lines = Array.from(doc2.items.values()).filter((it) => isNetLine(it.kind) && ptsOf4(it.node).length >= 2);
     const labelAt = /* @__PURE__ */ new Map();
     for (const it of doc2.items.values()) if (it.kind === "label") {
-      const p = atOf3(it.node).slice(0, 2).map(r47), k = ptKey(p);
+      const p = atOf3(it.node).slice(0, 2).map(r48), k = ptKey(p);
       if (!labelAt.has(k)) labelAt.set(k, { p, label: it });
     }
     for (const { p, label } of labelAt.values()) {
@@ -254361,7 +254997,7 @@ was dropped because the destination already has the sheet or one of its subsheet
     }
     for (const ln of lines) {
       const pts2 = ptsOf4(ln.node);
-      for (const p of [pts2[0], pts2[pts2.length - 1]]) connAt(p.map(r47)).items.push({ id: ln.id, ref: itemRef(doc2, ln) });
+      for (const p of [pts2[0], pts2[pts2.length - 1]]) connAt(p.map(r48)).items.push({ id: ln.id, ref: itemRef(doc2, ln) });
     }
     for (const e of conn.values()) if (e.items.length >= 4) mark("four_way_junction", "warning", e.p, `Four items connected at ${iu8(e.p[0])}, ${iu8(e.p[1])}`, e.items.slice(0, 4).map((x) => x.id), e.items.slice(0, 2).map((x) => x.ref));
     const ncPins = /* @__PURE__ */ new Map();
@@ -254503,7 +255139,7 @@ was dropped because the destination already has the sheet or one of its subsheet
     opts2 = opts2 || {};
     const out2 = insts.map(() => []);
     const mark = (i, code, severity, p, text7, ids, items) => {
-      out2[i].push({ code, severity, x: r47(p[0]), y: r47(p[1]), text: text7, ids: Array.from(new Set(ids)), items });
+      out2[i].push({ code, severity, x: r48(p[0]), y: r48(p[1]), text: text7, ids: Array.from(new Set(ids)), items });
     };
     const parts = [];
     insts.forEach((s2, i) => {
@@ -254658,7 +255294,7 @@ was dropped because the destination already has the sheet or one of its subsheet
         const sgPins = g2.terms.filter(isPinTerm), sgLabels = g2.terms.filter(isLabelTerm);
         const hierPins = g2.terms.filter((t) => t.sheetPin !== void 0), hierPorts = g2.terms.filter((t) => t.item.kind === "hierarchical_label");
         if (g2.nc) {
-          const ncAt = atOf3(g2.nc.node).slice(0, 2).map(r47);
+          const ncAt = atOf3(g2.nc.node).slice(0, 2).map(r48);
           const clean2 = (hierPins.length || hierPorts.length) && !g2.terms.some((t) => t.pin || t.item.kind === "label" || t.item.kind === "global_label" || t.item.kind === "netclass_flag" || t.item.kind === "directive_label");
           const onLink = hierPins.concat(hierPorts).some((t) => same(t.p, ncAt));
           const onNcPin = sgPins.some((t) => same(t.p, ncAt) && t.pin.type === "no_connect");
@@ -254801,7 +255437,7 @@ was dropped because the destination already has the sheet or one of its subsheet
       let row3 = 0;
       for (const o of sub6.items.values()) {
         if (o.kind !== "hierarchical_label" || have.has(str20(o.node[1]))) continue;
-        const py = Math.min(y + h3, r47(y + 1.27 * ++row3));
+        const py = Math.min(y + h3, r48(y + 1.27 * ++row3));
         const pin = sheetPinNode(str20(o.node[1]), [x, py], "left");
         const at24 = node2.findIndex((c) => Array.isArray(c) && c[0] === "instances");
         if (at24 >= 0) node2.splice(at24, 0, pin);
@@ -254827,10 +255463,10 @@ was dropped because the destination already has the sheet or one of its subsheet
       }
     }
     if (!labels.length) return null;
-    const IU32 = 1e4, iu8 = (mm22) => Math.round(mm22 * IU32), mm6 = (v) => r47(v / IU32);
-    const grid2 = iu8(1.27), ts = iu8(textSize);
+    const IU32 = 1e4, iu8 = (mm22) => Math.round(mm22 * IU32), mm6 = (v) => r48(v / IU32);
+    const grid3 = iu8(1.27), ts = iu8(textSize);
     let pitch = Math.max(Math.round(ts * 2), iu8(2.54));
-    pitch = Math.round(pitch / grid2) * grid2;
+    pitch = Math.round(pitch / grid3) * grid3;
     const margin = pitch, node2 = deep(sheetNode2), [x, y] = atOf3(node2), size2 = kid13(node2, "size");
     const leftX = iu8(x), rightX = iu8(x) + iu8(num25(size2[1])), topY = iu8(y), h0 = iu8(num25(size2[2]));
     let leftY = topY + margin - pitch, rightY = leftY;
@@ -254858,7 +255494,7 @@ was dropped because the destination already has the sheet or one of its subsheet
       }
     }
     const column = (col, px, start, side) => {
-      let py = Math.round(start / grid2) * grid2;
+      let py = Math.round(start / grid3) * grid3;
       for (const l of col) {
         py += pitch;
         const pin = sheetPinNode(l.name, [mm6(px), mm6(py)], side, textSize);
@@ -255128,23 +255764,23 @@ was dropped because the destination already has the sheet or one of its subsheet
     if (k === "symbol") {
       const at24 = kid13(n3, "at"), mi = kid13(n3, "mirror"), un = kid13(n3, "unit"), bs = kid13(n3, "body_style") || kid13(n3, "convert");
       const lid = kid13(n3, "lib_name") || kid13(n3, "lib_id"), lib = lid ? K23.resolveLib(doc2, str20(lid[1])) : null;
-      const key4 = (at24 ? at24.slice(1).join(",") : "") + "|" + (mi ? str20(mi[1]) : "") + "|" + (un ? str20(un[1]) : "") + "|" + (bs ? str20(bs[1]) : "") + "|" + (lid ? str20(lid[1]) : "");
+      const key5 = (at24 ? at24.slice(1).join(",") : "") + "|" + (mi ? str20(mi[1]) : "") + "|" + (un ? str20(un[1]) : "") + "|" + (bs ? str20(bs[1]) : "") + "|" + (lid ? str20(lid[1]) : "");
       const hit5 = CONN_CACHE.get(n3);
-      if (hit5 && hit5.key === key4 && hit5.lib === lib) return hit5.pts.map((p) => p.slice());
-      const pts2 = K23.pinPoints(doc2, item).map((p) => [r47(p.x), r47(p.y)]);
-      CONN_CACHE.set(n3, { key: key4, lib, pts: pts2 });
+      if (hit5 && hit5.key === key5 && hit5.lib === lib) return hit5.pts.map((p) => p.slice());
+      const pts2 = K23.pinPoints(doc2, item).map((p) => [r48(p.x), r48(p.y)]);
+      CONN_CACHE.set(n3, { key: key5, lib, pts: pts2 });
       return pts2.map((p) => p.slice());
     }
-    if (k === "sheet") return kids9(n3, "pin").map((p) => atOf3(p).slice(0, 2).map(r47));
+    if (k === "sheet") return kids9(n3, "pin").map((p) => atOf3(p).slice(0, 2).map(r48));
     if (k === "bus_entry") {
       const [x, y] = atOf3(n3), s2 = kid13(n3, "size");
-      return [[r47(x), r47(y)], [r47(x + num25(s2 && s2[1], 2.54)), r47(y + num25(s2 && s2[2], 2.54))]];
+      return [[r48(x), r48(y)], [r48(x + num25(s2 && s2[1], 2.54)), r48(y + num25(s2 && s2[2], 2.54))]];
     }
     if (isNetLine(k)) {
       const p = ptsOf4(n3);
       return p.length > 1 ? [p[0].slice(), p[p.length - 1].slice()] : [];
     }
-    if (POINT_KINDS.has(k) || LABEL_KINDS2.has(k)) return [atOf3(n3).slice(0, 2).map(r47)];
+    if (POINT_KINDS.has(k) || LABEL_KINDS2.has(k)) return [atOf3(n3).slice(0, 2).map(r48)];
     return [];
   }
   function labelsAt(doc2, p, skip) {
@@ -255176,7 +255812,7 @@ was dropped because the destination already has the sheet or one of its subsheet
     return item.kind === "bus" ? ["bus"] : item.kind === "symbol" || item.kind === "wire" || item.kind === "no_connect" ? ["wire"] : ["wire", "bus"];
   }
   function makeAnchor(doc2, item, p, moving) {
-    const a = { p: [r47(p[0]), r47(p[1])], ends: [], stub: null, followers: [] };
+    const a = { p: [r48(p[0]), r48(p[1])], ends: [], stub: null, followers: [] };
     const j = junctionAt(doc2, p[0], p[1]);
     const fixedJunction = j && !moving.has(j.id) ? j : null;
     const ends = [];
@@ -255219,9 +255855,9 @@ was dropped because the destination already has the sheet or one of its subsheet
   var nulLine = (l) => same(l.pts[0], l.pts[1], 1e-5);
   var vecOf = (l) => [l.pts[1][0] - l.pts[0][0], l.pts[1][1] - l.pts[0][1]];
   var parallelTo = (s2, v) => Math.abs(v[0]) <= 1e-5 && Math.abs(v[1]) <= 1e-5 ? Math.abs(s2[1]) <= 1e-5 : Math.abs(s2[0] * v[1] - s2[1] * v[0]) <= 1e-6;
-  var plus = (p, s2) => [r47(p[0] + s2[0]), r47(p[1] + s2[1])];
+  var plus = (p, s2) => [r48(p[0] + s2[0]), r48(p[1] + s2[1])];
   var sgn = (v) => Math.abs(v) <= 1e-5 ? 0 : v < 0 ? -1 : 1;
-  var splitMove = (off, dl) => off < 0 !== r47(off + dl) < 0 ? [r47(-off), r47(dl + off)] : [dl, 0];
+  var splitMove = (off, dl) => off < 0 !== r48(off + dl) < 0 ? [r48(-off), r48(dl + off)] : [dl, 0];
   function simCache(doc2, sim, L, whole2, lineOf2) {
     const out2 = [], net = isNetLine(L.kind);
     for (const P5 of L.pts) {
@@ -255279,7 +255915,7 @@ was dropped because the destination already has the sheet or one of its subsheet
       sim.drag.push(l);
     };
     for (const a of d.anchors) for (const e of a.ends) if (e.orig.length === 2) dragLine(e.item, e.index, e.orig, (dx, dy) => anchorTo(d, a.p, dx, dy));
-    for (const e of d.ends || []) dragLine(e.item, e.index, e.orig, (dx, dy) => [r47(e.orig[e.index][0] + dx), r47(e.orig[e.index][1] + dy)]);
+    for (const e of d.ends || []) dragLine(e.item, e.index, e.orig, (dx, dy) => [r48(e.orig[e.index][0] + dx), r48(e.orig[e.index][1] + dy)]);
     const whole2 = new Set(d.items.filter((e) => LINE_KINDS.has(e.kind)).map((e) => e.item.id));
     for (const L of sim.drag.slice()) {
       L.cache = d.mode ? [] : simCache(doc2, sim, L, whole2, lineOf2);
@@ -255352,12 +255988,12 @@ was dropped because the destination already has the sheet or one of its subsheet
     } else if (nulLine(line3)) {
     } else if (attached && (Math.abs(U[0] - Sel[0]) <= 1e-5 || Math.abs(U[1] - Sel[1]) <= 1e-5)) {
       const g2 = sim.grid, gY = sim.gridY || g2;
-      const xMove = r47((Math.abs(U[0] - Sel[0]) - bend.x * g2) * sgn(Sel[0] - U[0])), yMove = r47((Math.abs(U[1] - Sel[1]) - bend.y * gY) * sgn(Sel[1] - U[1]));
-      const a = fresh2([r47(U[0] + xMove), r47(U[1] + yMove)], U);
+      const xMove = r48((Math.abs(U[0] - Sel[0]) - bend.x * g2) * sgn(Sel[0] - U[0])), yMove = r48((Math.abs(U[1] - Sel[1]) - bend.y * gY) * sgn(Sel[1] - U[1]));
+      const a = fresh2([r48(U[0] + xMove), r48(U[1] + yMove)], U);
       const b = fresh2(plus(a.pts[0], s2), a.pts[0]);
       bend.x += s2[1] ? 1 : 0;
       bend.y += s2[0] ? 1 : 0;
-      line3.pts[u] = [r47(U[0] + (s2[0] ? s2[0] : xMove)), r47(U[1] + (s2[1] ? s2[1] : yMove))];
+      line3.pts[u] = [r48(U[0] + (s2[0] ? s2[0] : xMove)), r48(U[1] + (s2[1] ? s2[1] : yMove))];
       for (const c of line3.cache || []) {
         const lb = c.label ? sim.labels.find((x) => x.item === c.label) : null;
         if (!lb) continue;
@@ -255377,7 +256013,7 @@ was dropped because the destination already has the sheet or one of its subsheet
     const phases = /* @__PURE__ */ new Map();
     let lead = null;
     for (const L of sim.drag) {
-      const t = L.target(dx, dy), tot = [r47(t[0] - L.p0[0]), r47(t[1] - L.p0[1])], dl = [r47(tot[0] - L.off[0]), r47(tot[1] - L.off[1])];
+      const t = L.target(dx, dy), tot = [r48(t[0] - L.p0[0]), r48(t[1] - L.p0[1])], dl = [r48(tot[0] - L.off[0]), r48(tot[1] - L.off[1])];
       const xs = splitMove(L.off[0], dl[0]), ys = splitMove(L.off[1], dl[1]);
       phases.set(L, [[xs[0], 0], [xs[1], 0], [0, ys[0]], [0, ys[1]]]);
       L.off = tot;
@@ -255414,7 +256050,7 @@ was dropped because the destination already has the sheet or one of its subsheet
           }
           continue;
         }
-        const ds = [r47(st[0] - lb.ls[0]), r47(st[1] - lb.ls[1])], de = [r47(en[0] - lb.le[0]), r47(en[1] - lb.le[1])];
+        const ds = [r48(st[0] - lb.ls[0]), r48(st[1] - lb.ls[1])], de = [r48(en[0] - lb.le[0]), r48(en[1] - lb.le[1])];
         if (same(ds, de, 1e-5)) {
           lb.pos = plus(lb.orig, ds);
           continue;
@@ -255423,7 +256059,7 @@ was dropped because the destination already has the sheet or one of its subsheet
         lb.pos = plus(lb.orig, startDrags ? de : ds);
         if (segDist5(lb.pos, st, en) > 1e-3) {
           const vx = en[0] - st[0], vy = en[1] - st[1], l2 = vx * vx + vy * vy, t = l2 ? Math.max(0, Math.min(1, ((lb.pos[0] - st[0]) * vx + (lb.pos[1] - st[1]) * vy) / l2)) : 0;
-          lb.pos = [r47(st[0] + t * vx), r47(st[1] + t * vy)];
+          lb.pos = [r48(st[0] + t * vx), r48(st[1] + t * vy)];
           if (same(lb.pos, startDrags ? st : en, 1e-5)) lb.track = true;
         }
       }
@@ -255446,7 +256082,7 @@ was dropped because the destination already has the sheet or one of its subsheet
     }
     for (const lb of sim.labels) {
       const to = pristine ? lb.orig : lb.pos, [cx, cy] = atOf3(lb.item.node);
-      shiftNode(lb.item.kind, lb.item.node, r47(to[0] - cx), r47(to[1] - cy));
+      shiftNode(lb.item.kind, lb.item.node, r48(to[0] - cx), r48(to[1] - cy));
       K23.replaceChange(doc2, lb.item);
     }
   }
@@ -255474,7 +256110,7 @@ was dropped because the destination already has the sheet or one of its subsheet
     if (S8.drag) endDrag(ctx, false);
     if (byPointer) S8.dragMode = S8.mouseDragMode || "drag";
     const item = list[0] || partial[0].item;
-    const whole2 = list.length && !partial.length && !(opts2 && opts2.plain), cur2 = ctx.snap([mm6[0], mm6[1]]).map(r47);
+    const whole2 = list.length && !partial.length && !(opts2 && opts2.plain), cur2 = ctx.snap([mm6[0], mm6[1]]).map(r48);
     const bdo = whole2 && S8.moveWarpsCursor !== false && !(list.length === 1 && !movableFromAnchorPoint(doc2, list[0]));
     const anchor0 = bdo ? bestDragOrigin(ctx, list, cur2) : whole2 ? cur2 : list.length ? anchorOf2(item.kind, item.node) : partial[0].orig[partial[0].index].slice();
     if (bdo && typeof ctx.warpCursor === "function") ctx.warpCursor(anchor0);
@@ -255597,14 +256233,14 @@ was dropped because the destination already has the sheet or one of its subsheet
         restoreNode(e.item.node, e.base);
         if (dx || dy) shiftNode(e.kind, e.item.node, dx, dy);
       } else if (!dx && !dy) restoreNode(e.item.node, e.orig);
-      else shiftNode(e.kind, e.item.node, r47(dx - d.applied[0]), r47(dy - d.applied[1]));
+      else shiftNode(e.kind, e.item.node, r48(dx - d.applied[0]), r48(dy - d.applied[1]));
       K23.replaceChange(doc2, e.item);
     }
     d.applied = [dx, dy];
     for (const r of d.riders) {
       if (r.base) restoreNode(r.item.node, r.base);
       const [cx, cy] = atOf3(r.item.node);
-      shiftNode(r.item.kind, r.item.node, r47(r.orig[0] + dx - cx), r47(r.orig[1] + dy - cy));
+      shiftNode(r.item.kind, r.item.node, r48(r.orig[0] + dx - cx), r48(r.orig[1] + dy - cy));
       K23.replaceChange(doc2, r.item);
     }
     d.preview = [];
@@ -255615,7 +256251,7 @@ was dropped because the destination already has the sheet or one of its subsheet
     const sim = connected && !pristine ? simAt(doc2, d, dx, dy) : null;
     for (const e of d.ends || []) {
       if (sim && sim.byId.has(e.item.id)) continue;
-      const pts2 = e.orig.map((q6) => connected || pristine ? q6.slice() : [r47(q6[0] + dx), r47(q6[1] + dy)]);
+      const pts2 = e.orig.map((q6) => connected || pristine ? q6.slice() : [r48(q6[0] + dx), r48(q6[1] + dy)]);
       setPts2(e.item.node, pts2);
       K23.replaceChange(doc2, e.item);
     }
@@ -255631,7 +256267,7 @@ was dropped because the destination already has the sheet or one of its subsheet
       for (const f5 of a.followers) {
         const to = connected ? Pn : f5.orig;
         const [cx, cy] = atOf3(f5.item.node);
-        shiftNode(f5.item.kind, f5.item.node, r47(to[0] - cx), r47(to[1] - cy));
+        shiftNode(f5.item.kind, f5.item.node, r48(to[0] - cx), r48(to[1] - cy));
         K23.replaceChange(doc2, f5.item);
       }
       if (connected && a.stub && !same(a.p, Pn)) d.preview.push({ kind: a.stub.kind, pts: [a.p, Pn] });
@@ -255641,7 +256277,7 @@ was dropped because the destination already has the sheet or one of its subsheet
   }
   function anchorTo(d, p, dx, dy) {
     const q6 = d.mapPt ? d.mapPt(p) : p;
-    return [r47(q6[0] + dx), r47(q6[1] + dy)];
+    return [r48(q6[0] + dx), r48(q6[1] + dy)];
   }
   function restorePristine(doc2, d) {
     for (const e of d.items) if (e.base) {
@@ -255659,7 +256295,7 @@ was dropped because the destination already has the sheet or one of its subsheet
       }
       for (const f5 of a.followers) {
         const [cx, cy] = atOf3(f5.item.node);
-        shiftNode(f5.item.kind, f5.item.node, r47(f5.orig[0] - cx), r47(f5.orig[1] - cy));
+        shiftNode(f5.item.kind, f5.item.node, r48(f5.orig[0] - cx), r48(f5.orig[1] - cy));
         K23.replaceChange(doc2, f5.item);
       }
     }
@@ -255696,12 +256332,12 @@ was dropped because the destination already has the sheet or one of its subsheet
     if (d.ctrlAtStart && ev && !ctrl) d.ctrlAtStart = false;
     const raw2 = [mm6[0] - d.grab[0], mm6[1] - d.grab[1]];
     const snapped = () => resolveSnap(ctx, raw2, selectionSnapKind(d.items.map((e) => e.item)), { shiftKey: !!(ev && ev.shiftKey), ctrlKey: ctrl && !d.ctrlAtStart, metaKey: false, altKey: !!(ev && ev.altKey) }, movingIds(d)).p;
-    const key4 = keyboardCursorKey();
-    if (key4) d.axis = axisLockKey(d.axis || newAxisLock(), key4);
+    const key5 = keyboardCursorKey();
+    if (key5) d.axis = axisLockKey(d.axis || newAxisLock(), key5);
     const prev = [d.anchor0[0] + d.last[0], d.anchor0[1] + d.last[1]];
     const sp = smartDragFrame(ctx, d, raw2, snapped(), { shiftKey: !!(ev && ev.shiftKey), gridOff: ctrl && !d.ctrlAtStart }, d.axis ? d.axis.lock : "");
     const t = applyAxisLock(d.axis ? d.axis.lock : "", sp, prev);
-    const dx = r47(t[0] - d.anchor0[0]), dy = r47(t[1] - d.anchor0[1]);
+    const dx = r48(t[0] - d.anchor0[0]), dy = r48(t[1] - d.anchor0[1]);
     if (dx === d.last[0] && dy === d.last[1]) return;
     d.last = [dx, dy];
     d.moved = true;
@@ -255727,17 +256363,17 @@ was dropped because the destination already has the sheet or one of its subsheet
     }
     if (sheet && ids.has(sheet.id)) sheet = null;
     if (!sheet) {
-      let box3 = null;
+      let box4 = null;
       for (const it of sel) {
         const b = it.bbox;
-        if (b) box3 = box3 ? [Math.min(box3[0], b[0]), Math.min(box3[1], b[1]), Math.max(box3[2], b[2]), Math.max(box3[3], b[3])] : [b[0], b[1], b[2], b[3]];
+        if (b) box4 = box4 ? [Math.min(box4[0], b[0]), Math.min(box4[1], b[1]), Math.max(box4[2], b[2]), Math.max(box4[3], b[3])] : [b[0], b[1], b[2], b[3]];
       }
-      if (box3 && box3[2] > box3[0] && box3[3] > box3[1]) {
-        const centre = [(box3[0] + box3[2]) / 2, (box3[1] + box3[3]) / 2];
+      if (box4 && box4[2] > box4[0] && box4[3] > box4[1]) {
+        const centre = [(box4[0] + box4[2]) / 2, (box4[1] + box4[3]) / 2];
         for (const it of doc2.items.values()) {
           if (it.kind !== "sheet" || ids.has(it.id)) continue;
           const b = body(it);
-          if (b[0] <= box3[0] && b[1] <= box3[1] && b[2] >= box3[2] && b[3] >= box3[3] || holds(b, centre)) {
+          if (b[0] <= box4[0] && b[1] <= box4[1] && b[2] >= box4[2] && b[3] >= box4[3] || holds(b, centre)) {
             sheet = it;
             break;
           }
@@ -255756,18 +256392,18 @@ was dropped because the destination already has the sheet or one of its subsheet
   }
   function dropIntoSheet(ctx, d, sheet, dx, dy) {
     const doc2 = ctx.doc, sel = [...d.items.map((e) => ({ item: e.item, kind: e.kind })), ...(d.ends || []).map((e) => ({ item: e.item, kind: e.item.kind }))];
-    let box3 = null;
+    let box4 = null;
     const touched = [], nodes = [];
     for (const { item, kind } of sel) {
       const b = item.bbox;
-      if (b) box3 = box3 ? [Math.min(box3[0], b[0]), Math.min(box3[1], b[1]), Math.max(box3[2], b[2]), Math.max(box3[3], b[3])] : [b[0], b[1], b[2], b[3]];
+      if (b) box4 = box4 ? [Math.min(box4[0], b[0]), Math.min(box4[1], b[1]), Math.max(box4[2], b[2]), Math.max(box4[3], b[3])] : [b[0], b[1], b[2], b[3]];
       nodes.push({ kind, node: deep(item.node) });
     }
     applyDrag(doc2, d, 0, 0, true);
     restorePristine(doc2, d);
     for (const { item } of sel) touched.push(...connPoints2(doc2, item));
     setSelectionIds(ctx, []);
-    const b0 = box3 || [0, 0, 0, 0];
+    const b0 = box4 || [0, 0, 0, 0];
     const placed = (sub6) => {
       let ox = -b0[0], oy = -b0[1];
       const hit5 = () => {
@@ -255782,8 +256418,8 @@ was dropped because the destination already has the sheet or one of its subsheet
         ox += 1.27;
         oy += 1.27;
       }
-      ox = r47(ox);
-      oy = r47(oy);
+      ox = r48(ox);
+      oy = r48(oy);
       for (const { kind, node: node2 } of nodes) shiftNode(kind, node2, ox, oy);
     };
     const removal = () => {
@@ -255946,14 +256582,14 @@ was dropped because the destination already has the sheet or one of its subsheet
       for (const lb of sim.labels) {
         if (same(lb.pos, lb.orig, 1e-5)) continue;
         const n3 = deep(lb.item.node), [cx, cy] = atOf3(n3);
-        shiftNode(lb.item.kind, n3, r47(lb.pos[0] - cx), r47(lb.pos[1] - cy));
+        shiftNode(lb.item.kind, n3, r48(lb.pos[0] - cx), r48(lb.pos[1] - cy));
         put5(modChange(doc2, lb.item, n3));
         touched.push(lb.orig, lb.pos);
       }
     }
     for (const e of d.ends || []) {
       if (sim && sim.byId.has(e.item.id)) continue;
-      const pts2 = e.orig.map((q6) => [r47(q6[0] + dx), r47(q6[1] + dy)]);
+      const pts2 = e.orig.map((q6) => [r48(q6[0] + dx), r48(q6[1] + dy)]);
       touched.push(...e.orig, ...pts2);
       const n3 = deep(e.item.node);
       setPts2(n3, pts2);
@@ -255961,7 +256597,7 @@ was dropped because the destination already has the sheet or one of its subsheet
     }
     for (const e of d.items) for (const p of d.local && isNetLine(e.kind) ? ptsOf4(e.item.node) : connPoints2(doc2, e.item)) {
       if (!d.local) touched.push(p);
-      touched.push([r47(p[0] + dx), r47(p[1] + dy)]);
+      touched.push([r48(p[0] + dx), r48(p[1] + dy)]);
     }
     for (const p of d.touched0 || []) touched.push(p);
     if (connected) for (const a of d.anchors) {
@@ -255977,7 +256613,7 @@ was dropped because the destination already has the sheet or one of its subsheet
       }
       for (const f5 of a.followers) {
         const n3 = deep(f5.item.node), [cx, cy] = atOf3(n3);
-        shiftNode(f5.item.kind, n3, r47(Pn[0] - cx), r47(Pn[1] - cy));
+        shiftNode(f5.item.kind, n3, r48(Pn[0] - cx), r48(Pn[1] - cy));
         put5(modChange(doc2, f5.item, n3));
       }
       if (a.stub && !same(a.p, Pn)) {
@@ -256017,12 +256653,12 @@ was dropped because the destination already has the sheet or one of its subsheet
         const at24 = atOf3(j.node).slice(0, 2), to = ptsOf4(line3.node)[h3.index];
         if (same(to, at24) || analyzePoint(doc2, at24, false).allows || !explicitJunctionNeeded2(doc2, to)) continue;
         const n3 = deep(j.node), a = kid13(n3, "at");
-        a[1] = r47(to[0]);
-        a[2] = r47(to[1]);
+        a[1] = r48(to[0]);
+        a[2] = r48(to[1]);
         t.modify(j, n3);
       }
       const pts2 = [], seen = /* @__PURE__ */ new Set(), push = (p) => {
-        const k = r47(p[0]) + "," + r47(p[1]);
+        const k = r48(p[0]) + "," + r48(p[1]);
         if (!seen.has(k)) {
           seen.add(k);
           pts2.push(p);
@@ -256158,19 +256794,19 @@ was dropped because the destination already has the sheet or one of its subsheet
     }
     return true;
   }
-  function boxLineFlags(doc2, it, box3, contained) {
+  function boxLineFlags(doc2, it, box4, contained) {
     if (!LINE_KINDS.has(it.kind)) return void 0;
     const pts2 = ptsOf4(it.node);
     if (pts2.length !== 2) return void 0;
-    const [x0, y0, x1, y1] = box3, inBox3 = (q6) => q6[0] >= x0 && q6[0] <= x1 && q6[1] >= y0 && q6[1] <= y1;
+    const [x0, y0, x1, y1] = box4, inBox3 = (q6) => q6[0] >= x0 && q6[0] <= x1 && q6[1] >= y0 && q6[1] <= y1;
     const a = inBox3(pts2[0]), b = inBox3(pts2[1]);
     if (a && b) return "whole";
-    if (!contained) return segHitsBox2(pts2[0], pts2[1], box3) ? "whole" : null;
+    if (!contained) return segHitsBox2(pts2[0], pts2[1], box4) ? "whole" : null;
     const s2 = a && lineEndDangling(doc2, it, 0), e = b && lineEndDangling(doc2, it, 1);
     return s2 && e ? "whole" : s2 ? 0 : e ? 1 : null;
   }
-  function segHitsBox2(a, b, box3) {
-    const [x0, y0, x1, y1] = box3;
+  function segHitsBox2(a, b, box4) {
+    const [x0, y0, x1, y1] = box4;
     let t0 = 0, t1 = 1;
     const dx = b[0] - a[0], dy = b[1] - a[1];
     const clip2 = (p, q6) => {
@@ -256644,17 +257280,17 @@ was dropped because the destination already has the sheet or one of its subsheet
     if (combo2 === "Ctrl+Y" || combo2 === "Ctrl+Shift+Z") return true;
     return false;
   }
-  function onKey(key4, ev, ctx) {
+  function onKey(key5, ev, ctx) {
     S8.ctx = ctx;
     installDom(ctx);
     if (ctx.viewOnly) return false;
-    const lower22 = key4.length === 1 ? key4.toLowerCase() : key4;
+    const lower22 = key5.length === 1 ? key5.toLowerCase() : key5;
     const armTool = (id, _kind) => hotkeyTool(ctx, id);
-    if (S8.wire && wireKey(ctx, key4 === "Backspace" ? "Backspace" : key4 === "Delete" ? "Del" : key4)) return true;
+    if (S8.wire && wireKey(ctx, key5 === "Backspace" ? "Backspace" : key5 === "Delete" ? "Del" : key5)) return true;
     if (S8.wire && lower22 === "r") {
       const lb = S8.unfold ? ctx.doc.items.get(S8.unfold.labelId) : null;
       if (lb) {
-        setTextRot(lb.kind, lb.node, atOf3(lb.node)[2] + (key4 === "R" && ev && ev.shiftKey ? 270 : 90));
+        setTextRot(lb.kind, lb.node, atOf3(lb.node)[2] + (key5 === "R" && ev && ev.shiftKey ? 270 : 90));
         S8.unfoldSpin = atOf3(lb.node)[2] || 0;
         K23.replaceChange(ctx.doc, lb);
         ctx.requestRender();
@@ -256662,26 +257298,26 @@ was dropped because the destination already has the sheet or one of its subsheet
       return true;
     }
     if (S8.draw && S8.draw.arc) {
-      if (key4 === "End") {
+      if (key5 === "End") {
         finishSchArc(ctx);
         return true;
       }
-      if (key4 === "Backspace" || key4 === "Delete" && S8.draw.started) {
+      if (key5 === "Backspace" || key5 === "Delete" && S8.draw.started) {
         schArcBackup(ctx);
         return true;
       }
-      if (key4 === "/") {
+      if (key5 === "/") {
         if (ev && ev.altKey) switchSchArcMode(ctx, (schArcDrawMode() + 1) % 5);
         else schArcPosture(ctx);
         return true;
       }
-      if (key4 === "Escape") {
+      if (key5 === "Escape") {
         cancelDraw(ctx);
         return true;
       }
     }
     if (S8.draw && !S8.draw.await) {
-      if (key4 === "End") {
+      if (key5 === "End") {
         const sh = S8.draw.shape, n3 = S8.draw.pts.length;
         if (sh === "sheet" || sh === "table" || sh === "rect" || sh === "circle" || sh === "textbox" || sh === "ellipse") {
           if (n3 === 1) drawClick(ctx, sh, S8.draw.cur.slice());
@@ -256689,20 +257325,20 @@ was dropped because the destination already has the sheet or one of its subsheet
         else cancelDraw(ctx);
         return true;
       }
-      if (key4 === "Backspace") {
+      if (key5 === "Backspace") {
         if (S8.draw.shape !== "sheet" && S8.draw.shape !== "table") undoDrawPoint(ctx);
         return true;
       }
-      if (key4 === "Delete" && S8.draw.shape === "rulearea") {
+      if (key5 === "Delete" && S8.draw.shape === "rulearea") {
         undoDrawPoint(ctx);
         return true;
       }
-      if (key4 === "Escape") {
+      if (key5 === "Escape") {
         cancelDraw(ctx);
         return true;
       }
     }
-    switch (key4) {
+    switch (key5) {
       case "`":
         return highlightNetNow(ctx);
       // SCH_ACTIONS::highlightNet: at once, no tool
@@ -256871,11 +257507,11 @@ was dropped because the destination already has the sheet or one of its subsheet
   }
   var PANEL_CSS = "position:absolute;z-index:30;background:var(--panel,#fff);color:var(--ink,#1b1b1b);border:1px solid var(--line,#ccc);border-radius:4px;box-shadow:var(--shadow,0 6px 20px #0003);font:12px var(--font,system-ui,sans-serif);";
   var INPUT_CSS = "background:var(--paper,#f5f4ef);color:inherit;border:1px solid var(--line,#ccc);border-radius:3px;padding:3px 6px;font:12px var(--mono,ui-monospace,monospace);outline:none;";
-  function placePanel(box3, client) {
+  function placePanel(box4, client) {
     const r = S8.ctx.stage.getBoundingClientRect();
     const x = client ? client[0] - r.left + 10 : 12, y = client ? client[1] - r.top + 10 : 12;
-    box3.style.left = Math.max(4, Math.min(r.width - 280, x)) + "px";
-    box3.style.top = Math.max(4, Math.min(r.height - 60, y)) + "px";
+    box4.style.left = Math.max(4, Math.min(r.width - 280, x)) + "px";
+    box4.style.top = Math.max(4, Math.min(r.height - 60, y)) + "px";
   }
   var promptImpl = function(title, initial, client, done2) {
     if (!hasDom()) {
@@ -256883,12 +257519,12 @@ was dropped because the destination already has the sheet or one of its subsheet
       return;
     }
     closePrompt();
-    const box3 = el5("div", PANEL_CSS + "display:flex;gap:6px;align-items:center;padding:5px 8px;");
-    box3.appendChild(el5("span", "color:var(--ink-2,#666);white-space:nowrap", title));
+    const box4 = el5("div", PANEL_CSS + "display:flex;gap:6px;align-items:center;padding:5px 8px;");
+    box4.appendChild(el5("span", "color:var(--ink-2,#666);white-space:nowrap", title));
     const inp = el5("input", INPUT_CSS + "width:170px");
     inp.value = initial || "";
     inp.spellcheck = false;
-    box3.appendChild(inp);
+    box4.appendChild(inp);
     let closed = false;
     const finish2 = (v) => {
       if (closed) return;
@@ -256902,9 +257538,9 @@ was dropped because the destination already has the sheet or one of its subsheet
       else if (ev.key === "Escape") finish2(null);
     });
     inp.addEventListener("blur", () => setTimeout(() => finish2(null), 0));
-    placePanel(box3, client);
-    S8.ctx.stage.appendChild(box3);
-    S8.prompt = box3;
+    placePanel(box4, client);
+    S8.ctx.stage.appendChild(box4);
+    S8.prompt = box4;
     inp.focus();
     inp.select();
   };
@@ -256931,7 +257567,12 @@ was dropped because the destination already has the sheet or one of its subsheet
   }
   function pickSymbol(ctx, name) {
     closePicker();
-    startCarry(ctx, "symbol", symbolNode(ctx.doc, name, S8.cursor || [0, 0], 0, ""), S8.cursor);
+    let node2 = symbolNode(ctx.doc, name, S8.cursor || [0, 0], 0, "");
+    if (apPrefs().enable && isPowerSymbol(ctx.doc, name)) {
+      const item = ghost(ctx.doc, node2);
+      if (item) node2 = autoplaceNode(ctx.doc, item, { compactPower: "only" }) || node2;
+    }
+    startCarry(ctx, "symbol", node2, S8.cursor);
   }
   function openPicker(ctx, client, opts2) {
     if (!hasDom()) return;
@@ -256942,16 +257583,16 @@ was dropped because the destination already has the sheet or one of its subsheet
     }
     const o = opts2 || {};
     const names2 = o.names || Array.from(ctx.doc.lib.keys()).sort((a, b) => a.localeCompare(b));
-    const box3 = el5("div", PANEL_CSS + "width:260px;padding:6px;display:flex;flex-direction:column;gap:6px;");
+    const box4 = el5("div", PANEL_CSS + "width:260px;padding:6px;display:flex;flex-direction:column;gap:6px;");
     const head3 = el5("div", "display:flex;gap:6px;align-items:center");
     head3.appendChild(el5("span", "color:var(--ink-2,#666);white-space:nowrap", o.title || "Place symbol"));
     const inp = el5("input", INPUT_CSS + "flex:1;min-width:0");
     inp.placeholder = "filter\u2026";
     inp.spellcheck = false;
     head3.appendChild(inp);
-    box3.appendChild(head3);
+    box4.appendChild(head3);
     const list = el5("div", "max-height:240px;overflow:auto;border-top:1px solid var(--line,#ccc)");
-    box3.appendChild(list);
+    box4.appendChild(list);
     const pick2 = (name) => pickSymbol(ctx, name);
     const fill22 = () => {
       const q6 = inp.value.trim().toLowerCase();
@@ -256977,9 +257618,9 @@ was dropped because the destination already has the sheet or one of its subsheet
       }
     });
     fill22();
-    placePanel(box3, client);
-    ctx.stage.appendChild(box3);
-    S8.picker = box3;
+    placePanel(box4, client);
+    ctx.stage.appendChild(box4);
+    S8.picker = box4;
     inp.focus();
   }
   function closePicker() {
@@ -257379,7 +258020,7 @@ was dropped because the destination already has the sheet or one of its subsheet
     return node2;
   }
   function promptFor(ctx, kind, mm6, client) {
-    const p = ctx.snap([mm6[0], mm6[1]]).map(r47);
+    const p = ctx.snap([mm6[0], mm6[1]]).map(r48);
     const KD2 = typeof root8.KDialogs !== "undefined" ? root8.KDialogs : null;
     if (KD2 && KD2.openNew && !ctx.viewOnly) {
       const node2 = newLabelNode(ctx, kind, p);
@@ -257414,7 +258055,7 @@ was dropped because the destination already has the sheet or one of its subsheet
       promptFor(ctx, "netclass_flag", mm6, client);
       return;
     }
-    const p = ctx.snap([mm6[0], mm6[1]]).map(r47);
+    const p = ctx.snap([mm6[0], mm6[1]]).map(r48);
     promptImpl("Netclass", "", client, (name) => {
       if (name) placeClassLabel(ctx, name, p, 0);
     });
@@ -257437,16 +258078,16 @@ was dropped because the destination already has the sheet or one of its subsheet
     if (!lib) return out2;
     const [ax, ay, rot22] = atOf3(n3), mN = kid13(n3, "mirror"), T = K23.symbolTransform(rot22, mN ? str20(mN[1]) : "");
     const unit3 = kid13(n3, "unit") ? num25(kid13(n3, "unit")[1], 1) : 1, styleN = kid13(n3, "body_style") || kid13(n3, "convert"), style = styleN ? num25(styleN[1], 1) : 1;
-    const key4 = ax + "," + ay + "," + rot22 + "," + (mN ? str20(mN[1]) : "") + "," + unit3 + "," + style;
+    const key5 = ax + "," + ay + "," + rot22 + "," + (mN ? str20(mN[1]) : "") + "," + unit3 + "," + style;
     const hit5 = PIN_CACHE.get(n3);
-    if (hit5 && hit5.lib === lib && hit5.key === key4) return hit5.pins.slice();
+    if (hit5 && hit5.lib === lib && hit5.key === key5) return hit5.pins.slice();
     const pins2 = symbolPinsOf(lib, ax, ay, T, unit3, style);
-    PIN_CACHE.set(n3, { lib, key: key4, pins: pins2 });
+    PIN_CACHE.set(n3, { lib, key: key5, pins: pins2 });
     return pins2.slice();
   }
   function symbolPinsOf(lib, ax, ay, T, unit3, style) {
     const out2 = [];
-    const tf2 = (lx, ly) => [r47(ax + T[0] * lx + T[1] * ly), r47(ay + T[2] * lx + T[3] * ly)];
+    const tf2 = (lx, ly) => [r48(ax + T[0] * lx + T[1] * ly), r48(ay + T[2] * lx + T[3] * ly)];
     for (const sub6 of kids9(lib, "symbol")) {
       const m = str20(sub6[1]).match(/_(\d+)_(\d+)$/);
       const u = m ? +m[1] : 0, s2 = m ? +m[2] : 1;
@@ -257508,7 +258149,7 @@ was dropped because the destination already has the sheet or one of its subsheet
   var kiround = (v) => v < 0 ? -Math.round(-v) : Math.round(v);
   var toIU22 = (mm6) => kiround(mm6 * IU22);
   var idiv2 = (a, b) => Math.trunc(a / b);
-  var mmOf = (v) => r47(v / IU22);
+  var mmOf = (v) => r48(v / IU22);
   var roundIU2 = (v, n3, up) => v % n3 ? n3 * (idiv2(v, n3) + (up ? 1 : 0)) : v;
   function fieldHidden2(p) {
     const h3 = kid13(p, "hide");
@@ -257516,7 +258157,7 @@ was dropped because the destination already has the sheet or one of its subsheet
     const ef = kid13(p, "effects");
     return !!(ef && (ef.includes("hide") || kid13(ef, "hide") && str20(kid13(ef, "hide")[1]) !== "no"));
   }
-  var yesFlag = (n3, key4) => !!n3 && (n3.includes(key4) || !!kid13(n3, key4) && str20(kid13(n3, key4)[1]) !== "no");
+  var yesFlag = (n3, key5) => !!n3 && (n3.includes(key5) || !!kid13(n3, key5) && str20(kid13(n3, key5)[1]) !== "no");
   function textPenIU(p) {
     const ef = kid13(p, "effects"), f5 = ef && kid13(ef, "font"), s2 = f5 && kid13(f5, "size"), th = f5 && kid13(f5, "thickness");
     const h3 = toIU22(s2 ? num25(s2[1], 1.27) : 1.27), w = toIU22(s2 ? num25(s2[2], num25(s2[1], 1.27)) : 1.27), bold2 = yesFlag(f5, "bold");
@@ -257550,7 +258191,7 @@ was dropped because the destination already has the sheet or one of its subsheet
       return allUnits || !(u !== 0 && u !== unit3 || m && s2 !== 0 && s2 !== style);
     });
   }
-  function bodyBoxIU(doc2, item) {
+  function bodyBoxIU(doc2, item, defaultPen = 0) {
     const n3 = item.node, libId = str20((kid13(n3, "lib_name") || kid13(n3, "lib_id") || [])[1]);
     const lib = K23.resolveLib(doc2, libId) || K23.resolveLib(doc2, symbolLibId(n3));
     const [ax, ay, rot22] = atOf3(n3), mN = kid13(n3, "mirror"), T = K23.symbolTransform(rot22, mN ? str20(mN[1]) : "");
@@ -257560,8 +258201,9 @@ was dropped because the destination already has the sheet or one of its subsheet
       for (const [x, y] of pts2) b = merge2(b, x - grow7, y - grow7, x + grow7, y + grow7);
     };
     const half = (g2) => {
+      if (defaultPen === null) return 0;
       const st = kid13(g2, "stroke"), w = st && kid13(st, "width");
-      return idiv2(Math.max(0, w ? toIU22(num25(w[1])) : 0), 2);
+      return idiv2(Math.max(0, toIU22(w && num25(w[1]) || defaultPen)), 2);
     };
     if (lib) for (const sub6 of drawnSubs(lib, n3, false)) for (const g2 of sub6.slice(2)) {
       if (!Array.isArray(g2) || yesFlag(g2, "private")) continue;
@@ -257660,6 +258302,26 @@ was dropped because the destination already has the sheet or one of its subsheet
     const a = S8.autoplace;
     return { enable: !a || a.enable !== false, justify: !a || a.justify !== false, align: !a || a.align !== false };
   }
+  function powerValuePosition(doc2, item, side) {
+    if (!symbolIsPower(doc2, item) || /(?:^|:)PWR_FLAG$/i.test(symbolLibId(item.node))) return null;
+    const pins2 = symbolPins(doc2, item);
+    if (pins2.length !== 1 || pins2[0].type !== "power_in") return null;
+    const { x, y } = pins2[0], outline2 = bodyBoxIU(doc2, item, null);
+    if (side !== Math.sign(outline2[1] + outline2[3] - 2 * toIU22(y))) return null;
+    const drawn = { ...item };
+    if (!drawn.geom?.length) K23.buildGeom(doc2, drawn);
+    const g2 = drawn.geom.find((g22) => g22.t === "text" && g22.field === "Value");
+    if (!g2 || !(Number(g2.size) > 0)) return null;
+    const extent = side * (outline2[side < 0 ? 1 : 3] - toIU22(y));
+    if (extent === toIU22(2.54) && toIU22(Number(g2.size)) === GRID50) return [toIU22(x), toIU22(y) + side * 3 * GRID50];
+    const h3 = Number(g2.size), pen = Number(g2.w) || h3 / 8, line3 = K23.strokeLine(String(g2.raw || g2.text), !!g2.italic);
+    const [, baseline] = K23.strokeOrigin(line3.advance, "center", "middle", pen / (Number(g2.sizeX) || h3), pen / h3);
+    let near2 = Infinity;
+    for (const stroke of line3.strokes) for (let i = 1; i < stroke.length; i += 2) near2 = Math.min(near2, side * stroke[i]);
+    if (!Number.isFinite(near2)) return null;
+    const body = bodyBoxIU(doc2, item, K23.schPen?.() ?? 0.1524), edge = side < 0 ? body[1] : body[3];
+    return [toIU22(x), edge + toIU22(side * (0.55 + pen / 2 - near2 * h3) - baseline * h3)];
+  }
   function autoplaceNode(doc2, item, opts2) {
     opts2 = opts2 || {};
     const manual = opts2.manual === void 0 ? !!item.id && manualAutoplaced.has(item.id) : opts2.manual !== false, prefs3 = apPrefs();
@@ -257743,22 +258405,22 @@ was dropped because the destination already has the sheet or one of its subsheet
       const pts2 = ptsOf4(it.node), line3 = isNetLine(it.kind) || it.kind === "polyline" && pts2.length === 2;
       colliders.push({ box: it.bbox.map(toIU22), line: line3 ? pts2 : null });
     }
-    const hits3 = (box3) => colliders.filter((c) => {
+    const hits3 = (box4) => colliders.filter((c) => {
       const b = c.box;
-      return b[0] <= box3[2] && b[2] >= box3[0] && b[1] <= box3[3] && b[3] >= box3[1];
+      return b[0] <= box4[2] && b[2] >= box4[0] && b[1] <= box4[3] && b[3] >= box4[1];
     });
     const horiz = (c) => !!c.line && c.line.length > 1 && toIU22(c.line[0][1]) === toIU22(c.line[c.line.length - 1][1]);
     const page = doc2.page, ds = doc2.drawingSheet, su = ds && ds.setup || { left: 10, right: 10, top: 10, bottom: 10 };
     const area22 = page ? [toIU22(su.left), toIU22(su.top), toIU22(page[0] - su.right), toIU22(page[1] - su.bottom)] : null;
     const checkArea = !!area22 && area22[2] - area22[0] > 0 && area22[3] - area22[1] > 0;
     const collision = (sp) => {
-      const [x, y] = place3(sp, fbox), box3 = [x, y, x + fbox.w, y + fbox.h];
+      const [x, y] = place3(sp, fbox), box4 = [x, y, x + fbox.w, y + fbox.h];
       let coll = "none";
-      for (const c of hits3(box3)) {
+      for (const c of hits3(box4)) {
         if (c.line && !SIDES[sp.side][0]) coll = horiz(c) && coll !== "objects" ? "hwires" : "objects";
         else coll = "objects";
       }
-      if (checkArea && !(box3[0] >= area22[0] && box3[1] >= area22[1] && box3[2] <= area22[2] && box3[3] <= area22[3])) coll = "objects";
+      if (checkArea && !(box4[0] >= area22[0] && box4[1] >= area22[1] && box4[2] <= area22[2] && box4[3] <= area22[3])) coll = "objects";
       return coll;
     };
     sides.reverse();
@@ -257798,6 +258460,8 @@ was dropped because the destination already has the sheet or one of its subsheet
         }
       }
     }
+    const compact = opts2.compactPower && sy && !fieldRot && !wireSpacing && fields.length === 1 && str20(fields[0][1]) === "Value" ? powerValuePosition(doc2, item, sy) : null;
+    if (!compact && opts2.compactPower === "only") return null;
     let lastY = by;
     fields.forEach((p, i) => {
       let ef = kid13(p, "effects");
@@ -257819,6 +258483,10 @@ was dropped because the destination already has the sheet or one of its subsheet
         if (sx) x = roundIU2(x, GRID50, sx >= 0);
         if (sy) y = roundIU2(y, GRID50, sy >= 0);
       }
+      if (compact && (prefs3.justify || !cur2)) {
+        [x, y] = compact;
+        hj = "center";
+      }
       const a = kid13(p, "at");
       const keep = a ? a.slice(4) : [];
       replaceKid2(p, ["at", mmOf(x), mmOf(y), fieldRot, ...keep]);
@@ -257838,12 +258506,20 @@ was dropped because the destination already has the sheet or one of its subsheet
     }
     return node2;
   }
+  function expectedPowerValue(doc2, item) {
+    if (item.kind !== "symbol" || isLockedNode(item.node) || Math.round(atOf3(item.node)[2]) % 180) return null;
+    const fields = autoplaceFields(item.node).filter((p) => !yesFlag(p, "do_not_autoplace"));
+    if (fields.length !== 1 || str20(fields[0][1]) !== "Value") return null;
+    const pt5 = powerValuePosition(doc2, item, -1) || powerValuePosition(doc2, item, 1);
+    return pt5 ? [mmOf(pt5[0]), mmOf(pt5[1])] : null;
+  }
   function autoplaceSelection(ctx, opts2) {
     if (!editable(ctx)) return false;
+    const requested = { manual: true, ...opts2, compactPower: true };
     const cr = carried(ctx);
     if (cr) {
       if (cr.item.kind !== "symbol") return false;
-      const n3 = autoplaceNode(ctx.doc, cr.item, opts2 || { manual: true });
+      const n3 = autoplaceNode(ctx.doc, cr.item, requested);
       if (n3) cr.write(n3);
       return !!n3;
     }
@@ -257863,7 +258539,7 @@ was dropped because the destination already has the sheet or one of its subsheet
         continue;
       }
       if (it.kind !== "symbol") continue;
-      const n3 = autoplaceNode(ctx.doc, it, opts2 || { manual: true });
+      const n3 = autoplaceNode(ctx.doc, it, requested);
       if (n3) changes.push(modChange(ctx.doc, it, n3));
     }
     if (!changes.length) return false;
@@ -257989,7 +258665,7 @@ was dropped because the destination already has the sheet or one of its subsheet
     return out2;
   }
   function schGuideMoving(doc2, items, offset) {
-    let box3 = null;
+    let box4 = null;
     const points2 = [], vertices = [];
     for (const it of items) {
       if (SKIP.has(it.kind)) {
@@ -257998,16 +258674,16 @@ was dropped because the destination already has the sheet or one of its subsheet
       }
       const t = schGuideTarget(doc2, it);
       if (!t) continue;
-      box3 = mergeBox3(box3, t.box);
+      box4 = mergeBox3(box4, t.box);
       for (const p of t.points || []) points2.push([p[0] - offset[0], p[1] - offset[1]]);
       for (const p of t.vertices || []) vertices.push([p[0] - offset[0], p[1] - offset[1]]);
     }
-    if (!box3 && points2.length) for (const p of points2) box3 = mergeBox3(box3, [p[0] + offset[0], p[1] + offset[1], p[0] + offset[0], p[1] + offset[1]]);
-    if (!box3) return null;
-    return { box: [box3[0] - offset[0], box3[1] - offset[1], box3[2] - offset[0], box3[3] - offset[1]], points: points2, vertices };
+    if (!box4 && points2.length) for (const p of points2) box4 = mergeBox3(box4, [p[0] + offset[0], p[1] + offset[1], p[0] + offset[0], p[1] + offset[1]]);
+    if (!box4) return null;
+    return { box: [box4[0] - offset[0], box4[1] - offset[1], box4[2] - offset[0], box4[3] - offset[1]], points: points2, vertices };
   }
-  function onConnectionGrid(v, off, grid2) {
-    const q6 = (v + off) / grid2;
+  function onConnectionGrid(v, off, grid3) {
+    const q6 = (v + off) / grid3;
     return Math.abs(q6 - Math.round(q6)) < 1e-4;
   }
   function smartDragFrame(ctx, d, raw2, snapped, mods2, lock) {
@@ -258017,10 +258693,10 @@ was dropped because the destination already has the sheet or one of its subsheet
     const doc2 = ctx.doc, items = d.items.map((e) => e.item), ids = new Set(items.map((it) => it.id));
     for (const r28 of d.riders || []) ids.add(r28.item.id);
     for (const e of d.ends || []) ids.add(e.item.id);
-    const view = viewBox(ctx), key4 = view ? view.map((v) => v.toFixed(1)).join(",") : "all";
+    const view = viewBox(ctx), key5 = view ? view.map((v) => v.toFixed(1)).join(",") : "all";
     let idx = d.smartIdx;
-    if (!idx || idx.key !== key4) {
-      idx = { key: key4, guides: new SmartGuides2(schGuideTargets(doc2, ids, view), s2) };
+    if (!idx || idx.key !== key5) {
+      idx = { key: key5, guides: new SmartGuides2(schGuideTargets(doc2, ids, view), s2) };
       d.smartIdx = idx;
     }
     const moving = schGuideMoving(doc2, items, d.last);
@@ -258053,10 +258729,10 @@ was dropped because the destination already has the sheet or one of its subsheet
     const s2 = schSmartGuideSettings(), st = S8;
     st.smartPoint = null;
     if (!s2.enabled || mods2.shiftKey || !ctx.doc) return snapped;
-    const view = viewBox(ctx), key4 = (view ? view.map((v) => v.toFixed(1)).join(",") : "all") + "|" + item.id;
+    const view = viewBox(ctx), key5 = (view ? view.map((v) => v.toFixed(1)).join(",") : "all") + "|" + item.id;
     let idx = st.smartPointIdx;
-    if (!idx || idx.key !== key4) {
-      idx = { key: key4, guides: new SmartGuides2(schGuideTargets(ctx.doc, /* @__PURE__ */ new Set([item.id]), view), s2) };
+    if (!idx || idx.key !== key5) {
+      idx = { key: key5, guides: new SmartGuides2(schGuideTargets(ctx.doc, /* @__PURE__ */ new Set([item.id]), view), s2) };
       st.smartPointIdx = idx;
     }
     const gx = ctx.gridPitch || 1.27, gy = ctx.gridPitchY || ctx.gridPitch || 1.27;
@@ -258110,27 +258786,27 @@ was dropped because the destination already has the sheet or one of its subsheet
     if (from === "text_box") {
       const s2 = kid13(n3, "size"), mg = kid13(n3, "margins"), size2 = fontSize(n3);
       const m = mg ? [num25(mg[1]), num25(mg[2]), num25(mg[3]), num25(mg[4])] : [TEXTBOX_MARGIN2, TEXTBOX_MARGIN2, TEXTBOX_MARGIN2, TEXTBOX_MARGIN2];
-      let box3 = [p[0] + m[0], p[1] + m[1], p[0] + num25(s2 && s2[1]) - m[2], p[1] + num25(s2 && s2[2]) - m[3]];
+      let box4 = [p[0] + m[0], p[1] + m[1], p[0] + num25(s2 && s2[1]) - m[2], p[1] + num25(s2 && s2[2]) - m[3]];
       if (toKind === "label" || toKind === "global_label" || toKind === "hierarchical_label") {
         const inf = LABEL_SIZE_RATIO * size2;
-        box3 = [box3[0] - inf, box3[1] - inf, box3[2] + inf, box3[3] + inf];
+        box4 = [box4[0] - inf, box4[1] - inf, box4[2] + inf, box4[3] + inf];
       }
       const ef = kid13(n3, "effects"), j = ef && kid13(ef, "justify"), right = !!(j && j.includes("right")), vertical = rot22 === 90 || rot22 === 270;
-      const cx = (box3[0] + box3[2]) / 2, cy = (box3[1] + box3[3]) / 2;
+      const cx = (box4[0] + box4[2]) / 2, cy = (box4[1] + box4[3]) / 2;
       if (vertical) {
         rot22 = right ? 270 : 90;
-        p = right ? [cx, box3[1]] : [cx, box3[3]];
+        p = right ? [cx, box4[1]] : [cx, box4[3]];
       } else {
         rot22 = right ? 180 : 0;
-        p = right ? [box3[2], cy] : [box3[0], cy];
+        p = right ? [box4[2], cy] : [box4[0], cy];
       }
       const g2 = gridPitch || 1.27;
-      p = [r47(K23.snap(p[0], g2)), r47(K23.snap(p[1], g2))];
+      p = [r48(K23.snap(p[0], g2)), r48(K23.snap(p[1], g2))];
     }
     let out2;
     if (toKind === "text_box") {
       const r = TEXT_KINDS.has(from) ? textRect(item) : item.bbox || [p[0], p[1] - 1.27, p[0] + 5, p[1]];
-      const size2 = fontSize(n3), mg = r47(0.75 * size2), slop = r47(mg / 20);
+      const size2 = fontSize(n3), mg = r48(0.75 * size2), slop = r48(mg / 20);
       let x0 = r[0] - mg, y0 = r[1] - mg, x1 = r[2] + mg, y1 = r[3] + mg;
       if (rot22 === 90 || rot22 === 270) {
         if (rot22 === 270) y1 += slop;
@@ -258317,7 +258993,7 @@ was dropped because the destination already has the sheet or one of its subsheet
   }
   var CONNECTABLE3 = /* @__PURE__ */ new Set(["wire", "bus", "junction", "no_connect", "bus_entry", "label", "global_label", "hierarchical_label", "netclass_flag", "directive_label"]);
   var STOP_KINDS = /* @__PURE__ */ new Set(["label", "global_label", "hierarchical_label", "netclass_flag", "directive_label", "no_connect"]);
-  var pk = (p) => r47(p[0]) + "," + r47(p[1]);
+  var pk = (p) => r48(p[0]) + "," + r48(p[1]);
   var walkDoc = null;
   var allowed = (it) => {
     const a = root8.CollabEditor && root8.CollabEditor.pickAllowed;
@@ -258496,11 +259172,11 @@ was dropped because the destination already has the sheet or one of its subsheet
     for (const r of ed && ed.selPins || []) {
       const it = doc2.items.get(r.id);
       const pin = it ? symbolPins(doc2, it).find((q6) => q6.number === r.number) : null;
-      if (it && pin) startPins.push({ item: it, at: [r47(pin.x), r47(pin.y)] });
+      if (it && pin) startPins.push({ item: it, at: [r48(pin.x), r48(pin.y)] });
     }
     if (!original.length && !startPins.length) {
       const pick2 = pickNet(ctx, cursorOf(ctx));
-      if (pick2 && pick2.item.kind === "symbol" && pick2.pin === void 0) startPins.push({ item: pick2.item, at: [r47(pick2.at[0]), r47(pick2.at[1])] });
+      if (pick2 && pick2.item.kind === "symbol" && pick2.pin === void 0) startPins.push({ item: pick2.item, at: [r48(pick2.at[0]), r48(pick2.at[1])] });
       else if (pick2) original = [pick2.item];
       else {
         const c = cursorOf(ctx), g2 = hitNonSymbol(doc2, c[0], c[1], selectThreshold(ctx));
@@ -258564,8 +259240,8 @@ was dropped because the destination already has the sheet or one of its subsheet
     return true;
   }
   var ARC_MODE_LABELS = ["Draw Arc: Center, Start, End", "Draw Arc: Start, End, Midpoint", "Draw Arc: Start, End, Center", "Draw Arc: Tangent", "Draw Arc: Start, Direction, End"];
-  function act2(id, label, key4, run2) {
-    return { id, label, key: key4, run: run2 };
+  function act2(id, label, key5, run2) {
+    return { id, label, key: key5, run: run2 };
   }
   var ACTION_LIST = [
     act2("cut", "Cut", "Ctrl+X", (ctx) => cutSelection(ctx)),
@@ -259268,6 +259944,7 @@ was dropped because the destination already has the sheet or one of its subsheet
       validNetname,
       symbolPins,
       bodyBox,
+      expectedPowerValue,
       fieldExtent,
       autoplaceNode,
       autoplaceSelection,
@@ -259906,9 +260583,9 @@ function stampClass(G5, c, o, sign2, fixed2) {
   stampObstacle(G5, c, o, sign2, c.full, c.vfull);
   if (fixed2) stampObstacle(G5, c, o, sign2, c.fixed, c.vfixed);
 }
-function buildClass(G5, key4, width, clr, viaD, viaDrill, kind, open6 = true, feed = false) {
+function buildClass(G5, key5, width, clr, viaD, viaDrill, kind, open6 = true, feed = false) {
   const n3 = G5.W * G5.H;
-  const c = { key: key4, width, clr, viaD, viaDrill, kind, open: open6, feed, full: [], fixed: [], vfull: [], vfixed: [] };
+  const c = { key: key5, width, clr, viaD, viaDrill, kind, open: open6, feed, full: [], fixed: [], vfull: [], vfixed: [] };
   for (let l = 0; l < G5.layers.length; l++) {
     const m = new Uint16Array(n3);
     if (G5.outside) {
@@ -259932,7 +260609,7 @@ function buildClass(G5, key4, width, clr, viaD, viaDrill, kind, open6 = true, fe
     c.full.push(c.fixed[l].slice());
     c.vfull.push(c.vfixed[l].slice());
   }
-  G5.classes.set(key4, c);
+  G5.classes.set(key5, c);
   return c;
 }
 function viaFits(G5, vmaps, gi) {
@@ -260237,19 +260914,19 @@ var Heap = class {
   get size() {
     return this.k.length;
   }
-  push(key4, val) {
+  push(key5, val) {
     const k = this.k, v = this.v;
     let i = k.length;
-    k.push(key4);
+    k.push(key5);
     v.push(val);
     while (i > 0) {
       const p = i - 1 >> 1;
-      if (k[p] <= key4) break;
+      if (k[p] <= key5) break;
       k[i] = k[p];
       v[i] = v[p];
       i = p;
     }
-    k[i] = key4;
+    k[i] = key5;
     v[i] = val;
   }
   pop() {
@@ -261203,18 +261880,18 @@ function plan(inp, conns) {
   const dist = new Float64Array(N2), prev = new Int32Array(N2), seen = new Int32Array(N2);
   let gen2 = 0;
   const hk = [], hn = [];
-  const push = (key4, n3) => {
+  const push = (key5, n3) => {
     let i = hk.length;
-    hk.push(key4);
+    hk.push(key5);
     hn.push(n3);
     while (i > 0) {
       const j = i - 1 >> 1;
-      if (hk[j] <= key4) break;
+      if (hk[j] <= key5) break;
       hk[i] = hk[j];
       hn[i] = hn[j];
       i = j;
     }
-    hk[i] = key4;
+    hk[i] = key5;
     hn[i] = n3;
   };
   const pop = () => {
@@ -261237,7 +261914,7 @@ function plan(inp, conns) {
     }
     return top2;
   };
-  const search2 = (c, pr, box3) => {
+  const search2 = (c, pr, box4) => {
     gen2++;
     hk.length = 0;
     hn.length = 0;
@@ -261261,15 +261938,15 @@ function plan(inp, conns) {
       }
     };
     while (hk.length) {
-      const key4 = hk[0], n3 = pop();
-      if (key4 > dist[n3] + 1e-12) continue;
+      const key5 = hk[0], n3 = pop();
+      if (key5 > dist[n3] + 1e-12) continue;
       if (tgt.has(n3)) {
         const out2 = [];
         for (let x = n3; x >= 0; x = prev[x]) out2.push(x);
         return out2.reverse();
       }
       const l = n3 / GT | 0, r = n3 - l * GT, tx2 = r % nx, ty = r / nx | 0;
-      const inBox3 = (x, y) => x >= 0 && y >= 0 && x < nx && y < ny && (!box3 || x >= box3[0] && x <= box3[2] && y >= box3[1] && y <= box3[3]);
+      const inBox3 = (x, y) => x >= 0 && y >= 0 && x < nx && y < ny && (!box4 || x >= box4[0] && x <= box4[2] && y >= box4[1] && y <= box4[3]);
       if (inBox3(tx2 + 1, ty)) relax(n3, n3 + 1, ecost(l, r, r + 1, c, pr));
       if (inBox3(tx2 - 1, ty)) relax(n3, n3 - 1, ecost(l, r, r - 1, c, pr));
       if (inBox3(tx2, ty + 1)) relax(n3, n3 + nx, ecost(l, r, r + nx, c, pr));
@@ -261280,8 +261957,8 @@ function plan(inp, conns) {
   };
   const route3 = (c, pr) => {
     const ra = tileOf(c.a.p), rb = tileOf(c.b.p);
-    const box3 = [Math.min(ra % nx, rb % nx) - margin, Math.min(ra / nx | 0, rb / nx | 0) - margin, Math.max(ra % nx, rb % nx) + margin, Math.max(ra / nx | 0, rb / nx | 0) + margin];
-    const path2 = search2(c, pr, box3) || search2(c, pr, null);
+    const box4 = [Math.min(ra % nx, rb % nx) - margin, Math.min(ra / nx | 0, rb / nx | 0) - margin, Math.max(ra % nx, rb % nx) + margin, Math.max(ra / nx | 0, rb / nx | 0) + margin];
+    const path2 = search2(c, pr, box4) || search2(c, pr, null);
     if (!path2) return false;
     paths.set(c.id, path2);
     apply4(c, path2, 1);
@@ -261306,9 +261983,9 @@ function plan(inp, conns) {
     for (const [n3, ids] of occ) if (ids.length > 1) for (let i = 0; i < ids.length; i++) for (let j = i + 1; j < ids.length; j++) {
       const x = Math.min(ids[i], ids[j]), y = Math.max(ids[i], ids[j]);
       if (byId.get(x).net === byId.get(y).net || only !== void 0 && x !== only && y !== only) continue;
-      const key4 = x + "," + y;
-      let l = pairs2.get(key4);
-      if (!l) pairs2.set(key4, l = []);
+      const key5 = x + "," + y;
+      let l = pairs2.get(key5);
+      if (!l) pairs2.set(key5, l = []);
       l.push(n3);
     }
     const out2 = [];
@@ -261326,8 +262003,8 @@ function plan(inp, conns) {
       const r = n3 % GT;
       return [r % nx, r / nx | 0];
     };
-    for (const [key4, nodes] of pairs2) {
-      const [ip, iq] = key4.split(",").map(Number);
+    for (const [key5, nodes] of pairs2) {
+      const [ip, iq] = key5.split(",").map(Number);
       const P5 = paths.get(ip), Q2 = paths.get(iq);
       const pp2 = posOf(ip), pq = posOf(iq);
       const common2 = nodes.map((n3) => pp2.get(n3)).sort((a, b) => a - b);
@@ -261733,9 +262410,9 @@ var Ladder = class {
     const h3 = this.h;
     const members = [id, ...h3.contesting(id).filter((x) => x !== id)].slice(0, CLUSTER_MAX);
     if (members.length < 2) return false;
-    const key4 = members.slice().sort((a, b) => a - b).join(",");
-    if (this.tabu.has(key4)) return false;
-    this.tabu.add(key4);
+    const key5 = members.slice().sort((a, b) => a - b).join(",");
+    if (this.tabu.has(key5)) return false;
+    this.tabu.add(key5);
     this.rep.tried++;
     const before = new Set(h3.open()), s0 = h3.snap();
     const base4 = members.filter((m) => !h3.routed(m)).length;
@@ -262358,7 +263035,7 @@ var Router = class _Router {
       let b = [Infinity, Infinity, -Infinity, -Infinity];
       try {
         const cy = P5.courtyards({ node: it.node });
-        for (const key4 of Object.keys(cy)) for (const loop of cy[key4]) for (const q7 of loop) b = [Math.min(b[0], q7[0]), Math.min(b[1], q7[1]), Math.max(b[2], q7[0]), Math.max(b[3], q7[1])];
+        for (const key5 of Object.keys(cy)) for (const loop of cy[key5]) for (const q7 of loop) b = [Math.min(b[0], q7[0]), Math.min(b[1], q7[1]), Math.max(b[2], q7[0]), Math.max(b[3], q7[1])];
       } catch {
       }
       if (b[0] > b[2]) for (const p of pads2) b = [Math.min(b[0], p.x - 0.6), Math.min(b[1], p.y - 0.6), Math.max(b[2], p.x + 0.6), Math.max(b[3], p.y + 0.6)];
@@ -262773,7 +263450,7 @@ var Router = class _Router {
   }
   fineRows(nl) {
     const G5 = this.G, s2 = this.s;
-    const key4 = (p) => p[0].toFixed(3) + "," + p[1].toFixed(3);
+    const key5 = (p) => p[0].toFixed(3) + "," + p[1].toFixed(3);
     const out2 = /* @__PURE__ */ new Map();
     const w = s2.trackWidth || 0.25, clr = Math.max(s2.clearance || 0.2, s2.minClearance || 0);
     const byPart = /* @__PURE__ */ new Map();
@@ -262785,7 +263462,7 @@ var Router = class _Router {
     for (const cs of byPart.values()) {
       if (cs.length < 3) continue;
       const cx = cs.reduce((s3, c) => s3 + c.pad.x, 0) / cs.length, cy = cs.reduce((s3, c) => s3 + c.pad.y, 0) / cs.length;
-      const pads = cs.filter((c) => Math.max(c.pad.w, c.pad.h) >= 1.2 * Math.min(c.pad.w, c.pad.h)).map((c) => ({ name: this.padNames.get(key4([c.pad.x, c.pad.y])) || key4([c.pad.x, c.pad.y]), p: [c.pad.x, c.pad.y], len: Math.max(c.pad.w, c.pad.h), across: Math.min(c.pad.w, c.pad.h), axis: padAxis(c.pad), layer: G5.layers.indexOf(Array.from(c.layers)[0]) }));
+      const pads = cs.filter((c) => Math.max(c.pad.w, c.pad.h) >= 1.2 * Math.min(c.pad.w, c.pad.h)).map((c) => ({ name: this.padNames.get(key5([c.pad.x, c.pad.y])) || key5([c.pad.x, c.pad.y]), p: [c.pad.x, c.pad.y], len: Math.max(c.pad.w, c.pad.h), across: Math.min(c.pad.w, c.pad.h), axis: padAxis(c.pad), layer: G5.layers.indexOf(Array.from(c.layers)[0]) }));
       const rows3 = padRows(pads.filter((q6) => q6.layer >= 0 && G5.routable[q6.layer]), [cx, cy]);
       if (!rows3.length) continue;
       const dense = (r) => {
@@ -262794,18 +263471,18 @@ var Router = class _Router {
         return pitch < 2 * (w + clr) + Math.max(...r.pads.map((p) => p.across)) - 1e-9;
       };
       if (cs.length < 16 && !rows3.some(dense)) continue;
-      for (const r of rows3) out2.set(`${r.pads[0].name}~${r.pads[r.pads.length - 1].name}@${key4(r.pads[0].p)}`, r);
+      for (const r of rows3) out2.set(`${r.pads[0].name}~${r.pads[r.pads.length - 1].name}@${key5(r.pads[0].p)}`, r);
     }
     return out2;
   }
   /** The rows (keys of `rows`) with a pin that ends a connection this run left open: the pins a plain route left boxed in. */
   boxedRows() {
-    const key4 = (p) => p[0].toFixed(3) + "," + p[1].toFixed(3);
+    const key5 = (p) => p[0].toFixed(3) + "," + p[1].toFixed(3);
     const at7 = /* @__PURE__ */ new Map();
-    for (const [k, r] of this.rows) for (const p of r.pads) at7.set(key4(p.p), k);
+    for (const [k, r] of this.rows) for (const p of r.pads) at7.set(key5(p.p), k);
     const out2 = /* @__PURE__ */ new Set();
     for (const c of this.conns) if (!c.nodes && !c.moot) for (const a of [c.a, c.b, ...c.ends || []]) {
-      const k = at7.get(key4(a.p));
+      const k = at7.get(key5(a.p));
       if (k) out2.add(k);
     }
     return Array.from(out2).sort();
@@ -262816,12 +263493,12 @@ var Router = class _Router {
   fanout() {
     const G5 = this.G;
     const all2 = G5.layers.map((_, i) => i);
-    const key4 = (p) => p[0].toFixed(3) + "," + p[1].toFixed(3);
+    const key5 = (p) => p[0].toFixed(3) + "," + p[1].toFixed(3);
     const ends = /* @__PURE__ */ new Map();
     for (const net of this.nets) for (const c of net.conns) for (const [a, b] of [[c.a, c.b], [c.b, c.a]]) {
       if (!a.axis || !a.narrow || a.plane) continue;
-      let e = ends.get(key4(a.p));
-      if (!e) ends.set(key4(a.p), e = { anchors: /* @__PURE__ */ new Set(), conns: [], other: [] });
+      let e = ends.get(key5(a.p));
+      if (!e) ends.set(key5(a.p), e = { anchors: /* @__PURE__ */ new Set(), conns: [], other: [] });
       e.anchors.add(a);
       e.conns.push(c);
       e.other.push(b);
@@ -262832,7 +263509,7 @@ var Router = class _Router {
     const jobs = /* @__PURE__ */ new Map();
     const at7 = /* @__PURE__ */ new Map();
     for (const r of rows3) for (const pad2 of r.pads) {
-      const e = ends.get(key4(pad2.p));
+      const e = ends.get(key5(pad2.p));
       if (!e || jobs.has(pad2.name)) continue;
       const c = e.conns[0], cls2 = c.cls, net = this.netOf(c.net);
       let near2 = Infinity, partner = e.other[0].p, off = true;
@@ -262849,7 +263526,7 @@ var Router = class _Router {
       if (pairName(c.net) || this.kindOf(c.net) === "rf" || crowd || net.guide.allowed) near2 = 0;
       const small = this.opts.smallVias !== false ? this.smallVia(cls2.viaD, cls2.viaDrill) || void 0 : void 0;
       jobs.set(pad2.name, { pad: pad2, net: c.net, w: Math.min(cls2.width, pad2.across), clr: cls2.clr, viaD: cls2.viaD, viaDrill: cls2.viaDrill, partner, near: near2, offLayer: off && net.guide.allowVias && this.allowVias, small });
-      at7.set(pad2.name, key4(pad2.p));
+      at7.set(pad2.name, key5(pad2.p));
     }
     const live4 = /* @__PURE__ */ new Map();
     const add5 = (o2) => {
@@ -262917,7 +263594,7 @@ var Router = class _Router {
         a.narrow = e.w;
         a.axis = e.via ? void 0 : e.n;
       }
-      this.padNames.set(key4(e.end), e.pad.name);
+      this.padNames.set(key5(e.end), e.pad.name);
       this.laid.push({ e, anchors, obs, orig });
     }
     const lane = this.opts.fanoutLanes === false ? 0 : typeof this.opts.fanoutLanes === "number" ? this.opts.fanoutLanes : 0.25;
@@ -262956,10 +263633,10 @@ var Router = class _Router {
     const kind = this.relax ? void 0 : this.kindFor(netKey);
     const open6 = !G5.quiet || this.xtalNets.has(netKey) || /^\/?(GND|AGND|DGND|PGND|VSS)/i.test(netKey);
     const feed = this.feedNets.has(netKey);
-    const key4 = `${width}/${clr}/${viaD}/${viaDrill}` + (kind ? "/" + kind : "") + (open6 ? "" : "/q") + (feed ? "/f" : "");
-    let c = G5.classes.get(key4);
+    const key5 = `${width}/${clr}/${viaD}/${viaDrill}` + (kind ? "/" + kind : "") + (open6 ? "" : "/q") + (feed ? "/f" : "");
+    let c = G5.classes.get(key5);
     if (!c) {
-      c = buildClass(G5, key4, width, clr, viaD, viaDrill, kind, open6, feed);
+      c = buildClass(G5, key5, width, clr, viaD, viaDrill, kind, open6, feed);
       if (this.conns.length) {
         for (const o of this.conns) if (o.nodes) for (const sh of o.shapes) stampClass(G5, c, sh, 1, false);
       }
@@ -263097,8 +263774,8 @@ var Router = class _Router {
     return { id: -1, net: netKey, cls: info.cls, a: { ...a, cluster: 0 }, b: { ...b, cluster: 1 }, len: Math.hypot(a.p[0] - b.p[0], a.p[1] - b.p[1]), nodes: null, shapes: [], viaCells: [], landed: -1, rips: 0, feat: null, stubs: [], zoneEnd: false };
   }
   // ------------------------------------------------------------------ lifting a net's own copper out of its map
-  netOf(key4) {
-    return this.nets.find((n3) => n3.key === key4);
+  netOf(key5) {
+    return this.nets.find((n3) => n3.key === key5);
   }
   lift(net, sign2, c = net.cls) {
     const G5 = this.G;
@@ -263256,8 +263933,8 @@ var Router = class _Router {
     const planned2 = (k) => +(((this.opts.netOpts || {})[k] || {}).impedance || 0);
     const by = /* @__PURE__ */ new Map();
     const single = [];
-    for (const key4 of keys) {
-      const net = { key: key4 };
+    for (const key5 of keys) {
+      const net = { key: key5 };
       const k = pairName(net.key);
       if (k) {
         const e = by.get(k.base) || [];
@@ -263401,9 +264078,9 @@ var Router = class _Router {
     if (!this.pairList) this.pairList = this.findPairs();
     for (const pr of this.pairList) {
       if (pr.cp.nodes || pr.cn.nodes) continue;
-      const key4 = pr.cp.id + "/" + pr.cn.id;
+      const key5 = pr.cp.id + "/" + pr.cn.id;
       const why2 = this.layPair(pr);
-      if (why2) this.pairReports.set(key4, { p: pr.p.key, n: pr.n.key, coupled: false, reason: why2 });
+      if (why2) this.pairReports.set(key5, { p: pr.p.key, n: pr.n.key, coupled: false, reason: why2 });
       if (why2 && (Math.max(pr.cp.len, pr.cn.len) <= 6 || /too close together|turn is too tight|fan-out to the pads/.test(why2) && Math.max(pr.cp.len, pr.cn.len) <= 12)) {
         pr.cp.pairOnly = pr.cn.pairOnly = void 0;
         pr.cp.partner = pr.cn;
@@ -263721,14 +264398,14 @@ var Router = class _Router {
         if (!legP) continue;
         const stamps = [];
         for (let i = 0; i + 1 < legP.length; i++) stamps.push({ net: pr.p.key, layers: [l], shape: { t: "seg", a: legP[i], b: legP[i + 1], r: w / 2 }, clr });
-        const grid2 = stamps.slice(0, -2);
-        for (const ob2 of grid2) stampClass(G5, cn.cls, ob2, 1, false);
+        const grid3 = stamps.slice(0, -2);
+        for (const ob2 of grid3) stampClass(G5, cn.cls, ob2, 1, false);
         let ln0 = null, legN = null;
         try {
           ln0 = leg(cn, pr.n, B, On);
           legN = tail(cn, pr.n, ln0, Bn, Ln);
         } finally {
-          for (const ob2 of grid2) stampClass(G5, cn.cls, ob2, -1, false);
+          for (const ob2 of grid3) stampClass(G5, cn.cls, ob2, -1, false);
         }
         if (!legN) continue;
         const sn2 = [];
@@ -263747,8 +264424,8 @@ var Router = class _Router {
     const G5 = this.G, { cp: cp2, cn } = pr;
     const w = Math.min(cp2.cls.width, cn.cls.width), clr = Math.max(cp2.cls.clr, cn.cls.clr);
     const gap = Math.max(clr, this.opts.pairGap || 0, this.zGap.get(pr.p.key) || 0), d = (w + gap) / 2;
-    const key4 = `pair/${w}/${gap}/${clr}` + (cp2.cls.open === false ? "/q" : "");
-    const wide = G5.classes.get(key4);
+    const key5 = `pair/${w}/${gap}/${clr}` + (cp2.cls.open === false ? "/q" : "");
+    const wide = G5.classes.get(key5);
     if (!wide) return why2;
     const near2 = (net, a) => [a, ...(net.anchors || []).filter((x) => x !== a && x.grp !== void 0 && x.grp === a.grp && x.layers.length > a.layers.length && Math.hypot(x.p[0] - a.p[0], x.p[1] - a.p[1]) <= 3).sort((x, y) => Math.hypot(x.p[0] - a.p[0], x.p[1] - a.p[1]) - Math.hypot(y.p[0] - a.p[0], y.p[1] - a.p[1]))];
     const nA = pr.swap ? "b" : "a", nB = pr.swap ? "a" : "b";
@@ -263794,10 +264471,10 @@ var Router = class _Router {
     const { Pa, Pb, Na, Nb } = this.pairEnds(pr);
     const layers = G5.layers.map((_, l) => l).filter((l) => G5.routable[l] && [Pa, Pb, Na, Nb].every((a) => a.layers.includes(l)));
     if (!layers.length) return this.layPairVias(pr);
-    const key4 = `pair/${w}/${gap}/${clr}` + (cp2.cls.open === false ? "/q" : "");
-    let wide = G5.classes.get(key4);
+    const key5 = `pair/${w}/${gap}/${clr}` + (cp2.cls.open === false ? "/q" : "");
+    let wide = G5.classes.get(key5);
     if (!wide) {
-      wide = buildClass(G5, key4, 2 * w + gap, clr, cp2.cls.viaD, cp2.cls.viaDrill, cp2.cls.kind, cp2.cls.open !== false, !!cp2.cls.feed);
+      wide = buildClass(G5, key5, 2 * w + gap, clr, cp2.cls.viaD, cp2.cls.viaDrill, cp2.cls.kind, cp2.cls.open !== false, !!cp2.cls.feed);
       for (const o of this.conns) if (o.nodes) for (const sh of o.shapes) stampClass(G5, wide, sh, 1, false);
     }
     const half = (a) => {
@@ -264719,28 +265396,28 @@ var Router = class _Router {
     this.planGlobal();
     const pl = this.gplan;
     const ref = this.planRef || G5.classes.values().next().value || this.classFor(this.nets[0] ? this.nets[0].key : "");
-    const key4 = (p) => p[0].toFixed(3) + "," + p[1].toFixed(3);
+    const key5 = (p) => p[0].toFixed(3) + "," + p[1].toFixed(3);
     const r28 = (x) => Math.round(x * 100) / 100;
     const rows3 = v.ref ? Array.from(this.rows.values()).filter((r) => r.pads.length && r.pads[0].name.startsWith(v.ref + ".")) : [];
-    let box3;
-    if (v.box) box3 = v.box;
+    let box4;
+    if (v.box) box4 = v.box;
     else if (rows3.length) {
       const m = v.margin ?? 4;
-      box3 = [Infinity, Infinity, -Infinity, -Infinity];
-      for (const r of rows3) for (const q6 of r.pads) box3 = [Math.min(box3[0], q6.p[0] - m), Math.min(box3[1], q6.p[1] - m), Math.max(box3[2], q6.p[0] + m), Math.max(box3[3], q6.p[1] + m)];
-    } else box3 = [G5.ox, G5.oy, G5.ox + G5.W * G5.g, G5.oy + G5.H * G5.g];
-    const inBox3 = (p) => p[0] >= box3[0] && p[0] <= box3[2] && p[1] >= box3[1] && p[1] <= box3[3];
-    const nameOf3 = (p) => this.padNames.get(key4(p)) || `(${r28(p[0])}, ${r28(p[1])})`;
+      box4 = [Infinity, Infinity, -Infinity, -Infinity];
+      for (const r of rows3) for (const q6 of r.pads) box4 = [Math.min(box4[0], q6.p[0] - m), Math.min(box4[1], q6.p[1] - m), Math.max(box4[2], q6.p[0] + m), Math.max(box4[3], q6.p[1] + m)];
+    } else box4 = [G5.ox, G5.oy, G5.ox + G5.W * G5.g, G5.oy + G5.H * G5.g];
+    const inBox3 = (p) => p[0] >= box4[0] && p[0] <= box4[2] && p[1] >= box4[1] && p[1] <= box4[3];
+    const nameOf3 = (p) => this.padNames.get(key5(p)) || `(${r28(p[0])}, ${r28(p[1])})`;
     const bare5 = (n3) => n3.replace(/^\//, "");
     const openAt = /* @__PURE__ */ new Set();
     for (const c of this.conns) if (!c.nodes && !c.moot) for (const a of [c.a, c.b]) {
-      const nm5 = this.padNames.get(key4(a.p));
+      const nm5 = this.padNames.get(key5(a.p));
       if (nm5) openAt.add(nm5);
     }
     const netAt = /* @__PURE__ */ new Map();
     for (const [net, l] of G5.obstacles) for (const o of l) if (o.pad && net) {
       const b = bboxOf2(o.shape);
-      netAt.set(key4([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]), net);
+      netAt.set(key5([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]), net);
     }
     const depths = (v.depths && v.depths.length ? v.depths : [0.3, 1, 2, 3]).slice(0, 6);
     const compass = (n3) => ["E", "SE", "S", "SW", "W", "NW", "N", "NE"][(Math.round(Math.atan2(n3[1], n3[0]) / (Math.PI / 4)) % 8 + 8) % 8];
@@ -264755,7 +265432,7 @@ var Router = class _Router {
     const padOf = (o) => {
       const sh = o.shape;
       const b = bboxOf2(sh);
-      const nm5 = this.padNames.get(key4([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]));
+      const nm5 = this.padNames.get(key5([(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]));
       return nm5 ? nm5.replace(/\.[^.]*$/, "") + " pads" : "pads";
     };
     const sides = [];
@@ -264766,7 +265443,7 @@ var Router = class _Router {
       const s0 = Math.min(...ss), s1 = Math.max(...ss);
       let pitch = Infinity;
       for (let i = 1; i < ss.length; i++) pitch = Math.min(pitch, Math.abs(ss[i] - ss[i - 1]));
-      const pins2 = r.pads.map((q6) => [q6.name.replace(/^[^.]*\./, ""), bare5(netAt.get(key4(q6.p)) || ""), openAt.has(q6.name) ? "open" : ""]);
+      const pins2 = r.pads.map((q6) => [q6.name.replace(/^[^.]*\./, ""), bare5(netAt.get(key5(q6.p)) || ""), openAt.has(q6.name) ? "open" : ""]);
       const channels = {};
       for (const l of rt) {
         const out2 = [];
@@ -264857,7 +265534,7 @@ var Router = class _Router {
     if (pl) {
       for (const c of pl.corridors.values()) if (c.given) given++;
     }
-    return { ref: v.ref, box: box3.map(r28), tile: pl ? pl.T : 0, layers: rt.map((l) => G5.layers[l]), sides, open: open6, hot, overflow: pl ? r28(pl.overflow) : 0, given };
+    return { ref: v.ref, box: box4.map(r28), tile: pl ? pl.T : 0, layers: rt.map((l) => G5.layers[l]), sides, open: open6, hot, overflow: pl ? r28(pl.overflow) : 0, given };
   }
   /** The grid cells a search inside the corridor may not enter, outside its tiles except near the ends (a shared
    *  buffer, written only inside the search window: the search reads nothing beyond it). */
@@ -265451,12 +266128,12 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
           this.stat.noCut = (this.stat.noCut || 0) + 1;
           return false;
         }
-        const key4 = c.id + ":" + cut2.map((o) => o.id).join(",");
-        if (tabu.has(key4)) {
+        const key5 = c.id + ":" + cut2.map((o) => o.id).join(",");
+        if (tabu.has(key5)) {
           for (const o of cut2) hard.add(o.id);
           continue;
         }
-        tabu.add(key4);
+        tabu.add(key5);
         const snap2 = snapOf();
         const ripped = [];
         for (const b of cut2) this.rip(b, ripped);
@@ -265534,23 +266211,23 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
       const ax = sx >= sy ? 0 : 1;
       const row3 = near2.filter((o) => Math.abs(fineEnd(o, e.p).p[1 - ax] - e.p[1 - ax]) < 0.3);
       if (!row3.length) continue;
-      const key4 = (o) => {
+      const key5 = (o) => {
         const x = fineEnd(o, e.p);
         return !x || Math.abs(x.p[1 - ax] - e.p[1 - ax]) >= 0.3 ? Infinity : x.p[ax];
       };
-      const late = (o) => key4(o) === Infinity ? 2 : isSupply(o.net) ? 1 : 0;
+      const late = (o) => key5(o) === Infinity ? 2 : isSupply(o.net) ? 1 : 0;
       const snap2 = snapOf();
       const n0 = snap2.filter((x) => x.nodes).length;
       for (const dir of [1, -1]) {
         const ripped = [];
         for (const b of row3) if (b.nodes) this.rip(b, ripped);
-        const all2 = [c, ...ripped.filter((r) => r !== c)].sort((p, q6) => late(p) - late(q6) || (late(p) === 2 ? 0 : dir * (key4(p) - key4(q6))) || p.id - q6.id);
+        const all2 = [c, ...ripped.filter((r) => r !== c)].sort((p, q6) => late(p) - late(q6) || (late(p) === 2 ? 0 : dir * (key5(p) - key5(q6))) || p.id - q6.id);
         let good = true;
         this.tight = true;
         try {
           for (const r of all2) if (!r.nodes && !lay(r)) {
             good = false;
-            if (globalThis.process?.env?.KC_ROUTER_WORK) console.error("comb", c.net, dir, "row", all2.map((x) => x.net + "@" + key4(x)).join(" "), "failed at", r.net);
+            if (globalThis.process?.env?.KC_ROUTER_WORK) console.error("comb", c.net, dir, "row", all2.map((x) => x.net + "@" + key5(x)).join(" "), "failed at", r.net);
             break;
           }
         } finally {
@@ -266017,7 +266694,7 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
     this.cur = conn;
     this.curSoft = false;
     for (const o of shapes2) for (const l of o.layers) if (!this.clearOf(o.shape, l, conn.net, o.clr)) return false;
-    const key4 = last4.l * n22 + last4.iy * W22 + last4.ix;
+    const key5 = last4.l * n22 + last4.iy * W22 + last4.ix;
     let main = nodes.map((n3) => ({ ix: ix0 + (n3.ix >> 1), iy: iy0 + (n3.iy >> 1), l: n3.l }));
     main = simplify(main);
     if (main.length < 2) main = [main[0], main[0]];
@@ -266026,8 +266703,8 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
     conn.viaCells = viaCells;
     conn.stubs = stubs;
     conn.feat = featuresOf(G22, nodes, this.pref);
-    conn.zoneEnd = res.onTerm && zoneSet.has(key4) && !owner.has(key4);
-    conn.landed = res.onTerm ? owner.get(key4) ?? -1 : -1;
+    conn.zoneEnd = res.onTerm && zoneSet.has(key5) && !owner.has(key5);
+    conn.landed = res.onTerm ? owner.get(key5) ?? -1 : -1;
     this.place(conn, 1);
     this.stat.fine = (this.stat.fine || 0) + 1;
     return true;
@@ -266176,10 +266853,10 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
   pourState(net, strict = false) {
     const G5 = this.G, W20 = G5.W, H3 = G5.H, pour = net.pour;
     const nc = net.cls;
-    const key4 = `pour/${pour.width}/${pour.clr}`;
-    let cls2 = G5.classes.get(key4);
+    const key5 = `pour/${pour.width}/${pour.clr}`;
+    let cls2 = G5.classes.get(key5);
     if (!cls2) {
-      cls2 = buildClass(G5, key4, pour.width, pour.clr, nc.viaD, nc.viaDrill);
+      cls2 = buildClass(G5, key5, pour.width, pour.clr, nc.viaD, nc.viaDrill);
       for (const o of this.conns) if (o.nodes) for (const sh of o.shapes) stampClass(G5, cls2, sh, 1, false);
     }
     const label = pour.mask.map(() => null);
@@ -266635,7 +267312,7 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
       if (!l) byNet.set(c.net, l = []);
       l.push(c);
     }
-    const key4 = (p) => p[0].toFixed(4) + "," + p[1].toFixed(4);
+    const key5 = (p) => p[0].toFixed(4) + "," + p[1].toFixed(4);
     const same = (p, q6) => Math.hypot(p[0] - q6[0], p[1] - q6[1]) < 1e-3;
     const orient = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
     const hungOn = /* @__PURE__ */ new Map();
@@ -266661,7 +267338,7 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
         const inc = /* @__PURE__ */ new Map();
         segs.forEach((o, i) => {
           for (const q6 of [o.shape.a, o.shape.b]) {
-            const k = key4(q6);
+            const k = key5(q6);
             const l = inc.get(k);
             if (l) l.push(i);
             else inc.set(k, [i]);
@@ -266677,12 +267354,12 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
           if (i === void 0) break;
           used.add(i);
           const sh = segs[i].shape;
-          const fwd = key4(sh.a) === at7;
+          const fwd = key5(sh.a) === at7;
           const from = fwd ? sh.a : sh.b, to = fwd ? sh.b : sh.a;
           const len = Math.hypot(to[0] - from[0], to[1] - from[1]);
           chain3.push({ o: segs[i], from, to, l: segs[i].layers[0], t0: t, len });
           t += len;
-          at7 = key4(to);
+          at7 = key5(to);
         }
         if (used.size !== segs.length) continue;
         const total2 = t;
@@ -266757,9 +267434,9 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
           kept.push({ ...pc.o, shape: { ...pc.o.shape, t: "seg", a: at24(a), b: at24(b) } });
         }
         const viaAt = /* @__PURE__ */ new Map();
-        for (let i = 0; i + 1 < chain3.length; i++) if (chain3[i].l !== chain3[i + 1].l) viaAt.set(key4(chain3[i].to), chain3[i].t0 + chain3[i].len);
+        for (let i = 0; i + 1 < chain3.length; i++) if (chain3[i].l !== chain3[i + 1].l) viaAt.set(key5(chain3[i].to), chain3[i].t0 + chain3[i].len);
         const stays = (x, y) => {
-          const tv = viaAt.get(key4([x, y]));
+          const tv = viaAt.get(key5([x, y]));
           return tv === void 0 || tv > head3 + 1e-4 && tv < tail - 1e-4;
         };
         this.place(c, -1);
@@ -267092,7 +267769,7 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
     let segments = 0, vias2 = 0, length = 0, zoneEnds = 0;
     const failed2 = [];
     const span = [G5.layers[0], G5.layers[G5.layers.length - 1]];
-    const connections = [];
+    const connections2 = [];
     const end = (p) => {
       const pad2 = this.padNames.get(p[0].toFixed(3) + "," + p[1].toFixed(3));
       return pad2 ? { x: r63(p[0]), y: r63(p[1]), pad: pad2 } : { x: r63(p[0]), y: r63(p[1]) };
@@ -267105,7 +267782,7 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
       if (c.moot && !c.nodes) continue;
       const ea = c.ends ? c.ends[0] : c.a, eb = c.ends ? c.ends[1] : c.b;
       const rep = { net: c.net, from: end(ea.p), to: end(eb.p), routed: !!c.nodes, length: 0, vias: 0, bends: 0, layers: [], detourRatio: 0 };
-      if (!c.spoke) connections.push(rep);
+      if (!c.spoke) connections2.push(rep);
       if (!c.nodes) {
         failed2.push({ net: c.net, a: ea.p, b: eb.p });
         Object.assign(rep, this.reports.get(c.id) || {});
@@ -267201,7 +267878,7 @@ ${p[0].toFixed(3)},${p[1].toFixed(3)}`;
       zoneCovered: this.zoneCovered,
       grid: { pitch: G5.g, w: G5.W, h: G5.H, layers: G5.layers.filter((_, i) => G5.routable[i]) },
       nets: this.nets.length,
-      connections,
+      connections: connections2,
       pairs: Array.from(this.pairReports.values()),
       impedance: this.zReports,
       matched: this.matchReports,
@@ -267480,8 +268157,8 @@ function* routeEscapes(K23, P5, doc2, settings4, opts2 = {}, onRouter) {
   const rows3 = first.router.boxedRows();
   if (!rows3.length || first.router.stopped) return first;
   const second = yield* run2(Object.assign({}, opts2, { escapes: want2, escapeRows: rows3 }));
-  const key4 = (r) => [r.failed.length, r.vias, Math.round(r.length * 1e3)];
-  const a = key4(first.result), b = key4(second.result);
+  const key5 = (r) => [r.failed.length, r.vias, Math.round(r.length * 1e3)];
+  const a = key5(first.result), b = key5(second.result);
   const better = b[0] !== a[0] ? b[0] < a[0] : b[1] !== a[1] ? b[1] < a[1] : b[2] < a[2];
   const kept = better ? second : first;
   const note3 = { kept: better, open: [a[0], b[0]] };
@@ -267748,11 +268425,11 @@ function note(body, text7) {
   body.appendChild(p);
   return p;
 }
-function check(on2, key4) {
+function check(on2, key5) {
   const i = document.createElement("input");
   i.type = "checkbox";
   i.checked = on2;
-  i.dataset.k = key4;
+  i.dataset.k = key5;
   i.style.cssText = "width:auto;justify-self:start";
   return i;
 }
@@ -267915,32 +268592,32 @@ function report(ctx, s2) {
       if ((s2.zoneEnds || s2.zoneCovered) && !s2.zones) note(body, `${plural(s2.zoneEnds + s2.zoneCovered, "connection")} rely on a copper zone of their net (${s2.zoneEnds} reach it through a new via). Refill the zones (Edit > Fill All Zones, B) to complete them.`);
       if (s2.pours && s2.pours.length) {
         note(body, `Pours: ${plural(s2.zones || 0, "zone")} added and filled.`);
-        const box3 = document.createElement("div");
-        box3.style.cssText = "max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:var(--r-2);background:var(--panel);font:12px var(--mono);padding:4px 6px";
+        const box4 = document.createElement("div");
+        box4.style.cssText = "max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:var(--r-2);background:var(--panel);font:12px var(--mono);padding:4px 6px";
         for (const p of s2.pours) {
           const d = document.createElement("div");
           d.textContent = `${p.net}: ${p.layers.length ? p.layers.join(", ") : "not poured"}` + (p.role === "power" ? ` \u2014 ${(p.current || 0).toFixed(2)} A (${p.source}), ${(p.width || 0).toFixed(2)} mm wide${p.viasWanted ? `, ${p.viasPlaced} of ${p.viasWanted} array vias` : ""}` : "") + (p.stitchVias ? `, ${plural(p.stitchVias, "stitching via")}` : "");
-          box3.appendChild(d);
+          box4.appendChild(d);
           for (const n3 of p.notes || []) {
             const e = document.createElement("div");
             e.style.paddingLeft = "16px";
             e.textContent = n3;
-            box3.appendChild(e);
+            box4.appendChild(e);
           }
         }
-        body.appendChild(box3);
+        body.appendChild(box4);
       }
       if (s2.dropped) note(body, `The board changed while routing: ${plural(s2.dropped, "route")} no longer fitted and were left out.`);
       if (s2.failed.length) {
         note(body, `${plural(s2.failed.length, "connection")} could not be routed within the design rules and are still shown in the ratsnest:`);
-        const box3 = document.createElement("div");
-        box3.style.cssText = "max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:var(--r-2);background:var(--panel);font:12px var(--mono);padding:4px 6px";
+        const box4 = document.createElement("div");
+        box4.style.cssText = "max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:var(--r-2);background:var(--panel);font:12px var(--mono);padding:4px 6px";
         for (const f5 of s2.failed) {
           const d = document.createElement("div");
           d.textContent = `${f5.net}  (${f5.a[0].toFixed(2)}, ${f5.a[1].toFixed(2)}) \u2192 (${f5.b[0].toFixed(2)}, ${f5.b[1].toFixed(2)})`;
-          box3.appendChild(d);
+          box4.appendChild(d);
         }
-        body.appendChild(box3);
+        body.appendChild(box4);
       }
     }
   });
@@ -268454,16 +269131,16 @@ function place(K23, P5, doc2, settings4, opts2 = {}) {
       if (!(turned3 < (1 - SQUARE_GAIN) * flat)) layout3(0);
       else turnedChips.push(anchor2.ref);
     } else layout3(0);
-    let box3 = [Infinity, Infinity, -Infinity, -Infinity], padBox2 = [Infinity, Infinity, -Infinity, -Infinity];
+    let box4 = [Infinity, Infinity, -Infinity, -Infinity], padBox2 = [Infinity, Infinity, -Infinity, -Infinity];
     for (const p of parts) {
       const b = boxAt(p);
-      box3 = [Math.min(box3[0], b[0]), Math.min(box3[1], b[1]), Math.max(box3[2], b[2]), Math.max(box3[3], b[3])];
+      box4 = [Math.min(box4[0], b[0]), Math.min(box4[1], b[1]), Math.max(box4[2], b[2]), Math.max(box4[3], b[3])];
       const q6 = shift(turnBox(p.padBox, p.rot), p.x, p.y);
       padBox2 = [Math.min(padBox2[0], q6[0]), Math.min(padBox2[1], q6[1]), Math.max(padBox2[2], q6[2]), Math.max(padBox2[3], q6[3])];
     }
     const edgePart = parts.find((p) => p.spec && p.spec.edge);
     const fixedPart = parts.find((p) => p.spec && typeof p.spec.fixed === "object" && p.spec.fixed);
-    blocks2.push({ name, parts, anchor: fixedPart || edgePart || anchor2, box: box3, padBox: padBox2, x: 0, y: 0, rot: 0, placed: false, fixed: !!fixedPart, edge: edgePart ? edgePart.spec.edge : null });
+    blocks2.push({ name, parts, anchor: fixedPart || edgePart || anchor2, box: box4, padBox: padBox2, x: 0, y: 0, rot: 0, placed: false, fixed: !!fixedPart, edge: edgePart ? edgePart.spec.edge : null });
   }
   let outline = opts2.outline && opts2.outline.length === 4 ? [Math.min(opts2.outline[0], opts2.outline[2]), Math.min(opts2.outline[1], opts2.outline[3]), Math.max(opts2.outline[0], opts2.outline[2]), Math.max(opts2.outline[1], opts2.outline[3])] : null;
   let fromBoard = false;
@@ -268661,7 +269338,7 @@ function place(K23, P5, doc2, settings4, opts2 = {}) {
       return c + (Math.abs(x - cx) + Math.abs(y - cy)) * (tied ? 0.01 : 0.2);
     };
     const g2 = coarse * (opts2.grid && opts2.grid > 0 ? opts2.grid : Math.max(0.5, Math.min(1.27, Math.round(Math.max(O3[2] - O3[0], O3[3] - O3[1]) / 80 * 4) / 4)));
-    const put5 = (b, grid2 = g2) => {
+    const put5 = (b, grid3 = g2) => {
       hug = long(b) && !b.edge ? b : null;
       const pads = blockPads(b);
       const ap = b.anchor;
@@ -268710,7 +269387,7 @@ function place(K23, P5, doc2, settings4, opts2 = {}) {
           const horiz = b.edge === "top" || b.edge === "bottom";
           const fx = b.edge === "left" ? O3[0] - (ax + abx[0]) : O3[2] - (ax + abx[2]), fy = b.edge === "top" ? O3[1] - (ay + abx[1]) : O3[3] - (ay + abx[3]);
           const lo = horiz ? O3[0] + inset - tb[0] : O3[1] + inset - tb[1], hi = horiz ? O3[2] - inset - tb[2] : O3[3] - inset - tb[3];
-          for (let v = Math.ceil(lo / grid2) * grid2; v <= hi + 1e-6; v += grid2 / 2) {
+          for (let v = Math.ceil(lo / grid3) * grid3; v <= hi + 1e-6; v += grid3 / 2) {
             const x = horiz ? v : fx, y = horiz ? fy : v;
             if (!legal(b, rot3, x, y)) continue;
             const c = costAt(pads, rot3, x, y);
@@ -268718,7 +269395,7 @@ function place(K23, P5, doc2, settings4, opts2 = {}) {
           }
           continue;
         }
-        for (let y = Math.ceil((O3[1] + inset - tb[1]) / grid2) * grid2; y <= O3[3] - inset - tb[3] + 1e-6; y += grid2) for (let x = Math.ceil((O3[0] + inset - tb[0]) / grid2) * grid2; x <= O3[2] - inset - tb[2] + 1e-6; x += grid2) {
+        for (let y = Math.ceil((O3[1] + inset - tb[1]) / grid3) * grid3; y <= O3[3] - inset - tb[3] + 1e-6; y += grid3) for (let x = Math.ceil((O3[0] + inset - tb[0]) / grid3) * grid3; x <= O3[2] - inset - tb[2] + 1e-6; x += grid3) {
           const c = costAt(pads, rot3, x, y);
           if (best && c >= best.c) continue;
           if (!legal(b, rot3, x, y)) continue;
@@ -268848,12 +269525,12 @@ function place(K23, P5, doc2, settings4, opts2 = {}) {
     score2.area = r3((O3[2] - O3[0]) * (O3[3] - O3[1]));
     const groups2 = blocks2.filter((b) => !b.name.startsWith("~") ? blocks2.find((o) => o.name === b.name) === b : true).map((b0) => {
       const b = { name: b0.name, anchor: b0.anchor, parts: b0.name.startsWith("~") ? b0.parts : blocks2.filter((o) => o.name === b0.name).flatMap((o) => o.parts) };
-      let box3 = [Infinity, Infinity, -Infinity, -Infinity];
+      let box4 = [Infinity, Infinity, -Infinity, -Infinity];
       for (const p of b.parts) {
         const q6 = finalBox.get(p);
-        box3 = [Math.min(box3[0], q6[0]), Math.min(box3[1], q6[1]), Math.max(box3[2], q6[2]), Math.max(box3[3], q6[3])];
+        box4 = [Math.min(box4[0], q6[0]), Math.min(box4[1], q6[1]), Math.max(box4[2], q6[2]), Math.max(box4[3], q6[3])];
       }
-      return { name: b.name.startsWith("~") ? b.anchor.ref : b.name, anchor: b.anchor.ref, refs: b.parts.map((p) => p.ref), box: box3.map(r3) };
+      return { name: b.name.startsWith("~") ? b.anchor.ref : b.name, anchor: b.anchor.ref, refs: b.parts.map((p) => p.ref), box: box4.map(r3) };
     });
     let fill4 = 0;
     for (const p of finalBox.keys()) if (p.movable) {
@@ -269318,11 +269995,11 @@ function sketchNets(ctx) {
   const out2 = /* @__PURE__ */ new Set();
   const table4 = P5.netTable(doc2);
   const pcb = root4.CollabTools && root4.CollabTools.pcb;
-  for (const key4 of pcb && pcb.selectedPadKeys ? pcb.selectedPadKeys() : []) {
-    const i = key4.lastIndexOf("#");
-    const it = doc2.items.get(key4.slice(0, i));
+  for (const key5 of pcb && pcb.selectedPadKeys ? pcb.selectedPadKeys() : []) {
+    const i = key5.lastIndexOf("#");
+    const it = doc2.items.get(key5.slice(0, i));
     if (!it) continue;
-    const pad2 = K23.kids(it.node, "pad")[+key4.slice(i + 1)];
+    const pad2 = K23.kids(it.node, "pad")[+key5.slice(i + 1)];
     const k = pad2 ? table4.key(P5.netOf(pad2)) : "";
     if (k) out2.add(k);
   }
@@ -269444,14 +270121,14 @@ function report2(what, r) {
       p.style.margin = "6px 0";
       p.textContent = `${r.routed} of ${plural3(r.total, "net")} routed. Undo takes the whole run back. These are still open:`;
       body.appendChild(p);
-      const box3 = document.createElement("div");
-      box3.style.cssText = "max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:var(--r-2);background:var(--panel);font-size:12px;padding:4px 6px";
+      const box4 = document.createElement("div");
+      box4.style.cssText = "max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:var(--r-2);background:var(--panel);font-size:12px;padding:4px 6px";
       for (const f5 of r.failed) {
         const d = document.createElement("div");
         d.textContent = `${f5.net.replace(/^\//, "")}: ${f5.reason}`;
-        box3.appendChild(d);
+        box4.appendChild(d);
       }
-      body.appendChild(box3);
+      body.appendChild(box4);
     }
   });
 }
@@ -269521,9 +270198,9 @@ function openSketchPlace(ctx) {
     r.append(s2, control);
     body.appendChild(r);
   };
-  const select2 = (key4, opts2, value) => {
+  const select2 = (key5, opts2, value) => {
     const s2 = document.createElement("k-select");
-    s2.dataset.k = key4;
+    s2.dataset.k = key5;
     s2.style.cssText = FIELD3;
     for (const [v, l] of opts2) s2.add(new Option(l, v));
     s2.value = value;
@@ -269631,11 +270308,11 @@ function selectionPicks(ctx) {
   const P5 = root5.PcbTools, K23 = ctx.K || root5.KiCadCanvas, doc2 = ctx.doc;
   const refs = [], pads = [], at7 = [];
   const pcb = root5.CollabTools && root5.CollabTools.pcb;
-  for (const key4 of pcb && pcb.selectedPadKeys ? pcb.selectedPadKeys() : []) {
-    const i = key4.lastIndexOf("#");
-    const it = doc2.items.get(key4.slice(0, i));
+  for (const key5 of pcb && pcb.selectedPadKeys ? pcb.selectedPadKeys() : []) {
+    const i = key5.lastIndexOf("#");
+    const it = doc2.items.get(key5.slice(0, i));
     if (!it) continue;
-    const pad2 = K23.kids(it.node, "pad")[+key4.slice(i + 1)];
+    const pad2 = K23.kids(it.node, "pad")[+key5.slice(i + 1)];
     if (pad2) pads.push([refOfNode2(K23, it.node), K23.str(pad2[1])]);
   }
   for (const id of P5.selectionIds(ctx)) {
@@ -269704,15 +270381,15 @@ function report3(what, r, word) {
       p.style.margin = "6px 0";
       p.textContent = `${r.routed} of ${plural4(r.total, word)} routed. Undo takes the whole run back. These are still open:`;
       body.appendChild(p);
-      const box3 = document.createElement("div");
-      box3.dataset.k = "open-list";
-      box3.style.cssText = "max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:var(--r-2);background:var(--panel);font-size:12px;padding:4px 6px";
+      const box4 = document.createElement("div");
+      box4.dataset.k = "open-list";
+      box4.style.cssText = "max-height:180px;overflow:auto;border:1px solid var(--line);border-radius:var(--r-2);background:var(--panel);font-size:12px;padding:4px 6px";
       for (const f5 of r.failed) {
         const d = document.createElement("div");
         d.textContent = `${bareNet(f5.net)}: ${f5.reason}`;
-        box3.appendChild(d);
+        box4.appendChild(d);
       }
-      body.appendChild(box3);
+      body.appendChild(box4);
     }
   });
 }
@@ -269880,12 +270557,12 @@ function multiRouteStarts(ctx) {
     return q6 ? [q6.x, q6.y] : null;
   };
   const pcb = root5.CollabTools && root5.CollabTools.pcb;
-  for (const key4 of pcb && pcb.selectedPadKeys ? pcb.selectedPadKeys() : []) {
-    const i = key4.lastIndexOf("#");
-    const it = doc2.items.get(key4.slice(0, i));
+  for (const key5 of pcb && pcb.selectedPadKeys ? pcb.selectedPadKeys() : []) {
+    const i = key5.lastIndexOf("#");
+    const it = doc2.items.get(key5.slice(0, i));
     if (!it) continue;
-    const pad2 = K23.kids(it.node, "pad")[+key4.slice(i + 1)];
-    if (pad2) add5(P5.netOf(pad2), padAt2(it, +key4.slice(i + 1)));
+    const pad2 = K23.kids(it.node, "pad")[+key5.slice(i + 1)];
+    if (pad2) add5(P5.netOf(pad2), padAt2(it, +key5.slice(i + 1)));
   }
   const poured = /* @__PURE__ */ new Set();
   for (const it of doc2.items.values()) if (it.kind === "zone") {
@@ -270044,10 +270721,10 @@ init_board_setup();
 // web/domains/pcb/fab/model.ts
 init_sexpr();
 init_prims();
-var K = (n3, key4) => n3 ? kid(n3, key4) : null;
+var K = (n3, key5) => n3 ? kid(n3, key5) : null;
 function boardSettings(setup, doc2) {
-  const n3 = (key4) => {
-    const k = K(setup, key4);
+  const n3 = (key5) => {
+    const k = K(setup, key5);
     return k ? num(k[1], 0) : 0;
   };
   const tent = K(setup, "tenting");
@@ -270108,8 +270785,8 @@ function expandLayers2(names2, copper) {
   }
   return out2;
 }
-var optNum2 = (n3, key4) => {
-  const k = K(n3, key4);
+var optNum2 = (n3, key5) => {
+  const k = K(n3, key5);
   return k ? num(k[1], 0) : null;
 };
 function readShape(n3, shape2, inherit) {
@@ -270221,8 +270898,8 @@ function applyFootprintVariant(fp, variant) {
     return !!nm5 && str(nm5[1]) === variant;
   });
   if (!v) return;
-  const flag6 = (key4, own) => {
-    const k = K(v, key4);
+  const flag6 = (key5, own) => {
+    const k = K(v, key5);
     return k ? k.length < 2 || /^(yes|true)$/.test(str(k[1])) : own;
   };
   fp.dnp = flag6("dnp", fp.dnp);
@@ -270548,8 +271225,8 @@ function read(d, script) {
   if (!tables2.length) return NONE;
   const memo = /* @__PURE__ */ new Map();
   return (l, r) => {
-    const key4 = l * 65536 + r;
-    let v = memo.get(key4);
+    const key5 = l * 65536 + r;
+    let v = memo.get(key5);
     if (v === void 0) {
       v = 0;
       for (const subs3 of tables2) for (const s2 of subs3) {
@@ -270559,7 +271236,7 @@ function read(d, script) {
           break;
         }
       }
-      memo.set(key4, v);
+      memo.set(key5, v);
     }
     return v;
   };
@@ -271340,7 +272017,7 @@ var SKETCH_WIDTH = 0.1;
 var FAB_LINE_WIDTH = 0.1;
 var isFab = (l) => l === "F.Fab" || l === "B.Fab";
 var canvas = () => globalThis.KiCadCanvas;
-var K2 = (n3, key4) => n3 ? kid(n3, key4) : null;
+var K2 = (n3, key5) => n3 ? kid(n3, key5) : null;
 var N = (v, d = 0) => typeof v === "number" ? v : d;
 var S = (v) => typeof v === "string" ? v : "";
 var PlotLog = class {
@@ -271781,10 +272458,10 @@ var Connections = class {
         cells2 = /* @__PURE__ */ new Map();
         this.ends.set(layer4, cells2);
       }
-      const key4 = Math.floor(x) + "," + Math.floor(y);
-      const c = cells2.get(key4);
+      const key5 = Math.floor(x) + "," + Math.floor(y);
+      const c = cells2.get(key5);
       if (c) c.push([x, y]);
-      else cells2.set(key4, [[x, y]]);
+      else cells2.set(key5, [[x, y]]);
     };
     for (const t of m.tracks) {
       add5(t.layer, t.x1, t.y1);
@@ -271978,7 +272655,7 @@ function plotLayer(m, layer4, opt, log2, conn) {
     for (let i = k0; i < knock.length; i++) if (!knock[i].meta) knock[i].meta = meta2;
   };
   const first = m.copper[0], last4 = m.copper[m.copper.length - 1];
-  const connections = conn || new Connections(m);
+  const connections2 = conn || new Connections(m);
   const growOf = (g2) => g2.layer !== layer4 && g2.maskLayer === layer4 ? typeof g2.maskMargin === "number" ? g2.maskMargin : m.settings.maskExpansion : 0;
   const useGeom = (g2) => {
     const grow7 = growOf(g2);
@@ -272024,7 +272701,7 @@ function plotLayer(m, layer4, opt, log2, conn) {
         if (shape2.shape === "circle" && !pad2.drill.oval && pad2.drill.w >= shape2.w - 1e-9) continue;
         if (shape2.shape === "oval" && pad2.drill.w >= shape2.w - 1e-9 && pad2.drill.h >= shape2.h - 1e-9) continue;
       }
-      if (pad2.type === "thru_hole" && !flashed(pad2.removeUnused, pad2.keepEnds, pad2.zoneLayers, layer4, first, last4, pad2.x, pad2.y, Math.max(shape2.w, shape2.h) / 2, connections)) continue;
+      if (pad2.type === "thru_hole" && !flashed(pad2.removeUnused, pad2.keepEnds, pad2.zoneLayers, layer4, first, last4, pad2.x, pad2.y, Math.max(shape2.w, shape2.h) / 2, connections2)) continue;
     }
     const at7 = out2.length;
     padPrims2(pad2, layer4, m, out2, cu ? opt.widthAdj || 0 : 0);
@@ -272051,7 +272728,7 @@ function plotLayer(m, layer4, opt, log2, conn) {
     if (cu) {
       if (!v.layers.includes(layer4)) continue;
       d = v.sizes ? v.sizes.get(layer4) ?? v.size : v.size;
-      if (!flashed(v.removeUnused, v.keepEnds, v.zoneLayers, layer4, v.layers[0], v.layers[v.layers.length - 1], v.x, v.y, d / 2, connections)) continue;
+      if (!flashed(v.removeUnused, v.keepEnds, v.zoneLayers, layer4, v.layers[0], v.layers[v.layers.length - 1], v.x, v.y, d / 2, connections2)) continue;
     } else if (mask) {
       const front = isFront(layer4);
       if (!viaOnMask(v, front, m, opt)) continue;
@@ -273174,12 +273851,12 @@ function joinedLayers(m, nc, fills, net, x, y, r, span) {
 function backdrillsOf(node2) {
   const out2 = [];
   if (!node2) return out2;
-  for (const key4 of ["backdrill", "tertiary_drill"]) {
-    const d = kid(node2, key4);
+  for (const key5 of ["backdrill", "tertiary_drill"]) {
+    const d = kid(node2, key5);
     if (!d) continue;
     const ls = kid(d, "layers"), s2 = kid(d, "size");
     const size2 = s2 ? num(s2[1], 0) : 0, start = ls ? str(ls[1]) : "", end = ls ? str(ls[2]) : "";
-    if (start && end && size2 > 0) out2.push({ key: key4, size: size2, start, end });
+    if (start && end && size2 > 0) out2.push({ key: key5, size: size2, start, end });
   }
   return out2;
 }
@@ -273443,8 +274120,8 @@ function siCheckModel(m, o = {}) {
         }
         if (state2 === "skip") continue;
         if (ref) {
-          const key4 = `${ref.layer} ${bare(ref.net)}`;
-          refLen[key4] = (refLen[key4] || 0) + len;
+          const key5 = `${ref.layer} ${bare(ref.net)}`;
+          refLen[key5] = (refLen[key5] || 0) + len;
           if (lastRef && lastRef.net !== ref.net && (state2 === "solid" || state2 === "edge")) {
             splits++;
             const cap = capsBetween(lastRef.net, ref.net, p.x, p.y);
@@ -273455,7 +274132,7 @@ function siCheckModel(m, o = {}) {
               net,
               layer: t.layer,
               at: gapSince || at2(p.x, p.y),
-              refs: [`${lastRef.layer} ${bare(lastRef.net)}`, key4],
+              refs: [`${lastRef.layer} ${bare(lastRef.net)}`, key5],
               text: ok2 ? `${bare(net)} crosses from ${bare(lastRef.net)} to ${bare(ref.net)} under it near ${where(at2(p.x, p.y))}; ${cap.ref} between the two, ${r2(cap.d)} mm away, carries the return current across.` : `${bare(net)} crosses a split in its reference plane near ${where(at2(p.x, p.y))}: ${lastRef.layer} ${bare(lastRef.net)} on one side, ${ref.layer} ${bare(ref.net)} on the other. Its return current has to find its way round the split${cap ? ` (the nearest capacitor between them, ${cap.ref}, is ${r2(cap.d)} mm away)` : ""}. Route it over one plane, or put a 100 nF stitching capacitor between ${bare(lastRef.net)} and ${bare(ref.net)} right where it crosses.`
             });
           }
@@ -273569,10 +274246,10 @@ function siCheckModel(m, o = {}) {
             const ang = a * Math.PI / 4, rr2 = v.size / 2 + 0.6;
             const r = nearest(refAt(l, v.x + Math.cos(ang) * rr2, v.y + Math.sin(ang) * rr2, net));
             if (!r) continue;
-            const key4 = `${r.layer}|${r.net}`;
-            const e = votes.get(key4);
+            const key5 = `${r.layer}|${r.net}`;
+            const e = votes.get(key5);
             if (e) e.n++;
-            else votes.set(key4, { r, n: 1 });
+            else votes.set(key5, { r, n: 1 });
           }
           const best = Array.from(votes.values()).sort((a, b) => b.n - a.n)[0];
           if (best) refs.set(l, best.r);
@@ -273651,7 +274328,7 @@ function siCheckModel(m, o = {}) {
           const depth2 = drillDepth2(stack2, start, endL);
           const left = Math.min(s2.raw, residual);
           const size2 = r33(v.drill + oversize);
-          const key4 = start === names2[0] ? "backdrill" : "tertiary_drill";
+          const key5 = start === names2[0] ? "backdrill" : "tertiary_drill";
           const cut2 = [];
           const range = side === "top" ? names2.slice(0, iu8) : names2.slice(iu8 + 1);
           for (const l of range) {
@@ -273669,7 +274346,7 @@ function siCheckModel(m, o = {}) {
           const warn = [];
           if (cut2.length) warn.push(`the ${size2} mm drill comes within 0.15 mm of ${cut2.join(", ")}: widen the antipad there (the pour's clearance round the via) so the drill cuts nothing but the barrel`);
           if (left > limit + 1e-9) warn.push(`even backdrilled, about ${r2(left)} mm is left, still over ${r2(limit)} mm: a blind via or routing on the far layer is the cure`);
-          plans.push({ net, at: at2(v.x, v.y), id: v.id, key: key4, start, end: endL, must_not_cut: used, size: size2, stub_before_mm: r33(s2.len), stub_after_mm: r33(left), depth_mm: r33(depth2), warning: warn.length ? warn.join("; ") : void 0 });
+          plans.push({ net, at: at2(v.x, v.y), id: v.id, key: key5, start, end: endL, must_not_cut: used, size: size2, stub_before_mm: r33(s2.len), stub_after_mm: r33(left), depth_mm: r33(depth2), warning: warn.length ? warn.join("; ") : void 0 });
           planned2.push(`from ${start} through ${endL}`);
         }
         findings.push({
@@ -274010,11 +274687,11 @@ function irDropModel(m, o) {
   const jointAt = (li, x2, y) => {
     const n3 = anyNode(li, x2, y);
     if (n3 >= 0) return n3;
-    const key4 = `${li}|${Math.round(x2 * 1e3)}|${Math.round(y * 1e3)}`;
-    let id = joints.get(key4);
+    const key5 = `${li}|${Math.round(x2 * 1e3)}|${Math.round(y * 1e3)}`;
+    let id = joints.get(key5);
     if (id === void 0) {
       id = nn++;
-      joints.set(key4, id);
+      joints.set(key5, id);
       nodeLayer.push(li);
       nodeCell.push(-1);
       nodeX.push(x2);
@@ -274306,10 +274983,10 @@ function irDropModel(m, o) {
       heatCell[li][c] += w;
       return;
     }
-    const key4 = `${li}|${Math.round(nodeX[n3] * 100)}|${Math.round(nodeY[n3] * 100)}`;
-    const e = pts2.get(key4);
+    const key5 = `${li}|${Math.round(nodeX[n3] * 100)}|${Math.round(nodeY[n3] * 100)}`;
+    const e = pts2.get(key5);
     if (e) e.w += w;
-    else pts2.set(key4, { layer: layers[li], x: r33(nodeX[n3]), y: r33(nodeY[n3]), w });
+    else pts2.set(key5, { layer: layers[li], x: r33(nodeX[n3]), y: r33(nodeY[n3]), w });
   };
   for (let k = 0; k < ea.length; k++) {
     const dv = drop2[ea[k]] - drop2[eb[k]];
@@ -274361,10 +275038,10 @@ function irDropModel(m, o) {
   for (const r of barrelRows) {
     if (!reach[r.a] || !reach[r.b]) continue;
     const I = Math.abs(r.gg * (drop2[r.a] - drop2[r.b]));
-    const key4 = `${r33(r.x)}|${r33(r.y)}`;
+    const key5 = `${r33(r.x)}|${r33(r.y)}`;
     const lim2 = ipc2221Amps(Math.PI * (r.drill + tp) * tp, rise, false);
-    const e = viaMap.get(key4);
-    if (!e || I > e.amps) viaMap.set(key4, { at: at22(r.x, r.y), amps: r33(I), limit_a: r2(lim2), over: I > lim2, drill: r.drill });
+    const e = viaMap.get(key5);
+    if (!e || I > e.amps) viaMap.set(key5, { at: at22(r.x, r.y), amps: r33(I), limit_a: r2(lim2), over: I > lim2, drill: r.drill });
   }
   const viaOut = Array.from(viaMap.values()).filter((v) => v.amps > 1e-4).sort((p, q6) => q6.amps / q6.limit_a - p.amps / p.limit_a);
   if (worst && worst.drop_pct > maxPct) findings.push({ rule: "ir.drop", level: "error", at: worst.at, text: `${worst.pad} sees ${worst.volts} V: ${worst.drop_mv} mV (${worst.drop_pct} %) below the source, more than the ${maxPct} % allowed. Widen the copper between them (a pour instead of a track, more vias between layers) or move the load closer to the source.` });
@@ -275662,8 +276339,8 @@ var cache = /* @__PURE__ */ new Map();
 function coupling(tr, w, s2) {
   w = Math.round(w * 100) / 100;
   s2 = Math.max(0.02, Math.round(s2 * 40) / 40);
-  const key4 = `${tr.kind}|${tr.h.toFixed(4)}|${tr.b.toFixed(4)}|${tr.t.toFixed(4)}|${tr.er.toFixed(3)}|${w}|${s2}`;
-  const hit5 = cache.get(key4);
+  const key5 = `${tr.kind}|${tr.h.toFixed(4)}|${tr.b.toFixed(4)}|${tr.t.toFixed(4)}|${tr.er.toFixed(3)}|${w}|${s2}`;
+  const hit5 = cache.get(key5);
   if (hit5) return hit5;
   let res = Math.max(6e-3, Math.min(0.03, Math.min(w, s2, tr.h) / 5));
   const span = (s2 + 2 * w + 2 * Math.max(0.5, 4 * tr.h)) * (tr.kind === "stripline" ? tr.b : tr.h + tr.t + Math.max(0.4, 3 * tr.h));
@@ -275676,7 +276353,7 @@ function coupling(tr, w, s2) {
   };
   const cm = ratio(true), lm = ratio(false);
   const out2 = { kb: (lm + cm) / 4, kf: (cm - lm) / 2, cm_c: cm, lm_l: lm };
-  cache.set(key4, out2);
+  cache.set(key5, out2);
   if (cache.size > 500) cache.delete(cache.keys().next().value);
   return out2;
 }
@@ -275840,15 +276517,15 @@ function netTopology(m, net, o = {}) {
       }
     }
   });
-  const grid2 = /* @__PURE__ */ new Map();
+  const grid3 = /* @__PURE__ */ new Map();
   const cell = (x, y) => `${Math.round(x / 0.05)}|${Math.round(y / 0.05)}`;
   tracks.forEach((t, i) => {
     for (const k of [0, 1]) {
       const [x, y] = endXY(t, k);
       const c = cell(x, y);
-      const l = grid2.get(c);
+      const l = grid3.get(c);
       if (l) l.push(ends[i][k]);
-      else grid2.set(c, [ends[i][k]]);
+      else grid3.set(c, [ends[i][k]]);
     }
   });
   tracks.forEach((t, i) => {
@@ -275856,7 +276533,7 @@ function netTopology(m, net, o = {}) {
       const id = ends[i][k];
       const [x, y] = endXY(t, k);
       const cx = Math.round(x / 0.05), cy = Math.round(y / 0.05);
-      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (const o2 of grid2.get(`${cx + dx}|${cy + dy}`) || []) {
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (const o2 of grid3.get(`${cx + dx}|${cy + dy}`) || []) {
         if (o2 === id) continue;
         const q6 = pts2[o2];
         if (q6.layer === t.layer && Math.hypot(q6.x - x, q6.y - y) < Math.min(t.w / 2, 0.02) + 1e-3) {
@@ -277288,8 +277965,8 @@ function amiParams(text7) {
   const taps = /* @__PURE__ */ new Map();
   for (const [k, v] of entries) {
     if (typeof v !== "number") continue;
-    const key4 = k.split(".").pop();
-    const m = /^(?:tx_?)?(?:tap|c)[_ (]*(m|-|minus)?(\d+)\)?$/i.exec(key4) || /^tap_?(pre|post)(\d*)$/i.exec(key4);
+    const key5 = k.split(".").pop();
+    const m = /^(?:tx_?)?(?:tap|c)[_ (]*(m|-|minus)?(\d+)\)?$/i.exec(key5) || /^tap_?(pre|post)(\d*)$/i.exec(key5);
     if (m && !/dfe/i.test(k)) {
       let idx = Number(m[2] || 1);
       if (/m|-|minus|pre/i.test(m[1] || "")) idx = -idx;
@@ -278489,20 +279166,20 @@ function emPlotSvg(res, title, text7, dark = false) {
   let lo = Math.min(-30, ...res.s11_db, ...res.s21_db || []);
   lo = Math.max(-60, Math.floor(lo / 10) * 10);
   const X2 = (hz) => L + (hz - f0) / (f1 - f0) * pw, Y = (db2) => T + Math.min(0, Math.max(lo, db2)) / lo * ph;
-  const fg = dark ? "#e6e6e6" : "#202020", grid2 = dark ? "#3a3a3a" : "#dddddd", band2 = dark ? "rgba(90,160,255,0.16)" : "rgba(40,110,220,0.10)";
+  const fg = dark ? "#e6e6e6" : "#202020", grid3 = dark ? "#3a3a3a" : "#dddddd", band2 = dark ? "rgba(90,160,255,0.16)" : "rgba(40,110,220,0.10)";
   const t = text7 || ((s2, x, y, size2, anchor2, fill3) => `<text x="${x}" y="${y}" font-size="${size2}" font-family="sans-serif" text-anchor="${anchor2}" fill="${fill3}">${s2.replace(/&/g, "&amp;").replace(/</g, "&lt;")}</text>`);
   let svg3 = `<svg xmlns="http://www.w3.org/2000/svg" width="${W20}" height="${H3}" viewBox="0 0 ${W20} ${H3}"><rect width="${W20}" height="${H3}" fill="${dark ? "#1b1b1b" : "#ffffff"}"/>`;
   const [b0, b1] = res.summary.band_hz;
   svg3 += `<rect x="${X2(Math.max(b0, f0))}" y="${T}" width="${Math.max(1, X2(Math.min(b1, f1)) - X2(Math.max(b0, f0)))}" height="${ph}" fill="${band2}"/>`;
   for (let db2 = 0; db2 >= lo; db2 -= 10) {
-    svg3 += `<line x1="${L}" x2="${L + pw}" y1="${Y(db2)}" y2="${Y(db2)}" stroke="${grid2}" stroke-width="1"/>` + t(`${db2}`, L - 8, Y(db2) + 4, 12, "end", fg);
+    svg3 += `<line x1="${L}" x2="${L + pw}" y1="${Y(db2)}" y2="${Y(db2)}" stroke="${grid3}" stroke-width="1"/>` + t(`${db2}`, L - 8, Y(db2) + 4, 12, "end", fg);
   }
   const step = (() => {
     const span = (f1 - f0) / 1e9;
     for (const s2 of [0.05, 0.1, 0.2, 0.25, 0.5, 1, 2, 5]) if (span / s2 <= 8) return s2;
     return 10;
   })();
-  for (let g2 = Math.ceil(f0 / 1e9 / step) * step; g2 <= f1 / 1e9 + 1e-9; g2 += step) svg3 += `<line x1="${X2(g2 * 1e9)}" x2="${X2(g2 * 1e9)}" y1="${T}" y2="${T + ph}" stroke="${grid2}" stroke-width="1"/>` + t(`${Math.round(g2 * 1e3) / 1e3}`, X2(g2 * 1e9), T + ph + 18, 12, "middle", fg);
+  for (let g2 = Math.ceil(f0 / 1e9 / step) * step; g2 <= f1 / 1e9 + 1e-9; g2 += step) svg3 += `<line x1="${X2(g2 * 1e9)}" x2="${X2(g2 * 1e9)}" y1="${T}" y2="${T + ph}" stroke="${grid3}" stroke-width="1"/>` + t(`${Math.round(g2 * 1e3) / 1e3}`, X2(g2 * 1e9), T + ph + 18, 12, "middle", fg);
   svg3 += `<line x1="${L}" x2="${L + pw}" y1="${Y(-10)}" y2="${Y(-10)}" stroke="#d04040" stroke-width="1" stroke-dasharray="6 4"/>`;
   const path2 = (ys) => ys.map((db2, i) => `${i ? "L" : "M"}${X2(f5[i]).toFixed(1)},${Y(db2).toFixed(1)}`).join("");
   svg3 += `<path d="${path2(res.s11_db)}" fill="none" stroke="${dark ? "#6fb0ff" : "#1f5fc4"}" stroke-width="2"/>`;
@@ -278707,9 +279384,9 @@ function solveFeed(c, fmin, fmax, band2, points2 = 401) {
     if (e.kind !== "line") return null;
     let zr;
     if (e.section) {
-      const key4 = JSON.stringify(e.section);
-      zr = cache9.get(key4) || feedImpedance(e.section, 0.02);
-      cache9.set(key4, zr);
+      const key5 = JSON.stringify(e.section);
+      zr = cache9.get(key5) || feedImpedance(e.section, 0.02);
+      cache9.set(key5, zr);
     } else zr = closedForm(e.w, e.h || 0.2, e.er);
     const er = e.section ? e.section.dielectrics.slice(0, e.section.reference + 1).reduce((a, d) => a + d.th * d.er, 0) / Math.max(1e-6, e.section.dielectrics.slice(0, e.section.reference + 1).reduce((a, d) => a + d.th, 0)) : e.er;
     const q6 = er > 1.001 ? Math.max(0, Math.min(1, er * (zr.eeff - 1) / (zr.eeff * (er - 1)))) : 0;
@@ -279240,11 +279917,11 @@ function writeGerber(prims, attrs, opt) {
   const ta = (af) => opt.x2 ? `%TA.AperFunction,${af}*%` : `G04 #@! TA.AperFunction,${af}*`;
   const td = (what = "") => opt.x2 ? `%TD${what}*%` : `G04 #@! TD${what}*`;
   const aperture = (def, plotting = false) => {
-    const key4 = def + "\0" + curAf + (plotting ? "\0pen" : "");
-    let d = apertures.get(key4);
+    const key5 = def + "\0" + curAf + (plotting ? "\0pen" : "");
+    let d = apertures.get(key5);
     if (d === void 0) {
       d = 10 + apertures.size;
-      apertures.set(key4, d);
+      apertures.set(key5, d);
       if (curAf) apDefs.push(ta(curAf), `%ADD${d}${def}*%`, td());
       else apDefs.push(`%ADD${d}${def}*%`);
     }
@@ -279253,13 +279930,13 @@ function writeGerber(prims, attrs, opt) {
   const freePoly = (pts2) => {
     const body2 = pts2.map((p) => mm2(p[0]) + "," + mm2(-p[1])).join(",\n");
     const first = pts2[0];
-    const key4 = "4,1," + pts2.length + ",\n" + body2 + ",\n" + mm2(first[0]) + "," + mm2(-first[1]) + ",\n$1*%";
-    let name = macros.get(key4);
+    const key5 = "4,1," + pts2.length + ",\n" + body2 + ",\n" + mm2(first[0]) + "," + mm2(-first[1]) + ",\n$1*%";
+    let name = macros.get(key5);
     if (!name) {
       name = "FreePoly" + macros.size;
-      macros.set(key4, name);
+      macros.set(key5, name);
       macroDefs.push(`%AM${name}*
-${key4}`);
+${key5}`);
     }
     return name;
   };
@@ -279616,11 +280293,11 @@ function bom(m, opt) {
     if (!fp.ref || /^#/.test(fp.ref)) continue;
     if (opt.excludeDnp && fp.dnp) continue;
     const lcsc = fieldOf(fp, LCSC_FIELDS), mpn = fieldOf(fp, MPN_FIELDS);
-    const key4 = [fp.value.toUpperCase(), fp.name, lcsc, mpn, fp.dnp ? "dnp" : ""].join("");
-    let g2 = groups.get(key4);
+    const key5 = [fp.value.toUpperCase(), fp.name, lcsc, mpn, fp.dnp ? "dnp" : ""].join("");
+    let g2 = groups.get(key5);
     if (!g2) {
       g2 = { refs: [], value: fp.value, footprint: fp.name, qty: 0, lcsc, mpn, manufacturer: fieldOf(fp, MFR_FIELDS), description: fieldOf(fp, ["Description", "ki_description"]), dnp: fp.dnp, smd: fp.smd, throughHole: fp.throughHole || fp.pads.some((p) => p.type === "thru_hole") };
-      groups.set(key4, g2);
+      groups.set(key5, g2);
     }
     g2.refs.push(fp.ref);
     g2.qty++;
@@ -280428,11 +281105,11 @@ function writePdf(doc2) {
     const gs = /* @__PURE__ */ new Map();
     const alphaGs = (a, stroke) => {
       if (a === void 0 || a >= 1) return "";
-      const key4 = (stroke ? "S" : "F") + a.toFixed(3);
-      let name = gs.get(key4);
+      const key5 = (stroke ? "S" : "F") + a.toFixed(3);
+      let name = gs.get(key5);
       if (!name) {
         name = "GS" + gs.size;
-        gs.set(key4, name);
+        gs.set(key5, name);
       }
       return `/${name} gs
 `;
@@ -281653,8 +282330,8 @@ function courtyardLoops(fp, layer4) {
     if (!/^fp_(line|rect|circle|arc|poly)$/.test(t)) continue;
     const l = kid(g2, "layer");
     if (!l || str(l[1]) !== layer4) continue;
-    const P5 = (key4) => {
-      const k = kid(g2, key4);
+    const P5 = (key5) => {
+      const k = kid(g2, key5);
       return k ? fp.tf(num(k[1]), num(k[2])) : null;
     };
     if (t === "fp_line") {
@@ -281940,10 +282617,10 @@ var str4 = (v) => typeof v === "string" ? v : "";
 var isPt = (v) => Array.isArray(v) && v.length === 2 && v.every((n3) => typeof n3 === "number" && Number.isFinite(n3));
 function mechProblem(doc2, it) {
   const name = str4(it.name) || it.id;
-  const parent = (key4, must) => {
-    const v = doc2.items.get(str4(it[key4]));
-    if (!v) return must ? `${name}: "${key4}" must name a view of the model` : null;
-    return isViewType(v.type) ? null : `${name}: "${key4}" must name a view of the model`;
+  const parent = (key5, must) => {
+    const v = doc2.items.get(str4(it[key5]));
+    if (!v) return must ? `${name}: "${key5}" must name a view of the model` : null;
+    return isViewType(v.type) ? null : `${name}: "${key5}" must name a view of the model`;
   };
   switch (it.type) {
     case "model_view":
@@ -282044,9 +282721,9 @@ function clone3(v) {
 }
 function getPath2(root8, path2) {
   let at7 = root8;
-  for (const key4 of path2) {
+  for (const key5 of path2) {
     if (!isObject(at7)) return void 0;
-    at7 = at7[key4];
+    at7 = at7[key5];
   }
   return at7;
 }
@@ -282526,22 +283203,22 @@ function nameView(raw2, parts, frame2) {
     }
   }
   const tol = Math.max(0.03, diag * 12e-4);
-  const cell = Math.max(tol * 4, diag / 64 || 1), grid2 = /* @__PURE__ */ new Map();
+  const cell = Math.max(tol * 4, diag / 64 || 1), grid3 = /* @__PURE__ */ new Map();
   segs.forEach((s2, i) => {
     const cx0 = Math.floor((Math.min(s2.ax, s2.bx) - tol) / cell), cx1 = Math.floor((Math.max(s2.ax, s2.bx) + tol) / cell), cy0 = Math.floor((Math.min(s2.ay, s2.by) - tol) / cell), cy1 = Math.floor((Math.max(s2.ay, s2.by) + tol) / cell);
     if ((cx1 - cx0 + 1) * (cy1 - cy0 + 1) > 4096) {
       const k = "*";
-      (grid2.get(k) || grid2.set(k, []).get(k)).push(i);
+      (grid3.get(k) || grid3.set(k, []).get(k)).push(i);
       return;
     }
     for (let x = cx0; x <= cx1; x++) for (let y = cy0; y <= cy1; y++) {
       const k = x + "," + y;
-      (grid2.get(k) || grid2.set(k, []).get(k)).push(i);
+      (grid3.get(k) || grid3.set(k, []).get(k)).push(i);
     }
   });
   const near2 = (p, part) => {
     const hit5 = /* @__PURE__ */ new Map();
-    for (const k of [Math.floor(p[0] / cell) + "," + Math.floor(p[1] / cell), "*"]) for (const i of grid2.get(k) || []) {
+    for (const k of [Math.floor(p[0] / cell) + "," + Math.floor(p[1] / cell), "*"]) for (const i of grid3.get(k) || []) {
       const s2 = segs[i];
       if (s2.part !== part) continue;
       if (segDist4(p[0], p[1], s2.ax, s2.ay, s2.bx, s2.by) <= tol) hit5.set(s2.edge, Math.max(hit5.get(s2.edge) ?? -Infinity, s2.d));
@@ -282884,16 +283561,16 @@ var MechCache = class {
     this.max = max;
     this.map = /* @__PURE__ */ new Map();
   }
-  get(key4) {
-    const v = this.map.get(key4);
+  get(key5) {
+    const v = this.map.get(key5);
     if (v) {
-      this.map.delete(key4);
-      this.map.set(key4, v);
+      this.map.delete(key5);
+      this.map.set(key5, v);
     }
     return v;
   }
-  set(key4, v) {
-    this.map.set(key4, v);
+  set(key5, v) {
+    this.map.set(key5, v);
     while (this.map.size > this.max) this.map.delete(this.map.keys().next().value);
   }
   get size() {
@@ -283019,8 +283696,8 @@ async function generateMech(doc2, modelFor2, cache9 = new MechCache()) {
         section = { origin: unproject(parent.frame, a[0], a[1]), normal: frame2.z, uncut: Array.isArray(it.uncut) ? it.uncut.map(String) : void 0 };
       }
       const hidden2 = it.hidden === true;
-      const key4 = JSON.stringify([ref.docId, m.revision, round(frame2), hidden2, section, explode || "", wanted2 ? [...wanted2].sort() : null]);
-      let g2 = cache9.get(key4);
+      const key5 = JSON.stringify([ref.docId, m.revision, round(frame2), hidden2, section, explode || "", wanted2 ? [...wanted2].sort() : null]);
+      let g2 = cache9.get(key5);
       if (!g2) {
         const raw2 = await m.view(frame2, { parts: wanted2 ? parts.map((p) => p.id) : null, hidden: hidden2, section, explode });
         const named = nameView(raw2, parts, frame2);
@@ -283036,7 +283713,7 @@ async function generateMech(doc2, modelFor2, cache9 = new MechCache()) {
           holes.push({ part: h3.part, face: h3.face, c: [c[0], c[1]], d: h3.diameter, depth: h3.depth, through: h3.through, callout: h3.callout });
         }
         g2 = { frame: frame2, edges, box: boxOfEdges(edges) || raw2.box, cuts: raw2.cuts, vertices: named.vertices, holes, parts: named.parts, problems: raw2.problems };
-        cache9.set(key4, g2);
+        cache9.set(key5, g2);
       }
       const crop = Array.isArray(it.crop) && it.crop.length === 4 && it.crop.every((n3) => typeof n3 === "number") ? it.crop : null;
       data.views[it.id] = crop ? { ...g2, clip: { box: [Math.min(crop[0], crop[2]), Math.min(crop[1], crop[3]), Math.max(crop[0], crop[2]), Math.max(crop[1], crop[3])] } } : g2;
@@ -283075,7 +283752,7 @@ async function generateMech(doc2, modelFor2, cache9 = new MechCache()) {
   return data;
 }
 function modelSizeOf(m) {
-  let box3 = null;
+  let box4 = null;
   const owners = /* @__PURE__ */ new Map();
   for (const p of m.parts()) {
     if (!owners.has(p.owner)) owners.set(p.owner, p.name);
@@ -283083,10 +283760,10 @@ function modelSizeOf(m) {
     if (!b || b.length < 6) continue;
     for (const x of [b[0], b[3]]) for (const y of [b[1], b[4]]) for (const z2 of [b[2], b[5]]) {
       const q6 = placePoint(p.transform, x, y, z2);
-      box3 = box3 ? [Math.min(box3[0], q6[0]), Math.min(box3[1], q6[1]), Math.min(box3[2], q6[2]), Math.max(box3[3], q6[0]), Math.max(box3[4], q6[1]), Math.max(box3[5], q6[2])] : [q6[0], q6[1], q6[2], q6[0], q6[1], q6[2]];
+      box4 = box4 ? [Math.min(box4[0], q6[0]), Math.min(box4[1], q6[1]), Math.min(box4[2], q6[2]), Math.max(box4[3], q6[0]), Math.max(box4[4], q6[1]), Math.max(box4[5], q6[2])] : [q6[0], q6[1], q6[2], q6[0], q6[1], q6[2]];
     }
   }
-  return { box: box3, instances: m.kind === "assembly" ? [...owners].map(([id, name]) => ({ id, name })) : void 0 };
+  return { box: box4, instances: m.kind === "assembly" ? [...owners].map(([id, name]) => ({ id, name })) : void 0 };
 }
 
 // web/domains/pcb/drawing/mech/render.ts
@@ -283350,11 +284027,11 @@ function drawDim(H3, dd, it, data, out2, log2) {
   } else linearDim(H3, out2, pa, pb, "aligned", off, label, size2);
   return { box: H3.itemsBox(out2, from), facts: { value: +m.value.toFixed(4), text: label, kind } };
 }
-function anchorOf(dd, it, data, key4 = "at") {
-  if (it[key4] === void 0 || typeof it.view !== "string") return null;
+function anchorOf(dd, it, data, key5 = "at") {
+  if (it[key5] === void 0 || typeof it.view !== "string") return null;
   const view = dd.items.get(it.view), g2 = view && data.views[view.id], t = view && viewTf(dd, view, data);
   if (!g2 || !t) return "its view is not drawn";
-  const a = resolveAttach(g2, it[key4]);
+  const a = resolveAttach(g2, it[key5]);
   if (!a) return "what it is attached to is no longer in the model";
   return { t, g: g2, p: toPage2(t, a.p[0], a.p[1]), hole: a.hole };
 }
@@ -283378,9 +284055,9 @@ function holeText(h3, all2, prec = 2) {
   return `${same > 1 ? same + "X " : ""}${body}${h3.through ? " THRU" : ` x ${f5(h3.depth)} DEEP`}`;
 }
 function holeRows(g2, origin) {
-  const key4 = (h3) => `${h3.callout || ""}|${h3.d.toFixed(4)}|${h3.through ? "T" : h3.depth.toFixed(4)}`;
+  const key5 = (h3) => `${h3.callout || ""}|${h3.d.toFixed(4)}|${h3.through ? "T" : h3.depth.toFixed(4)}`;
   const groups = /* @__PURE__ */ new Map();
-  for (const h3 of [...g2.holes].sort((a, b) => a.d - b.d || a.c[0] - b.c[0] || a.c[1] - b.c[1])) (groups.get(key4(h3)) || groups.set(key4(h3), []).get(key4(h3))).push(h3);
+  for (const h3 of [...g2.holes].sort((a, b) => a.d - b.d || a.c[0] - b.c[0] || a.c[1] - b.c[1])) (groups.get(key5(h3)) || groups.set(key5(h3), []).get(key5(h3))).push(h3);
   const out2 = [];
   let gi = 0;
   for (const hs of groups.values()) {
@@ -283559,9 +284236,9 @@ function drawAnnotation(H3, dd, it, data, out2, log2) {
     if (!g2 || !t) return dangling(H3, it, "its view is not drawn", out2, log2, "A balloon");
     const ref = modelOf7(dd, it), rows3 = ref && data.boms[ref.docId] || [], part = str5(it.part);
     const row3 = rows3.find((r) => r.instances.includes(part)) || rows3.find((r) => r.name === part);
-    const box3 = g2.parts[part] || Object.entries(g2.parts).find(([id]) => row3 && row3.instances.some((i) => id === i || id.startsWith(i + ":") || id.startsWith(i + "/")))?.[1];
-    if (!box3) return dangling(H3, it, `the instance ${part} is not in the view`, out2, log2, "A balloon");
-    const target2 = Array.isArray(it.target) ? toPage2(t, +it.target[0], +it.target[1]) : toPage2(t, (box3[0] + box3[2]) / 2, (box3[1] + box3[3]) / 2);
+    const box4 = g2.parts[part] || Object.entries(g2.parts).find(([id]) => row3 && row3.instances.some((i) => id === i || id.startsWith(i + ":") || id.startsWith(i + "/")))?.[1];
+    if (!box4) return dangling(H3, it, `the instance ${part} is not in the view`, out2, log2, "A balloon");
+    const target2 = Array.isArray(it.target) ? toPage2(t, +it.target[0], +it.target[1]) : toPage2(t, (box4[0] + box4[2]) / 2, (box4[1] + box4[3]) / 2);
     const R4 = 4, l = Math.hypot(x - target2[0], y - target2[1]) || 1;
     leader(H3, out2, target2, [x - (x - target2[0]) / l * R4, y - (y - target2[1]) / l * R4], "dot");
     out2.push({ k: "circle", x, y, r: R4, w: 0.25, fill: false, color: H3.INK });
@@ -283746,7 +284423,7 @@ function stackupOf2(doc2) {
   }
 }
 function boardFacts(m, info) {
-  const box3 = outlineBox2(m);
+  const box4 = outlineBox2(m);
   const doc2 = boardDoc(m, info);
   const st = stackupOf2(doc2);
   const stackT = st.reduce((s2, it) => s2 + (it.kind === "silkscreen" || it.kind === "solderpaste" ? 0 : it.subs.reduce((a, b) => a + (b.thickness || 0), 0)), 0);
@@ -283773,9 +284450,9 @@ function boardFacts(m, info) {
   }
   const parts = m.footprints.filter((f5) => !f5.boardOnly && f5.ref && !f5.ref.startsWith("#") && f5.pads.length);
   return {
-    box: box3,
-    width: box3 ? box3[2] - box3[0] : 0,
-    height: box3 ? box3[3] - box3[1] : 0,
+    box: box4,
+    width: box4 ? box4[2] - box4[0] : 0,
+    height: box4 ? box4[3] - box4[1] : 0,
     thickness: info.thickness || stackT || genT || 1.6,
     copperLayers: m.copper.length,
     finish: info.finish || "HASL (lead-free) or ENIG",
@@ -283937,9 +284614,9 @@ function toPage3(t, x, y) {
   else if (r === 270) [dx, dy] = [-dy, dx];
   return [t.cx + dx * t.k, t.cy + dy * t.k];
 }
-function viewTf2(it, box3) {
+function viewTf2(it, box4) {
   const area4 = it.type === "detail_view" && Array.isArray(it.area) && it.area.length === 4 ? it.area.slice() : null;
-  const b = area4 ? [Math.min(area4[0], area4[2]), Math.min(area4[1], area4[3]), Math.max(area4[0], area4[2]), Math.max(area4[1], area4[3])] : box3;
+  const b = area4 ? [Math.min(area4[0], area4[2]), Math.min(area4[1], area4[3]), Math.max(area4[0], area4[2]), Math.max(area4[1], area4[3])] : box4;
   return { cx: num8(it.x, 100), cy: num8(it.y, 100), k: Math.max(0.01, num8(it.scale, 1)), bx: b ? (b[0] + b[2]) / 2 : 0, by: b ? (b[1] + b[3]) / 2 : 0, back: it.side === "bottom", rot: num8(it.rotation, 0), area: b && area4 ? b : null };
 }
 function placeItems(src, t, out2) {
@@ -284149,16 +284826,16 @@ function drawView2(it, m, doc2, facts, out2, log2, plog) {
     const a = toPage3(t, t.area[0], t.area[1]), b = toPage3(t, t.area[2], t.area[3]);
     rect2(out2, [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])], 0.35);
   }
-  let box3 = itemsBox2(out2, from) || [t.cx - 10, t.cy - 10, t.cx + 10, t.cy + 10];
+  let box4 = itemsBox2(out2, from) || [t.cx - 10, t.cy - 10, t.cx + 10, t.cy + 10];
   const label = strOf(it.label) || (it.type === "detail_view" ? `DETAIL ${strOf(it.letter, "?")}` : "");
   const scaleNote = it.showScale !== false ? `SCALE ${scaleText(t.k)}` : "";
   if (label || scaleNote) {
-    const y = box3[3] + 4;
-    if (label) text(out2, label, (box3[0] + box3[2]) / 2, y, 3, "center", "top", INK, true);
-    if (scaleNote) text(out2, scaleNote, (box3[0] + box3[2]) / 2, y + (label ? 4.4 : 0), 2.2, "center", "top", FAINT);
-    box3 = [box3[0], box3[1], box3[2], y + (label ? 4.4 : 0) + (scaleNote ? 2.6 : 0)];
+    const y = box4[3] + 4;
+    if (label) text(out2, label, (box4[0] + box4[2]) / 2, y, 3, "center", "top", INK, true);
+    if (scaleNote) text(out2, scaleNote, (box4[0] + box4[2]) / 2, y + (label ? 4.4 : 0), 2.2, "center", "top", FAINT);
+    box4 = [box4[0], box4[1], box4[2], y + (label ? 4.4 : 0) + (scaleNote ? 2.6 : 0)];
   }
-  return { box: box3, facts: { scale: t.k, side: it.side === "bottom" ? "bottom" : "top", preset, ...t.area ? { area: t.area } : {} } };
+  return { box: box4, facts: { scale: t.k, side: it.side === "bottom" ? "bottom" : "top", preset, ...t.area ? { area: t.area } : {} } };
 }
 function drawCallout(view, det, facts, out2) {
   const t = viewTf2(view, facts.box), a = det.area;
@@ -284284,8 +284961,8 @@ function drawSection(it, m, doc2, facts, out2) {
     arrow2(out2, [xr, yb], [0, 1], 1.2, 0.15);
   }
   text(out2, `${fmt4(total2)} mm`, xr + 2.5, (top2 + yb) / 2, 2.2, "left", "middle");
-  const box3 = [x0, y0, Math.max(xr + 2.5 + textWidth2(`${fmt4(total2)} mm`, 2.2), x0 + textWidth2("SECTION A-A", 3)), yb];
-  return { box: box3, facts: { cut_mm: spans2.reduce((a, s2) => a + s2[1] - s2[0], 0), holes_cut: cuts.length, thickness_mm: +total2.toFixed(4) } };
+  const box4 = [x0, y0, Math.max(xr + 2.5 + textWidth2(`${fmt4(total2)} mm`, 2.2), x0 + textWidth2("SECTION A-A", 3)), yb];
+  return { box: box4, facts: { cut_mm: spans2.reduce((a, s2) => a + s2[1] - s2[0], 0), holes_cut: cuts.length, thickness_mm: +total2.toFixed(4) } };
 }
 function drawCavityTable(it, doc2, out2) {
   const x = num8(it.x, 20), y = num8(it.y, 20);
@@ -284348,8 +285025,8 @@ function drawDrillTable(it, m, doc2, out2, log2) {
     align: { count: "right", slots: "right", size: "right", symbol: "center" },
     foot: { symbol: "", size: "Total", count: String(sites) },
     width: typeof it.w === "number" ? it.w : void 0,
-    graphic: (key4, r, cell) => {
-      if (!symbols || key4 !== "symbol") return;
+    graphic: (key5, r, cell) => {
+      if (!symbols || key5 !== "symbol") return;
       const g2 = groups[r];
       if (!g2 || !g2.symbol || g2.symbol.mode !== "shape") return;
       const cx = (cell[0] + cell[2]) / 2, cy = (cell[1] + cell[3]) / 2, rr2 = ROW2 * 0.32;
@@ -284408,11 +285085,11 @@ function bomLines(m, side) {
     const s2 = fp.side === "B.Cu" ? "bottom" : "top";
     if (side !== "all" && s2 !== side) continue;
     const mpn = prop3(fp, "MPN", "Manufacturer Part Number", "Part Number", "LCSC Part #", "LCSC"), mfr = prop3(fp, "Manufacturer", "MFR"), desc = prop3(fp, "Description", "ki_description");
-    const key4 = [fp.value, fp.name, mpn, fp.dnp ? 1 : 0, side === "all" ? "" : s2].join("\0");
-    let l = by.get(key4);
+    const key5 = [fp.value, fp.name, mpn, fp.dnp ? 1 : 0, side === "all" ? "" : s2].join("\0");
+    let l = by.get(key5);
     if (!l) {
       l = { qty: 0, refs: [], value: fp.value, footprint: fp.name, mpn, manufacturer: mfr, description: desc, side: s2, dnp: fp.dnp };
-      by.set(key4, l);
+      by.set(key5, l);
     }
     l.qty++;
     l.refs.push(fp.ref);
@@ -284491,10 +285168,10 @@ function drawNotes(it, facts, tb, out2) {
   });
   return { box: [x, y, x + w, Math.max(yy, y + 4)], facts: { lines: lines.length } };
 }
-function anchorPoint(a, m, box3) {
+function anchorPoint(a, m, box4) {
   if ("corner" in a || "edge" in a) {
-    if (!box3) return { p: null, why: "the board has no outline" };
-    const [x0, y0, x1, y1] = box3, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    if (!box4) return { p: null, why: "the board has no outline" };
+    const [x0, y0, x1, y1] = box4, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
     if ("corner" in a) return { p: a.corner === "top_left" ? [x0, y0] : a.corner === "top_right" ? [x1, y0] : a.corner === "bottom_left" ? [x0, y1] : [x1, y1] };
     return { p: a.edge === "left" ? [x0, cy] : a.edge === "right" ? [x1, cy] : a.edge === "top" ? [cx, y0] : [cx, y1] };
   }
@@ -284571,8 +285248,8 @@ function drawDimension(it, view, m, facts, out2, log2) {
   }
   return { box: itemsBox2(out2, from), facts: { value_mm: +value.toFixed(4), a: anchorText(it.a), b: anchorText(it.b) } };
 }
-function pageToBoard(view, box3, px, py) {
-  const t = viewTf2(view, box3);
+function pageToBoard(view, box4, px, py) {
+  const t = viewTf2(view, box4);
   let dx = (px - t.cx) / t.k, dy = (py - t.cy) / t.k;
   const r = (t.rot % 360 + 360) % 360;
   if (r === 90) [dx, dy] = [-dy, dx];
@@ -284581,19 +285258,19 @@ function pageToBoard(view, box3, px, py) {
   if (t.back) dx = -dx;
   return [t.bx + dx, t.by + dy];
 }
-function boardToPage(view, box3, x, y) {
-  return toPage3(viewTf2(view, box3), x, y);
+function boardToPage(view, box4, x, y) {
+  return toPage3(viewTf2(view, box4), x, y);
 }
 function anchorsOf(m) {
   const out2 = [];
-  const box3 = outlineBox2(m);
-  if (box3) {
+  const box4 = outlineBox2(m);
+  if (box4) {
     for (const c of ["top_left", "top_right", "bottom_left", "bottom_right"]) {
-      const p = anchorPoint({ corner: c }, m, box3).p;
+      const p = anchorPoint({ corner: c }, m, box4).p;
       out2.push({ anchor: { corner: c }, x: p[0], y: p[1] });
     }
     for (const e of ["left", "right", "top", "bottom"]) {
-      const p = anchorPoint({ edge: e }, m, box3).p;
+      const p = anchorPoint({ edge: e }, m, box4).p;
       out2.push({ anchor: { edge: e }, x: p[0], y: p[1] });
     }
   }
@@ -284886,9 +285563,9 @@ function systemBoard(doc2, title = "") {
     shape2 = null;
   }
   const outline = shape2 ? shape2.outlines.flatMap((o) => [o.contour]) : [];
-  let box3 = shape2 && Number.isFinite(shape2.bbox[0]) ? shape2.bbox : doc2.bbox || [0, 0, 100, 80];
-  if (!(box3[2] > box3[0]) || !(box3[3] > box3[1])) box3 = [0, 0, 100, 80];
-  if (!outline.length) outline.push([[box3[0], box3[1]], [box3[2], box3[1]], [box3[2], box3[3]], [box3[0], box3[3]]]);
+  let box4 = shape2 && Number.isFinite(shape2.bbox[0]) ? shape2.bbox : doc2.bbox || [0, 0, 100, 80];
+  if (!(box4[2] > box4[0]) || !(box4[3] > box4[1])) box4 = [0, 0, 100, 80];
+  if (!outline.length) outline.push([[box4[0], box4[1]], [box4[2], box4[1]], [box4[2], box4[3]], [box4[0], box4[3]]]);
   const parts = [];
   const nets2 = /* @__PURE__ */ new Set();
   for (const it of doc2.items.values()) {
@@ -284938,7 +285615,7 @@ function systemBoard(doc2, title = "") {
   }
   parts.sort((a, b) => a.ref.localeCompare(b.ref, void 0, { numeric: true }));
   const tb = doc2.titleBlock;
-  return { box: box3, outline, thickness: Math.max(0.1, num16(doc2.thickness, 1.6)), parts, nets: [...nets2].sort(), title: title || tb && tb.title || "" };
+  return { box: box4, outline, thickness: Math.max(0.1, num16(doc2.thickness, 1.6)), parts, nets: [...nets2].sort(), title: title || tb && tb.title || "" };
 }
 var partOf2 = (b, ref) => b && b.parts.find((p) => p.ref === ref) || null;
 
@@ -285043,12 +285720,12 @@ function wireTable(d) {
 function harnessBom(d) {
   const set2 = harnessSettings(d);
   const lines = /* @__PURE__ */ new Map();
-  const put5 = (key4, l) => {
-    const had = lines.get(key4);
+  const put5 = (key5, l) => {
+    const had = lines.get(key5);
     if (had) {
       had.qty += l.qty;
       had.refs.push(...l.refs);
-    } else lines.set(key4, { item: 0, ...l, refs: [...l.refs] });
+    } else lines.set(key5, { item: 0, ...l, refs: [...l.refs] });
   };
   const wires = wiresOf(d);
   const used = /* @__PURE__ */ new Map();
@@ -285145,8 +285822,8 @@ function wiringDiagram(d) {
   const conns = connectorsOf(d);
   const byId = new Map(conns.map((c) => [c.id, c]));
   const connectors = conns.map((c) => {
-    const box3 = connectorBox(c);
-    return { id: c.id, box: box3, kind: c.kind, rows: c.kind === "splice" ? [] : pinList(c).map((pin, i) => ({ pin, y: box3[1] + HEAD_H + (i + 0.5) * ROW_H })) };
+    const box4 = connectorBox(c);
+    return { id: c.id, box: box4, kind: c.kind, rows: c.kind === "splice" ? [] : pinList(c).map((pin, i) => ({ pin, y: box4[1] + HEAD_H + (i + 0.5) * ROW_H })) };
   });
   const lanes = /* @__PURE__ */ new Map();
   for (const w of wiresOf(d)) {
@@ -286056,9 +286733,9 @@ function findResults(polys, dist) {
     let q6 = null;
     if (!visited.has(p) && (q6 = getPoint(p))) {
       visited.add(p);
-      const key4 = `${p.userData},${q6.userData},${p.i},${q6.i}`;
-      if (!visited.has(q6) && !results.has(key4)) {
-        results.set(key4, { o1: p.userData, o2: q6.userData, v1: p.i, v2: q6.i });
+      const key5 = `${p.userData},${q6.userData},${p.i},${q6.i}`;
+      if (!visited.has(q6) && !results.has(key5)) {
+        results.set(key5, { o1: p.userData, o2: q6.userData, v1: p.i, v2: q6.i });
         visited.add(p.prev);
         visited.add(p.prev.prev);
         visited.add(p.next);
@@ -286104,7 +286781,7 @@ var PREC = 6;
 var MAX_ERROR3 = 5e-3;
 var EXTRA_MARGIN = 5e-4;
 var EPSILON = 1e-3;
-var K4 = (n3, key4) => n3 ? kid(n3, key4) : null;
+var K4 = (n3, key5) => n3 ? kid(n3, key5) : null;
 var toPath2 = (pts2) => pts2.map((p) => ({ x: p[0], y: p[1] }));
 var signedArea = (p) => {
   let a = 0;
@@ -286266,8 +286943,8 @@ function chamferFillet(contour, fillet, dist, maxErr = MAX_ERROR3) {
 var THIEVING_DEFAULTS = { pattern: "dots", size: 0.5, gap: 1, width: 0.3, stagger: false, orientation: 0 };
 function readThieving(fill3, minThickness, offsets) {
   const t = fill3 ? K4(fill3, "thieving") : null;
-  const f5 = (key4, d) => {
-    const k = t ? K4(t, key4) : null;
+  const f5 = (key5, d) => {
+    const k = t ? K4(t, key5) : null;
     return k ? num(k[1], d) : d;
   };
   const ty = t ? K4(t, "type") : null;
@@ -286328,12 +287005,12 @@ function readZone2(item, copper) {
   const ko = K4(n3, "keepout");
   const cp2 = K4(n3, "connect_pads");
   const fill3 = K4(n3, "fill");
-  const f5 = (key4, d) => {
-    const k = K4(fill3, key4);
+  const f5 = (key5, d) => {
+    const k = K4(fill3, key5);
     return k ? num(k[1], d) : d;
   };
-  const fs2 = (key4) => {
-    const k = K4(fill3, key4);
+  const fs2 = (key5) => {
+    const k = K4(fill3, key5);
     return k ? str(k[1]) : "";
   };
   const mode = fs2("mode");
@@ -286377,10 +287054,10 @@ function readZone2(item, copper) {
     const l = K4(fp, "layer");
     const pts2 = polyPtsOf(fp);
     if (pts2.length < 3) continue;
-    const key4 = l ? str(l[1]) : layers[0];
-    const cur2 = z2.stored.get(key4) || [];
+    const key5 = l ? str(l[1]) : layers[0];
+    const cur2 = z2.stored.get(key5) || [];
     cur2.push(shape(pts2));
-    z2.stored.set(key4, cur2);
+    z2.stored.set(key5, cur2);
   }
   return z2;
 }
@@ -286400,10 +287077,10 @@ function zoneDefaultOffsets(setup) {
   }
   return out2;
 }
-var padOverride = (pad2, key4) => {
-  const k = K4(pad2.node, key4);
+var padOverride = (pad2, key5) => {
+  const k = K4(pad2.node, key5);
   if (k) return num(k[1]);
-  const f5 = K4(pad2.fp.node, key4);
+  const f5 = K4(pad2.fp.node, key5);
   return f5 ? num(f5[1]) : null;
 };
 var PathIndex = class {
@@ -286609,15 +287286,15 @@ var ZoneFiller = class {
   }
   // ------------------------------------------------------------ rules
   /** A custom rule's value for (zone, item, layer), or undefined when no custom rule gives one. */
-  custom(type, z2, key4, layer4) {
+  custom(type, z2, key5, layer4) {
     const t = this.rules.custom;
-    if (!t || key4 === null) return void 0;
-    const b = `${type}|${z2.id}|${key4}|`;
+    if (!t || key5 === null) return void 0;
+    const b = `${type}|${z2.id}|${key5}|`;
     const v = layer4 !== null ? t[b + layer4] : void 0;
     return v !== void 0 ? v : t[b + "*"];
   }
-  customMin(type, z2, key4, layer4) {
-    const v = this.custom(type, z2, key4, layer4);
+  customMin(type, z2, key5, layer4) {
+    const v = this.custom(type, z2, key5, layer4);
     return typeof v === "number" ? v : null;
   }
   /** a pad's key in the rule table, and its footprint's (rules on the footprint are inherited by its pads) */
@@ -286630,28 +287307,28 @@ var ZoneFiller = class {
     return v !== void 0 ? v : this.custom(type, z2, pad2.fp.id, layer4);
   }
   /** PHYSICAL_CLEARANCE_CONSTRAINT / PHYSICAL_HOLE_CLEARANCE_CONSTRAINT: a custom rule's min, else -1 (no implicit rule). */
-  physical(type, z2, key4, layer4) {
-    const v = this.customMin(type, z2, key4, layer4);
+  physical(type, z2, key5, layer4) {
+    const v = this.customMin(type, z2, key5, layer4);
     return v === null ? -1 : v;
   }
   /**
    * CLEARANCE_CONSTRAINT between the zone and an item: a local override (floored by the board minimum), else a custom
    * rule outright, else the netclasses raised to the local clearances and the board minimum.
    */
-  clearance(z2, net, override2, key4 = null, layer4 = null) {
+  clearance(z2, net, override2, key5 = null, layer4 = null) {
     const min = this.rules.minClearance || 0;
     if (override2 !== null && override2 > 0) return Math.max(override2, min);
-    const cr = this.customMin("clearance", z2, key4, layer4);
+    const cr = this.customMin("clearance", z2, key5, layer4);
     if (cr !== null) return cr;
     let c = this.rules.netClearance(z2.net);
     if (net !== null) c = Math.max(c, this.rules.netClearance(net));
     return Math.max(c, z2.clearance, min);
   }
   /** HOLE_CLEARANCE_CONSTRAINT: a local override (floored by the board hole clearance), else a custom rule, else the board hole clearance. */
-  holeClearance(z2, override2, key4, layer4) {
+  holeClearance(z2, override2, key5, layer4) {
     const min = this.rules.holeClearance || 0;
     if (override2 !== null && override2 > 0) return Math.max(override2, min);
-    const cr = this.customMin("hole_clearance", z2, key4, layer4);
+    const cr = this.customMin("hole_clearance", z2, key5, layer4);
     return cr !== null ? cr : min;
   }
   /** The clearance between two zones of different nets: max( PHYSICAL_CLEARANCE, CLEARANCE ) for the pair. */
@@ -286883,9 +287560,9 @@ var ZoneFiller = class {
           if (z2 !== cz && !same) {
             if (!this.knockoutMayInteract(z2, cz)) continue;
           } else if (!hits(z2.bbox, bbox2)) continue;
-          const key4 = this.zlKey(z2, cl);
-          if (seen.has(key4)) continue;
-          seen.add(key4);
+          const key5 = this.zlKey(z2, cl);
+          if (seen.has(key5)) continue;
+          seen.add(key5);
           toRefill.push([z2, cl]);
         }
       }
@@ -287157,9 +287834,9 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       const sh = padShapeOn(pad2, layer4, this.m.copper);
       if (sh.shape !== "custom") {
         const eff = sh.shape === "circle" ? Math.max(sh.w, sh.h, pad2.drill ? Math.max(pad2.drill.w, pad2.drill.h) : 0) : 0;
-        const key4 = [pad2.x.toFixed(6), pad2.y.toFixed(6), eff ? eff : sh.w, eff ? eff : sh.h, sh.shape, pad2.rot, pad2.net].join("|");
-        if (seen.has(key4)) continue;
-        seen.add(key4);
+        const key5 = [pad2.x.toFixed(6), pad2.y.toFixed(6), eff ? eff : sh.w, eff ? eff : sh.h, sh.shape, pad2.rot, pad2.net].join("|");
+        if (seen.has(key5)) continue;
+        seen.add(key5);
       }
       let noConnection = pad2.net !== z2.net;
       if (!z2.teardrop && (z2.net === "" || this.padFlash.get(pad2)?.get(layer4) === false)) noConnection = true;
@@ -287190,9 +287867,9 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         if (!v.layers.includes(layer4)) continue;
         const vb = { x0: v.x - v.size / 2 - this.worst, y0: v.y - v.size / 2 - this.worst, x1: v.x + v.size / 2 + this.worst, y1: v.y + v.size / 2 + this.worst };
         if (!hits(vb, z2.bbox)) continue;
-        const key4 = [v.x.toFixed(6), v.y.toFixed(6), Math.max(v.drill, v.size), v.net].join("|");
-        if (seenV.has(key4)) continue;
-        seenV.add(key4);
+        const key5 = [v.x.toFixed(6), v.y.toFixed(6), Math.max(v.drill, v.size), v.net].join("|");
+        if (seenV.has(key5)) continue;
+        seenV.add(key5);
         let noConnection = v.net !== z2.net;
         if (this.padFlash.get(v)?.get(layer4) === false) noConnection = true;
         if (noConnection) continue;
@@ -287219,9 +287896,9 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       const sh = padShapeOn(pad2, layer4, this.m.copper);
       if (sh.shape !== "custom") {
         const eff = sh.shape === "circle" ? Math.max(sh.w, sh.h, pad2.drill ? Math.max(pad2.drill.w, pad2.drill.h) : 0) : 0;
-        const key4 = [pad2.x.toFixed(6), pad2.y.toFixed(6), eff ? eff : sh.w, eff ? eff : sh.h, sh.shape, pad2.rot, pad2.net].join("|");
-        if (seenP.has(key4)) continue;
-        seenP.add(key4);
+        const key5 = [pad2.x.toFixed(6), pad2.y.toFixed(6), eff ? eff : sh.w, eff ? eff : sh.h, sh.shape, pad2.rot, pad2.net].join("|");
+        if (seenP.has(key5)) continue;
+        seenP.add(key5);
       }
       const pk = this.padKey(pad2);
       const initGap = this.physical("physical_clearance", z2, pk, layer4);
@@ -287248,9 +287925,9 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
       if (it.kind === "pad" || !it.layers.has(layer4) || !hits(it.bbox, zb)) continue;
       if (it.kind === "via" && it.via) {
         const v = it.via;
-        const key4 = [v.x.toFixed(6), v.y.toFixed(6), Math.max(v.drill, v.size), v.net].join("|");
-        if (seenT.has(key4)) continue;
-        seenT.add(key4);
+        const key5 = [v.x.toFixed(6), v.y.toFixed(6), Math.max(v.drill, v.size), v.net].join("|");
+        if (seenT.has(key5)) continue;
+        seenT.add(key5);
         let sameNet2 = v.net === z2.net;
         if (!z2.teardrop && z2.net === "") sameNet2 = false;
         if (this.padFlash.get(v)?.get(layer4) === false) sameNet2 = false;
@@ -287264,9 +287941,9 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
         if (gap >= 0) out2.push([shape(circlePointsOutside(v.x, v.y, v.drill / 2 + gap + extra, this.maxError))]);
       } else if (it.track) {
         const t = it.track;
-        const key4 = [t.x1, t.y1, t.x2, t.y2, t.w].map((x) => x.toFixed(6)).join("|");
-        if (seenT.has(key4)) continue;
-        seenT.add(key4);
+        const key5 = [t.x1, t.y1, t.x2, t.y2, t.w].map((x) => x.toFixed(6)).join("|");
+        if (seenT.has(key5)) continue;
+        seenT.add(key5);
         let sameNet2 = it.net === z2.net;
         if (!z2.teardrop && z2.net === "") sameNet2 = false;
         const tk = t.id || null;
@@ -287601,7 +288278,7 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
   addHatch(z2, layer4, fill3, rings) {
     const h3 = z2.hatch;
     const thickness = Math.max(h3.thickness, z2.minThickness + 1e-3);
-    const grid2 = thickness + h3.gap;
+    const grid3 = thickness + h3.gap;
     let maxError = this.maxError;
     const orient = h3.orientation;
     const rotP = (a, deg) => a.map((p) => p.map((q6) => {
@@ -287631,13 +288308,13 @@ This can happen with complex overlapping zones.  Consider simplifying your zones
     }
     const off = h3.offsets.get(layer4) || this.rules.hatchOffsets && this.rules.hatchOffsets[layer4] || [0, 0];
     const mod = (a, b) => a - b * Math.trunc(a / b);
-    const x0 = bb.x0 - mod(bb.x0, grid2) - grid2, y0 = bb.y0 - mod(bb.y0, grid2) - grid2;
+    const x0 = bb.x0 - mod(bb.x0, grid3) - grid3, y0 = bb.y0 - mod(bb.y0, grid3) - grid3;
     const holes = [];
-    for (let xx = x0; xx <= bb.x1; xx += grid2) for (let yy = y0; yy <= bb.y1; yy += grid2) {
+    for (let xx = x0; xx <= bb.x1; xx += grid3) for (let yy = y0; yy <= bb.y1; yy += grid3) {
       holes.push(shape(holeBase.map((p) => {
         let x = p[0] + xx, y = p[1] + yy;
         if (orient) [x, y] = rot(x, y, orient);
-        return [x + mod(off[0], grid2), y + mod(off[1], grid2)];
+        return [x + mod(off[0], grid3), y + mod(off[1], grid3)];
       })));
     }
     let deflatedThickness = h3.thickness - z2.minThickness;
@@ -287932,10 +288609,10 @@ function storedFill(node2) {
   const m = /* @__PURE__ */ new Map();
   for (const fp of kids(node2, "filled_polygon")) {
     const l = K4(fp, "layer");
-    const key4 = l ? str(l[1]) : "";
-    const cur2 = m.get(key4) || [];
+    const key5 = l ? str(l[1]) : "";
+    const cur2 = m.get(key5) || [];
     cur2.push(polyPtsOf(fp));
-    m.set(key4, cur2);
+    m.set(key5, cur2);
   }
   return m;
 }
@@ -289458,27 +290135,27 @@ libtess.Dict = function(frame2, leq) {
 };
 libtess.Dict.prototype.deleteDict_ = function() {
 };
-libtess.Dict.prototype.insertBefore = function(node2, key4) {
+libtess.Dict.prototype.insertBefore = function(node2, key5) {
   do {
     node2 = node2.prev;
-  } while (node2.key !== null && !this.leq_(this.frame_, node2.key, key4));
-  var newNode = new libtess.DictNode(key4, node2.next, node2);
+  } while (node2.key !== null && !this.leq_(this.frame_, node2.key, key5));
+  var newNode = new libtess.DictNode(key5, node2.next, node2);
   node2.next.prev = newNode;
   node2.next = newNode;
   return newNode;
 };
-libtess.Dict.prototype.insert = function(key4) {
-  return this.insertBefore(this.head_, key4);
+libtess.Dict.prototype.insert = function(key5) {
+  return this.insertBefore(this.head_, key5);
 };
 libtess.Dict.prototype.deleteNode = function(node2) {
   node2.next.prev = node2.prev;
   node2.prev.next = node2.next;
 };
-libtess.Dict.prototype.search = function(key4) {
+libtess.Dict.prototype.search = function(key5) {
   var node2 = this.head_;
   do {
     node2 = node2.next;
-  } while (node2.key !== null && !this.leq_(this.frame_, key4, node2.key));
+  } while (node2.key !== null && !this.leq_(this.frame_, key5, node2.key));
   return node2;
 };
 libtess.Dict.prototype.getMin = function() {
@@ -291732,16 +292409,16 @@ function meshScene(mesh) {
   const groups = /* @__PURE__ */ new Map();
   for (let t = 0; t + 2 < mesh.idx.length; t += 3) {
     const v = mesh.idx[t];
-    const key4 = `${mesh.col[v * 3]} ${mesh.col[v * 3 + 1]} ${mesh.col[v * 3 + 2]}`;
-    let g2 = groups.get(key4);
+    const key5 = `${mesh.col[v * 3]} ${mesh.col[v * 3 + 1]} ${mesh.col[v * 3 + 2]}`;
+    let g2 = groups.get(key5);
     if (!g2) {
       g2 = [];
-      groups.set(key4, g2);
+      groups.set(key5, g2);
     }
     g2.push(t);
   }
-  for (const [key4, tris] of groups) {
-    const [r, g2, b] = key4.split(" ").map(Number);
+  for (const [key5, tris] of groups) {
+    const [r, g2, b] = key5.split(" ").map(Number);
     const shape2 = new SGShape(top2);
     const fs2 = shape2.newFaceSet();
     const coords = new SGCoords();
@@ -293312,7 +293989,7 @@ init_prims();
 var SECTION_KEYS = "KBCASUMPLRDOIEFGYX";
 var MODES2 = ["USERDEF", "BOM", "STACKUP", "FABRICATION", "ASSEMBLY", "TEST", "STENCIL", "DFX"];
 var TABLE_4 = ["ONNOONNN", "OYOOYYNN", "ONNNYYON", "ONNNYYNN", "ONYYNNNN", "ONOYYYYN", "ONNYNNON", "ONNNONYN", "ONNYYYON", "ONOYYYON", "ONOOOOON", "ONYYYYON", "ONYYNNNN", "ONOONNNN", "ONOONNNN", "ONNOOONN", "ONNYOYNN", "OOOOOOOY"];
-var rule = (mode, key4) => TABLE_4[SECTION_KEYS.indexOf(key4)][MODES2.indexOf(mode)];
+var rule = (mode, key5) => TABLE_4[SECTION_KEYS.indexOf(key5)][MODES2.indexOf(mode)];
 var requiredSections = (mode) => new Set([...SECTION_KEYS].filter((k) => rule(mode, k) === "Y"));
 var optionalSections = (mode) => new Set([...SECTION_KEYS].filter((k) => rule(mode, k) === "O"));
 function recommendedSections(mode) {
@@ -293424,8 +294101,8 @@ function writeIpc2581(m, setup, o) {
   const sanitize2 = (s2) => o.rev === "C" ? s2.replace(/:/g, "_") : [...s2].map((c) => ok2.test(c) ? c : "_").join("");
   const generated = /* @__PURE__ */ new Map(), used = /* @__PURE__ */ new Map();
   const gen2 = (s2, prefix = "") => {
-    const key4 = prefix ? `${prefix}:${s2}` : s2;
-    const hit5 = generated.get(key4);
+    const key5 = prefix ? `${prefix}:${s2}` : s2;
+    const hit5 = generated.get(key5);
     if (hit5) return hit5;
     const set2 = prefix === "CMP" || prefix === "REF" ? prefix : "";
     let names2 = used.get(set2);
@@ -293437,7 +294114,7 @@ function writeIpc2581(m, setup, o) {
     let name = base4, k = 1;
     while (names2.has(name)) name = `${base4}_${k++}`;
     names2.add(name);
-    generated.set(key4, name);
+    generated.set(key5, name);
     return name;
   };
   const layerName4 = (l) => gen2(o.nameOf(l), "LAYER");
@@ -293568,8 +294245,8 @@ function writeIpc2581(m, setup, o) {
     };
     const madeStackups = /* @__PURE__ */ new Map();
     const stackupFor = (st, stiff) => {
-      const key4 = st.name + (stiff ? `${stiff.spec.material}|${stiff.spec.thickness}|${stiff.spec.side}` : "");
-      const hit5 = madeStackups.get(key4);
+      const key5 = st.name + (stiff ? `${stiff.spec.material}|${stiff.spec.thickness}|${stiff.spec.side}` : "");
+      const hit5 = madeStackups.get(key5);
       if (hit5) return hit5;
       const base4 = `FLEX_${st.name}${stiff ? `_STIFFENER_${stiff.spec.side}` : ""}`;
       const rows4 = [];
@@ -293595,7 +294272,7 @@ function writeIpc2581(m, setup, o) {
         g2.add("StackupLayer").a("layerOrGroupRef", r.ref).a("thickness", fv2(r.t)).a("tolPlus", "0.0").a("tolMinus", "0.0").a("sequence", i).add("SpecRef").a("id", r.spec);
       });
       cad.insert(x, (k) => k.name === "Step");
-      madeStackups.set(key4, name);
+      madeStackups.set(key5, name);
       return name;
     };
     for (const z2 of rf.zones) rfZones.push({ name: gen2(`ZONE_${z2.name}`, "ZONE"), stackup: stackupFor(z2.stackup, null), poly: z2.poly, layers: m.copper.filter((l) => z2.stackup.layers.includes(l) && layerIncluded(l)).map(layerName4) });
@@ -293655,37 +294332,37 @@ function writeIpc2581(m, setup, o) {
   }
   const stdShapes = /* @__PURE__ */ new Map();
   const stdRef = (parent, p) => {
-    let key4 = "", make = null, kind = "";
+    let key5 = "", make = null, kind = "";
     if (p.k === "circle") {
-      key4 = `C${fv2(p.d)}`;
+      key5 = `C${fv2(p.d)}`;
       kind = "CIRCLE";
       make = (e) => {
         e.add("Circle").a("diameter", fv2(p.d));
       };
     } else if (p.k === "rect") {
-      key4 = `R${fv2(p.w)}x${fv2(p.h)}`;
+      key5 = `R${fv2(p.w)}x${fv2(p.h)}`;
       kind = "RECT";
       make = (e) => {
         e.add("RectCenter").a("width", fv2(p.w)).a("height", fv2(p.h));
       };
     } else if (p.k === "oval") {
-      key4 = `O${fv2(p.w)}x${fv2(p.h)}`;
+      key5 = `O${fv2(p.w)}x${fv2(p.h)}`;
       kind = "OVAL";
       make = (e) => {
         e.add("Oval").a("width", fv2(p.w)).a("height", fv2(p.h));
       };
     } else if (p.k === "roundrect") {
-      key4 = `RR${fv2(p.w)}x${fv2(p.h)}r${fv2(p.r)}`;
+      key5 = `RR${fv2(p.w)}x${fv2(p.h)}r${fv2(p.r)}`;
       kind = "ROUNDRECT";
       make = (e) => {
         e.add("RectRound").a("width", fv2(p.w)).a("height", fv2(p.h)).a("radius", fv2(p.r)).a("upperRight", "true").a("upperLeft", "true").a("lowerRight", "true").a("lowerLeft", "true");
       };
     }
     if (!make) return false;
-    let id = stdShapes.get(key4);
+    let id = stdShapes.get(key5);
     if (!id) {
       id = `${kind}_${stdShapes.size + 1}`;
-      stdShapes.set(key4, id);
+      stdShapes.set(key5, id);
       make(stdD.add("EntryStandard").a("id", id));
     }
     parent.add("StandardPrimitiveRef").a("id", id);
@@ -293713,11 +294390,11 @@ function writeIpc2581(m, setup, o) {
   const userRef = (parent, p, unrot = 0) => {
     const px = p.x || 0, py = p.y || 0;
     const polys = primPolys(p).map((q6) => q6.map(([x, y]) => rot(x - px, y - py, -unrot)));
-    const key4 = "P" + JSON.stringify(polys.map((q6) => q6.map(([x, y]) => `${fv2(x)},${fv2(y)}`)));
-    let id = userShapes.get(key4);
+    const key5 = "P" + JSON.stringify(polys.map((q6) => q6.map(([x, y]) => `${fv2(x)},${fv2(y)}`)));
+    let id = userShapes.get(key5);
     if (!id) {
       id = `SHAPE_${userShapes.size + 1}`;
-      userShapes.set(key4, id);
+      userShapes.set(key5, id);
       const sp = userD.add("EntryUser").a("id", id).add("UserSpecial");
       for (const q6 of polys) polygon2(sp, q6);
     }
@@ -293727,11 +294404,11 @@ function writeIpc2581(m, setup, o) {
     if (p && !stdRef(parent, p) && "x" in p) userRef(parent, p, unrot);
   };
   const userCircle = (parent, d2, cx = 0, cy = 0) => {
-    const key4 = `C${fv2(d2)}@${fv2(cx)},${fv2(cy)}`;
-    let id = userShapes.get(key4);
+    const key5 = `C${fv2(d2)}@${fv2(cx)},${fv2(cy)}`;
+    let id = userShapes.get(key5);
     if (!id) {
       id = `UCIRCLE_${userShapes.size + 1}`;
-      userShapes.set(key4, id);
+      userShapes.set(key5, id);
       const c = userD.add("EntryUser").a("id", id).add("UserSpecial").add("Circle").a("diameter", fv2(d2));
       c.add("LineDesc").a("lineWidth", fv2(0.1)).a("lineEnd", "ROUND");
       c.add("FillDesc").a("fillProperty", "HOLLOW");
@@ -293756,11 +294433,11 @@ function writeIpc2581(m, setup, o) {
   const register2 = (def) => {
     const text7 = [];
     def.write(0, text7);
-    const key4 = text7.join("\n");
-    let name = padstackNames.get(key4);
+    const key5 = text7.join("\n");
+    let name = padstackNames.get(key5);
     if (name) return name;
     name = `PADSTACK_${padstackNames.size + 1}`;
-    padstackNames.set(key4, name);
+    padstackNames.set(key5, name);
     def.attrs.unshift(["name", name]);
     stackList.push(def);
     return name;
@@ -294094,9 +294771,9 @@ function odbDefaultSections(mode) {
   return /* @__PURE__ */ new Set([...requiredSections(mode), ...recommendedSections(mode)]);
 }
 var sectionKeyString2 = (set2) => [...SECTION_KEYS].filter((k) => set2.has(k)).join("");
-function sectionSetFromKey(key4) {
+function sectionSetFromKey(key5) {
   const out2 = /* @__PURE__ */ new Set();
-  for (const ch of key4) {
+  for (const ch of key5) {
     if (!SECTION_KEYS.includes(ch) || ch.length !== 1) return null;
     out2.add(ch);
   }
@@ -294106,10 +294783,10 @@ function odbSectionKeyForSelection(mode, selection) {
   const d = odbDefaultSections(mode);
   return d.size === selection.size && [...d].every((k) => selection.has(k)) ? "" : sectionKeyString2(selection);
 }
-function odbJobSections(mode, key4) {
+function odbJobSections(mode, key5) {
   let sections = mode !== "USERDEF" ? odbDefaultSections(mode) : null;
-  if (key4) {
-    const parsed3 = sectionSetFromKey(key4);
+  if (key5) {
+    const parsed3 = sectionSetFromKey(key5);
     if (parsed3) sections = parsed3;
   }
   return sections;
@@ -294345,8 +295022,8 @@ function drillSpanLess(a, b) {
 var spanKeyW = (s2) => `${s2.start}|${s2.end}|${s2.backdrill ? 1 : 0}|${s2.npth ? 1 : 0}`;
 var indexKeyW = (s2) => `${spanTopW(s2)}|${spanBottomW(s2)}|${s2.backdrill ? "b|" + s2.start : "-"}`;
 var NO_PM2 = { mode: 0, size: 0, depth: 0, angle: 0 };
-function readPostMachining2(n3, key4) {
-  const pm = n3 ? kid(n3, key4) : null;
+function readPostMachining2(n3, key5) {
+  const pm = n3 ? kid(n3, key5) : null;
   if (!pm) return NO_PM2;
   const mode = str(pm[1]);
   const v = (k) => {
@@ -294355,8 +295032,8 @@ function readPostMachining2(n3, key4) {
   };
   return { mode: mode === "counterbore" ? 2 : mode === "countersink" ? 3 : 0, size: Math.round(v("size") * 1e6), depth: Math.round(v("depth") * 1e6), angle: Math.round(v("angle") * 10) };
 }
-function readBackdrill(n3, key4) {
-  const d = n3 ? kid(n3, key4) : null;
+function readBackdrill(n3, key5) {
+  const d = n3 ? kid(n3, key5) : null;
   if (!d) return null;
   const ls = kid(d, "layers"), s2 = kid(d, "size");
   const size2 = s2 ? Number(s2[1]) || 0 : 0;
@@ -294372,8 +295049,8 @@ function fabDrillModel(m) {
     if (!uniq.some((u) => spanKeyW(u) === spanKeyW(s2))) uniq.push(s2);
   };
   const addBack = (n3) => {
-    for (const key4 of ["backdrill", "tertiary_drill"]) {
-      const d = readBackdrill(n3, key4);
+    for (const key5 of ["backdrill", "tertiary_drill"]) {
+      const d = readBackdrill(n3, key5);
       if (d) addU({ start: d.start, end: d.end, backdrill: true, npth: false });
     }
   };
@@ -294390,8 +295067,8 @@ function fabDrillModel(m) {
     const top2 = spanTopW(span), bottom = spanBottomW(span);
     const ops = [];
     const backOp = (n3, base4) => {
-      for (const key4 of ["backdrill", "tertiary_drill"]) {
-        const d = readBackdrill(n3, key4);
+      for (const key5 of ["backdrill", "tertiary_drill"]) {
+        const d = readBackdrill(n3, key5);
         if (!d || d.start !== span.start || d.end !== span.end) continue;
         ops.push({ ...base4, notPlated: true, backdrill: true, slot: false, d: d.size, sizeXY: [d.size, d.size], top: top2, bottom, front: NO_PM2, back: NO_PM2 });
       }
@@ -296085,7 +296762,7 @@ init_sexpr();
 init_poly();
 init_prims();
 init_outline();
-var K5 = (n3, key4) => n3 ? kid(n3, key4) : null;
+var K5 = (n3, key5) => n3 ? kid(n3, key5) : null;
 var iu3 = (mm6) => Math.round(mm6 * 1e6);
 var hyp = (u) => u / 1e9 / 0.0254;
 var f2 = (v, d) => v.toFixed(d);
@@ -296634,9 +297311,9 @@ async function buildPackage(ctx, o = {}) {
       const groups = /* @__PURE__ */ new Map();
       for (const c of emb.cavities) {
         if (!c.spec.open || !c.depth || c.depth.mill === null || c.poly.length < 3) continue;
-        const key4 = `${c.depth.side}:${c.depth.mill.toFixed(3)}`, g3 = groups.get(key4) || { side: c.depth.side, mill: c.depth.mill, polys: [] };
+        const key5 = `${c.depth.side}:${c.depth.mill.toFixed(3)}`, g3 = groups.get(key5) || { side: c.depth.side, mill: c.depth.mill, polys: [] };
         g3.polys.push(c.poly);
-        groups.set(key4, g3);
+        groups.set(key5, g3);
       }
       for (const g3 of groups.values()) {
         const depth2 = String(Math.round(g3.mill * 1e3) / 1e3);
@@ -297373,8 +298050,8 @@ function physicalStack(doc2, k) {
       }
       const type = k.str((groups[0].find((c) => c[0] === "type") || [0, ""])[1]);
       for (const g2 of groups) {
-        const v = (key4) => {
-          const c = g2.find((q6) => q6[0] === key4);
+        const v = (key5) => {
+          const c = g2.find((q6) => q6[0] === key5);
           return c ? c[1] : void 0;
         };
         const t = Number(v("thickness"));
@@ -297993,13 +298670,13 @@ function reviewPhysics(doc2, P5, k, settings4, add5) {
       const lim = INTERFACES[gen2].bus;
       const lanes = /* @__PURE__ */ new Map();
       for (const q6 of dq) {
-        const key4 = `${q6.m[1]}|${Math.floor(Number(q6.m[2]) / 8)}`;
-        const l = lanes.get(key4) || [];
-        lanes.set(key4, l);
+        const key5 = `${q6.m[1]}|${Math.floor(Number(q6.m[2]) / 8)}`;
+        const l = lanes.get(key5) || [];
+        lanes.set(key5, l);
         l.push(q6.net);
       }
-      for (const [key4, nets2] of lanes) {
-        const [prefix, lane] = key4.split("|");
+      for (const [key5, nets2] of lanes) {
+        const [prefix, lane] = key5.split("|");
         const st = strobe(prefix, Number(lane));
         if (!st) continue;
         const ls = S8.lengthOf(st);
@@ -298238,14 +298915,14 @@ function reviewPhysics(doc2, P5, k, settings4, add5) {
           const dir = Math.atan2(t.shape.b[1] - t.shape.a[1], t.shape.b[0] - t.shape.a[0]);
           for (const q6 of [t.shape.a, t.shape.b]) {
             if (!inBox(b.box, q6[0], q6[1])) continue;
-            const key4 = `${t.net}|${lyr(t)}|${Math.round(q6[0] * 100)}|${Math.round(q6[1] * 100)}`;
-            const e = ends.get(key4) || [];
-            ends.set(key4, e);
+            const key5 = `${t.net}|${lyr(t)}|${Math.round(q6[0] * 100)}|${Math.round(q6[1] * 100)}`;
+            const e = ends.get(key5) || [];
+            ends.set(key5, e);
             e.push(dir);
           }
         }
         const bent = /* @__PURE__ */ new Set();
-        for (const [key4, dirs] of ends) if (dirs.length > 1 && dirs.some((d) => Math.abs(Math.sin(d - dirs[0])) > 0.09)) bent.add(key4.split("|")[0]);
+        for (const [key5, dirs] of ends) if (dirs.length > 1 && dirs.some((d) => Math.abs(Math.sin(d - dirs[0])) > 0.09)) bent.add(key5.split("|")[0]);
         for (const n3 of bent) corners2.push(`${bare2(n3)} turns a corner inside ${where2}`);
         const top2 = inside4.filter((t) => lyr(t) === copper[0] && t.shape.t === "seg"), bot = inside4.filter((t) => lyr(t) === copper[copper.length - 1] && t.shape.t === "seg");
         const beams = /* @__PURE__ */ new Set();
@@ -298416,9 +299093,9 @@ function reviewPhysics(doc2, P5, k, settings4, add5) {
           if (boxGap2(c.bbox, o.bbox) >= need) continue;
           const g2 = P5.shapeGap(c.shape, o.shape);
           if (g2 >= need - 1e-6) continue;
-          const key4 = [c.net, o.net].sort().join(" / ");
-          const w = worst.get(key4);
-          if (!w || g2 < w.gap) worst.set(key4, { gap: g2, need, x: (c.bbox[0] + c.bbox[2]) / 2, y: (c.bbox[1] + c.bbox[3]) / 2, v: dv });
+          const key5 = [c.net, o.net].sort().join(" / ");
+          const w = worst.get(key5);
+          if (!w || g2 < w.gap) worst.set(key5, { gap: g2, need, x: (c.bbox[0] + c.bbox[2]) / 2, y: (c.bbox[1] + c.bbox[3]) / 2, v: dv });
         }
       }
       if (worst.size) add5("creepage", "error", "These conductors are closer than IPC-2221 allows for the voltage between them (table 6-1: B4 for outer layers under solder mask, B1 for inner layers). Widen the gap or raise the net class clearance (board.rules or a net class). A product connected to mains needs the larger distances of its safety standard, and a slot where the board cannot give them.", Array.from(worst.entries()).map(([kk, w]) => `${kk.split(" / ").map((n3) => bare2(n3) || "unconnected copper").join(" to ")}: ${r23(w.gap)} mm near ${at3(w.x, w.y)}, ${Math.round(w.v)} V needs ${w.need} mm`));
@@ -298585,15 +299262,15 @@ function physicsPlan(doc2, P5, k, settings4, plan2) {
       const patch = plan2.kind ? plan2.kind === "patch" : isPatch(a);
       const ko = S8.keepouts.find((q6) => q6.copper && hit4(q6.box, a.box));
       const have = !!ko;
-      const box3 = patch ? a.box : ko && !(plan2.clearance >= 0) ? ko.box : antennaRegion(S8, a, plan2.clearance >= 0 ? plan2.clearance : LIMITS.antennaKeepout);
+      const box4 = patch ? a.box : ko && !(plan2.clearance >= 0) ? ko.box : antennaRegion(S8, a, plan2.clearance >= 0 ? plan2.clearance : LIMITS.antennaKeepout);
       const pts2 = [];
       let skipped = 0;
-      for (const [x, y] of ringPoints(S8, box3, r + 0.4, pitch, r + 0.3)) {
+      for (const [x, y] of ringPoints(S8, box4, r + 0.4, pitch, r + 0.3)) {
         if (S8.nearestStitch(x, y) < pitch * 0.6 || !free(x, y, pitch * 0.6)) continue;
         let ok2 = null;
         for (const [dx, dy] of [[0, 0], [0.4, 0], [-0.4, 0], [0, 0.4], [0, -0.4], [0.8, 0], [-0.8, 0], [0, 0.8], [0, -0.8]]) {
           const px = x + dx, py = y + dy;
-          if (inBox(grow6(box3, r + 0.2), px, py)) continue;
+          if (inBox(grow6(box4, r + 0.2), px, py)) continue;
           if (ground(px, py) && viaFits2(S8, P5, px, py, r, clr, gndNet, false) && free(px, py, pitch * 0.6)) {
             ok2 = [px, py];
             break;
@@ -298606,14 +299283,14 @@ function physicsPlan(doc2, P5, k, settings4, plan2) {
       }
       const remove = [], blocked = /* @__PURE__ */ new Set();
       const own = new Set(a.pads.map((p) => p.net).filter(Boolean));
-      const shape2 = rectShape(box3);
+      const shape2 = rectShape(box4);
       if (!patch) for (const c of S8.conds) {
-        if (c.kind === "zone" || c.kind === "pad" || !hit4(c.bbox, box3) || P5.shapeGap(c.shape, shape2) > 0) continue;
-        if (c.kind === "via" && isGnd2(c.net) && inBox(box3, c.shape.x, c.shape.y)) remove.push(c.id);
+        if (c.kind === "zone" || c.kind === "pad" || !hit4(c.bbox, box4) || P5.shapeGap(c.shape, shape2) > 0) continue;
+        if (c.kind === "via" && isGnd2(c.net) && inBox(box4, c.shape.x, c.shape.y)) remove.push(c.id);
         else if (!own.has(c.net)) blocked.add(`${c.kind === "via" ? "a via" : "a track"} of ${bare2(c.net) || "no net"}`);
       }
       const edge = S8.outline ? Math.min(a.box[0] - S8.outline[0], S8.outline[2] - a.box[2], a.box[1] - S8.outline[1], S8.outline[3] - a.box[3]) : 0;
-      out2.push({ ref: a.ref, box: box3.map(r23), has_keepout: have, remove, blocked: Array.from(blocked), patch, frequency_ghz: radio2.ghz, vias: pts2.map((p) => [r23(p[0]), r23(p[1])]), no_room: skipped, edge_distance: r23(edge), feed: a.pads.map((p) => p.net).filter((n3) => n3 && !isGnd2(n3)).map(bare2) });
+      out2.push({ ref: a.ref, box: box4.map(r23), has_keepout: have, remove, blocked: Array.from(blocked), patch, frequency_ghz: radio2.ghz, vias: pts2.map((p) => [r23(p[0]), r23(p[1])]), no_room: skipped, edge_distance: r23(edge), feed: a.pads.map((p) => p.net).filter((n3) => n3 && !isGnd2(n3)).map(bare2) });
     }
     return { what: "antenna", net: gndNet, layers: S8.copper, antennas: out2 };
   }
@@ -299021,7 +299698,7 @@ function layoutPlan(S8, doc2, k, plan2) {
 
 // web/domains/pcb/ai/review-circuit.ts
 var CIRCUIT_RULES = [
-  { id: "bypass.count", what: "One small bypass capacitor for each supply pin, not one for the whole chip" },
+  { id: "bypass.count", what: "One small decoupling capacitor for each supply pin, not one for the whole chip" },
   { id: "i2c.pullups", what: "Each I2C line has exactly one pull-up, of a value that suits the bus" },
   { id: "crystal.load", what: "A crystal has a load capacitor on each side, sized C = 2 x (CL - Cstray)" },
   { id: "usbc.cc", what: "A USB-C socket has its own resistor on CC1 and on CC2" },
@@ -299374,7 +300051,7 @@ function reviewCircuit(c) {
       const lossy = caps.some((x) => LOSSY.test(x.part.lib + " " + x.part.value + " " + footprintOf(x.part)) || (farads(x.part.value) || 0) >= 47e-6);
       if (!lossy) rows3.push(`${net}: ${caps.length} ceramic capacitors (${caps.slice(0, 6).map((x) => x.part.ref).join(", ")}${caps.length > 6 ? ", ..." : ""}) and no lossy one`);
     }
-    if (rows3.length) add5("bypass.damping", "note", "Many ceramic bypass capacitors on one rail form high-Q resonances with the wiring between them (typically 5 to 20 MHz) that can ring or make the circuit oscillate (The Art of Electronics, 12.9.1A). One electrolytic, tantalum or polymer capacitor of about 10 uF on the rail damps them with its ESR.", rows3.slice(0, 12));
+    if (rows3.length) add5("bypass.damping", "note", "Many ceramic decoupling capacitors on one rail form high-Q resonances with the wiring between them (typically 5 to 20 MHz) that can ring or make the circuit oscillate (The Art of Electronics, 12.9.1A). One electrolytic, tantalum or polymer capacitor of about 10 uF on the rail damps them with its ESR.", rows3.slice(0, 12));
   }
   {
     const rows3 = [];
@@ -299415,7 +300092,7 @@ var CRAFT_LIMITS = {
   clusterSpan: 6,
   // a net whose pads all lie within this is inside one cluster
   capReach: 4,
-  // a bypass capacitor serves a supply pin this close
+  // a decoupling capacitor serves a supply pin this close
   pinVia: 1.2,
   // a supply via this close to the pin feeds the pin first
   pairVia: 2.5,
@@ -299428,7 +300105,7 @@ var CRAFT_RULES = [
   { id: "crosstalk.victims", what: "Reset, crystal, reference and analog lines keep three track widths from clocks, fast lines and switch nodes" },
   { id: "vias.slot", what: "Vias are spaced so that plane copper passes between their clearance holes: a merged row is a slot in the ground" },
   { id: "cluster.inside", what: "The connections inside a cluster (a chip and the small parts that serve it) are short, on one layer and have no via: a cluster is routed inside itself first" },
-  { id: "bypass.order", what: "A supply reaches the chip's pin through its bypass capacitor: via, capacitor, pin" },
+  { id: "bypass.order", what: "A supply reaches the chip's pin through its decoupling capacitor: via, capacitor, pin" },
   { id: "pads.entry", what: "A track leaves a fine-pitch pad through the pad's end, in line with it" },
   { id: "power.return", what: "A supply via has a ground via beside it, so the loop through the planes is small" },
   { id: "planes.signals", what: "No signal is routed on a ground plane layer" },
@@ -299581,9 +300258,9 @@ function reviewCraft(doc2, P5, k, settings4, add5) {
         for (const q6 of cand) {
           const gap = P5.shapeGap({ t: "circle", x, y, r: 0 }, q6.shape) - w / 2;
           if (gap >= need) continue;
-          const key4 = `${t.net}\0${q6.net}`;
-          const e = run2.get(key4) || { mm: 0, gap, x, y };
-          run2.set(key4, e);
+          const key5 = `${t.net}\0${q6.net}`;
+          const e = run2.get(key5) || { mm: 0, gap, x, y };
+          run2.set(key5, e);
           e.mm += d;
           if (gap < e.gap) {
             e.gap = gap;
@@ -299593,8 +300270,8 @@ function reviewCraft(doc2, P5, k, settings4, add5) {
         }
       });
     }
-    const items = Array.from(run2.entries()).filter(([, e]) => e.mm >= CRAFT_LIMITS.victimRun).map(([key4, e]) => {
-      const [v, a] = key4.split("\0");
+    const items = Array.from(run2.entries()).filter(([, e]) => e.mm >= CRAFT_LIMITS.victimRun).map(([key5, e]) => {
+      const [v, a] = key5.split("\0");
       return `${bare3(v)} beside ${bare3(a)}: ${r25(e.mm)} mm, ${r25(Math.max(0, e.gap))} mm apart near ${at4(e.x, e.y)}`;
     });
     if (items.length) add5("crosstalk.victims", "warning", 'A reset, crystal, reference or analog line runs tight beside a clock, a fast line or a switch node. Edges couple into the quiet line over a parallel run: keep three track widths between them (centre to centre) or put them on different sides of a ground track that is stitched at both ends (board.route(kinds={net: "analog"}) keeps a net apart; net_options {net: {"avoid": [box]}} keeps it out of an area).', few2(items));
@@ -300050,7 +300727,7 @@ var SCH_RULES = [
   { id: "caps.voltage", what: "Capacitors are rated for at least twice their working voltage" },
   { id: "resistors.power", what: "Power dissipation is checked on all resistors" },
   { id: "mosfets", what: "MOSFETs are oriented correctly with respect to the body diode" },
-  { id: "bypass", what: "Small ceramic bypass capacitors on every IC supply" },
+  { id: "bypass", what: "Small ceramic decoupling capacitors on every IC supply" },
   { id: "domains", what: "Signal levels match across power domains, and an unpowered domain is not fed through its inputs" },
   { id: "uart", what: "UART TX goes to RX and RX to TX, and the nets are named after their source (MCU_TX)" },
   { id: "pullups", what: "Pull-ups on open-drain lines (I2C) and a defined default state on reset, enable and boot pins" },
@@ -300075,7 +300752,7 @@ async function reviewSchematic(doc2, path2) {
   if (!s2) throw new ToolError("The schematic tools are not loaded.");
   const out2 = [];
   const add5 = (rule2, level, message, items) => out2.push({ rule: rule2, level, message, count: items ? items.length : void 0, items: items && items.length ? few3(items) : void 0 });
-  const key4 = (x, y) => `${Math.round(x * 100)},${Math.round(y * 100)}`;
+  const key5 = (x, y) => `${Math.round(x * 100)},${Math.round(y * 100)}`;
   const parts = [], powers = [], labels = [], texts = [], segs = [], buses = [], junctions = /* @__PURE__ */ new Set();
   let sheets2 = 0;
   for (const it of doc2.items.values()) {
@@ -300101,7 +300778,7 @@ async function reviewSchematic(doc2, path2) {
       texts.push({ text: k.str(it.node[1]), x: a[0], y: a[1] });
     } else if (it.kind === "junction") {
       const a = k.atOf(it.node);
-      junctions.add(key4(a[0], a[1]));
+      junctions.add(key5(a[0], a[1]));
     } else if (it.kind === "sheet") sheets2++;
   }
   const allText = texts.map((t) => t.text).join("\n");
@@ -300144,7 +300821,7 @@ async function reviewSchematic(doc2, path2) {
   const onSeg = (x, y, g2) => Math.abs((g2[2] - g2[0]) * (y - g2[1]) - (g2[3] - g2[1]) * (x - g2[0])) < 1e-3 && x >= Math.min(g2[0], g2[2]) - 1e-3 && x <= Math.max(g2[0], g2[2]) + 1e-3 && y >= Math.min(g2[1], g2[3]) - 1e-3 && y <= Math.max(g2[1], g2[3]) + 1e-3;
   const ends = /* @__PURE__ */ new Map();
   segs.forEach((g2, i) => {
-    for (const e of [key4(g2[0], g2[1]), key4(g2[2], g2[3])]) {
+    for (const e of [key5(g2[0], g2[1]), key5(g2[2], g2[3])]) {
       const l = ends.get(e);
       if (l) l.push(i);
       else ends.set(e, [i]);
@@ -300261,9 +300938,9 @@ async function reviewSchematic(doc2, path2) {
     if (busy2.length) add5("wires.straight", "warning", `A wire should not be crossed more than three times (the sheet has ${total2} crossings in all). Reorder the pins, move the part, or use a label or a bus here.`, busy2);
     const at7 = /* @__PURE__ */ new Map();
     for (const p of parts) for (const q6 of p.pins) {
-      const l = at7.get(key4(q6.x, q6.y));
+      const l = at7.get(key5(q6.x, q6.y));
       if (l) l.push(q6);
-      else at7.set(key4(q6.x, q6.y), [q6]);
+      else at7.set(key5(q6.x, q6.y), [q6]);
     }
     const direct = [];
     for (const l of at7.values()) {
@@ -300402,7 +301079,7 @@ async function reviewSchematic(doc2, path2) {
       }
       if (top2 !== null) icSupply.set(p.ref, top2);
     }
-    if (none.length) add5("bypass", "error", 'Every IC supply pin needs a small ceramic bypass capacitor to ground (sch.decouple(pin, "100nF"); check the datasheet for the value).', none);
+    if (none.length) add5("bypass", "error", 'Every IC supply pin needs a small ceramic decoupling capacitor to ground (sch.decouple(pin, "100nF"); check the datasheet for the value).', none);
     if (bulkOnly.length) add5("bypass", "warning", "These supplies have bulk capacitance but no small (100 nF class) ceramic for the fast edges.", bulkOnly);
     const mixed = [];
     for (const n3 of nets2) {
@@ -300515,7 +301192,7 @@ async function reviewSchematic(doc2, path2) {
   return r;
 }
 var PCB_RULES = [
-  { id: "bypass.near", what: "Small bypass capacitors sit right next to the power and ground leads of their IC" },
+  { id: "bypass.near", what: "Small decoupling capacitors sit right next to the power and ground leads of their IC" },
   { id: "power.width", what: "Power lines are as wide as reasonably possible" },
   { id: "power.vias", what: "Power lines change layer through larger drills or several vias" },
   { id: "ground.planes", what: "Ground planes on both sides, with a zone clearance above the design rule" },
@@ -300616,7 +301293,7 @@ async function reviewBoard(doc2, path2) {
         else if (best > 4) far.push(`${u.ref}.${p.number} (${bare5(p.net)}): nearest capacitor ${who} is ${r26(best)} mm away`);
       }
     }
-    if (far.length) add5("bypass.near", "warning", 'A bypass capacitor belongs within a couple of millimetres of the supply pin it serves, closer than anything else (board.autoplace(near={"C1": "U1"}) or board.place).', far);
+    if (far.length) add5("bypass.near", "warning", 'A decoupling capacitor belongs within a couple of millimetres of the supply pin it serves, closer than anything else (board.autoplace(near={"C1": "U1"}) or board.place).', far);
     if (none.length) add5("bypass.near", "error", "These IC supply pads have no capacitor on their net at all.", none);
   }
   {
@@ -300778,7 +301455,7 @@ async function reviewBoard(doc2, path2) {
 var DATASHEET_CHECKS = [
   "Every supply pin's net is inside the recommended operating range, and no pin sees more than its absolute maximum (inputs driven from a higher rail included).",
   "The pin numbers and names of the symbol match the pinout of the package that is on the board.",
-  "The typical application circuit's required parts are all there with the stated values: bypass and bulk capacitors, regulator input and output capacitors and their ESR range, inductors, feedback and bias resistors.",
+  "The typical application circuit's required parts are all there with the stated values: decoupling and bulk capacitors, regulator input and output capacitors and their ESR range, inductors, feedback and bias resistors.",
   "Strap, mode, enable, reset and address pins are tied the way the wanted mode needs; none that must not float is left open.",
   "Each output's load is within what the pin or regulator can supply, and each input's level is within its high and low thresholds.",
   "Polarity and sense: active-low against active-high, open-drain against push-pull, a diode's or a MOSFET's direction, a TVS's working voltage and whether it is one-way."
@@ -301556,9 +302233,9 @@ function viewGeometry(d, data, view, o = {}) {
   const seen = /* @__PURE__ */ new Set();
   const rows3 = [];
   for (const e of edges) {
-    const key4 = `${e.part}|${e.name || e.face}|${e.visible}`;
-    if (seen.has(key4)) continue;
-    seen.add(key4);
+    const key5 = `${e.part}|${e.name || e.face}|${e.visible}`;
+    if (seen.has(key5)) continue;
+    seen.add(key5);
     const n3 = e.pts.length;
     const row3 = { ...e.name ? { edge: e.name } : { face: e.face }, ...Object.keys(g2.parts).length > 1 ? { part: e.part } : {}, is: e.kind === "outline" ? "silhouette" : e.geom, ...e.visible ? {} : { hidden: true } };
     if (e.c && e.r) {
@@ -302562,12 +303239,12 @@ function systemEdits(d, edits, env) {
         return;
       }
       case "waive": {
-        const key4 = str6(e.key);
-        if (!key4) {
+        const key5 = str6(e.key);
+        if (!key5) {
           w.problems.push(`${at7}: give the message's key (from check).`);
           return;
         }
-        if (!waiversOf(w.doc).some((x) => x.key === key4)) w.add({ id: newId(), type: "waiver", key: key4, ...e.note ? { note: str6(e.note) } : {} }, e.op);
+        if (!waiversOf(w.doc).some((x) => x.key === key5)) w.add({ id: newId(), type: "waiver", key: key5, ...e.note ? { note: str6(e.note) } : {} }, e.op);
         return;
       }
       case "unwaive": {

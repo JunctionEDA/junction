@@ -37,7 +37,7 @@ export const CRAFT_LIMITS = {
   slotCount: 4,        // this many vias in a merged row
   slotLength: 4,       // ... over this length make a slot worth reporting
   clusterSpan: 6,      // a net whose pads all lie within this is inside one cluster
-  capReach: 4,         // a bypass capacitor serves a supply pin this close
+  capReach: 4,         // a decoupling capacitor serves a supply pin this close
   pinVia: 1.2,         // a supply via this close to the pin feeds the pin first
   pairVia: 2.5,        // a supply via has a ground via within this
   aspect: 10,          // board thickness over drill: deeper holes plate badly and cost more
@@ -48,7 +48,7 @@ export const CRAFT_RULES: { id: string; what: string }[] = [
   { id: "crosstalk.victims", what: "Reset, crystal, reference and analog lines keep three track widths from clocks, fast lines and switch nodes" },
   { id: "vias.slot", what: "Vias are spaced so that plane copper passes between their clearance holes: a merged row is a slot in the ground" },
   { id: "cluster.inside", what: "The connections inside a cluster (a chip and the small parts that serve it) are short, on one layer and have no via: a cluster is routed inside itself first" },
-  { id: "bypass.order", what: "A supply reaches the chip's pin through its bypass capacitor: via, capacitor, pin" },
+  { id: "bypass.order", what: "A supply reaches the chip's pin through its decoupling capacitor: via, capacitor, pin" },
   { id: "pads.entry", what: "A track leaves a fine-pitch pad through the pad's end, in line with it" },
   { id: "power.return", what: "A supply via has a ground via beside it, so the loop through the planes is small" },
   { id: "planes.signals", what: "No signal is routed on a ground plane layer" },

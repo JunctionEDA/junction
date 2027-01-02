@@ -33,7 +33,7 @@ import { textFaces } from "../fonts-used";
 import { nodeEngineAnalysis, nodeEngineAvailable, nodeEngineDrc, nodeEngineNetlistUpdate, nodeEngineRatsnest, nodeEngineRoute, nodeSchEngineAvailable, nodeSchEngineJob, nodeEngineDatasheet, nodeSchEngineSim } from "../engine/node";
 import { runKicadExport } from "../engine/exports";
 import { zip as zipFiles } from "../fab/zip";
-import { checkLayout } from "../ai/layout";
+import { changedSheets, sheetPictures, sheetReport } from "./schematic-verification";
 import { pickBlockLayout } from "../library/block-layout";
 import { reviewDesign } from "../ai/review";
 import * as library from "../ai/library";
@@ -98,7 +98,8 @@ const K = (): any => W.KiCadCanvas;
 
 interface Project { projectId: string; name: string; role: string; docs: DocEntry[] }
 interface Request { /** the run this call is (the server's get_run / cancel_run name it) */ run?: string; id: number; base: string; /** the public origin the client reached the server on: what a link for a person starts with */ site?: string; token: string; agent: string; canWrite: boolean; user: { id: number; login: string; name: string }; tool: string; project: Project | null; args: any; /** the PCB of this project the person's calls worked on last (src/mcp_host.rs) */ lastPcb?: string; /** another of the person's processes has worked since this one's last call */ othersWorked?: boolean }
-interface Reply { result: unknown; record?: unknown; records?: unknown[]; swap?: unknown; svg?: string; svgs?: string[] }
+interface Request { pendingSheets?: string[]; beforeBoardWrite?: (docId: string) => void }
+interface Reply { result: unknown; record?: unknown; records?: unknown[]; swap?: unknown; svg?: string; svgs?: string[]; verificationDocId?: string; verificationSeq?: number }
 
 const SESSION_IDLE_MS = 5 * 60 * 1000, PROCESS_IDLE_MS = 15 * 60 * 1000;
 
@@ -442,9 +443,21 @@ async function dropSheetFile(p: Project, docId: string): Promise<string | null> 
     return null;
   } catch (e) { return e instanceof Error ? e.message : String(e); }
 }
+// The request has already been narrowed to one PCB. Never let another board's power.kicad_sch
+// hold this one up. A script's staged changes have no database revision until it finishes.
+export function requireSheetReview(req: Request, boardId?: string): void {
+  // A 3D scene sees the entire project. It identifies the actual board only once a part is resolved.
+  const p = req.project;
+  const docs = boardId && p ? pcbOfDoc(pcbsOf(p.docs, p.name), boardId)?.docs : p?.docs;
+  if (boardId && !docs?.some(d => d.docId === boardId && d.docType === "kicad_pcb")) throw new ToolError("Could not identify the PCB for this part.");
+  const pending = docs?.filter(d => d.docType === "kicad_sch" && req.pendingSheets?.includes(d.docId));
+  if (pending?.length) throw new ToolError(`PCB design is waiting for schematic verification on ${pending.map(d => d.path).join(", ")}. Finish schematic generation separately. Run check_layout with verify true on each sheet, inspect the images, fix problems and submit inspection notes on the checked revision.`);
+}
+
 async function applyChanges(req: Request, live = false, stage?: (sess: DocSession) => void): Promise<Reply> {
   const p = needProject(req); const args = req.args || {};
   return withDocument(req, args.document, async (sess, _doc, ed) => {
+    if (_doc.type === "pcb" && !args.dry_run) requireSheetReview(req);
     // a new sub-sheet (the add_sheet edit): its file is made on the server before its sheet symbol is drawn; a dry run makes none
     const made: { docId: string; path: string }[] = [];
     sheetFiles.ensure = async (path: string, seed: string) => {
@@ -518,6 +531,58 @@ async function applyChanges(req: Request, live = false, stage?: (sess: DocSessio
   });
 }
 
+/** Each page has the whole sheet and up to three close-ups. Recording observations
+ *  rechecks the document without sending the pictures twice. */
+async function checkSheetLayout(req: Request): Promise<Reply> {
+  const a = req.args || {}, verify = a.verify === true;
+  if (verify) design.forgetDocs();
+  return withDocument(req, a.document, async (sess, doc) => {
+    const version = sess.version;
+    const result = await sheetReport(doc, { within: a.within, of: a.of, wrap: a.wrap, limit: a.limit, free: a.free },
+      verify, verify ? a.verification_page : 1);
+    if (!verify) return { result };
+    if (version !== sess.version || sess.kdoc !== doc) throw new ToolError("The sheet changed during verification. Check it again.");
+    const inspecting = typeof a.inspection === "string" && a.inspection.trim();
+    return { result, verificationDocId: sess.entry.docId, verificationSeq: sess.revision, svgs: inspecting ? undefined : sheetPictures(doc, result.render_views) };
+  });
+}
+
+/** Check committed changes at the outer call boundary, after all script publications and
+ *  rollbacks. A failed check or picture must never turn a saved edit into a failed edit. */
+async function verifyAppliedSheets(req: Request, reply: Reply): Promise<void> {
+  const sheets = changedSheets(needProject(req).docs, reply);
+  if (!sheets.length) return;
+  design.forgetDocs();
+  const reports: unknown[] = [], pictures: string[] = [];
+  for (const entry of sheets) {
+    try {
+      await withDocument(req, entry.docId, async (sess, doc) => {
+        const version = sess.version;
+        const { document, erc, count, by_kind, overlaps, section_checks, formatting, render_views,
+          verification_page, verification_pages, ready } = await sheetReport(doc, { limit: 5 }, true);
+        if (version !== sess.version || sess.kdoc !== doc) throw new ToolError("The sheet changed during verification.");
+        // Limit edit previews. check_layout with verify:true pages through the full set.
+        let previews = 0;
+        if (!pictures.length) {
+          try {
+            for (const svg of sheetPictures(doc, render_views.slice(0, 2))) {
+              if (svg.length > 2_000_000) break;
+              pictures.push(svg);
+              previews++;
+            }
+          } catch { /* render_view can still be requested separately */ }
+        }
+        reports.push({ document, ready, erc, layout: { count, by_kind, overlaps }, section_checks,
+          formatting, render_views, verification_page, verification_pages, previews });
+      });
+    } catch (e) {
+      reports.push({ document: entry.path, ready: false, error: e instanceof ToolError ? e.message : "Verification failed. Retry check_layout with verify:true." });
+    }
+  }
+  (reply.result as Record<string, unknown>).schematic_verification = reports;
+  if (pictures.length) reply.svgs = pictures;
+}
+
 // ---------------------------------------------------------------- proposals: changes a person accepts
 
 /**
@@ -526,7 +591,8 @@ async function applyChanges(req: Request, live = false, stage?: (sess: DocSessio
  */
 function previewOf(sess: DocSession, doc: any, changes: any[]): { boxes: (number | string)[][]; segs: number[][] } {
   const k = K(); const boxes: (number | string)[][] = [], segs: number[][] = []; const r = (v: number) => Math.round(v * 1e4) / 1e4;
-  const scratch = Object.assign({}, doc, { items: new Map() });
+  // A proposed symbol can install a project-local library alias. Keep it out of the live cache.
+  const scratch = Object.assign({}, doc, { items: new Map(), lib: new Map(doc.lib) });
   for (const c of changes) if (c.kind !== "REMOVED") { try { k.applyChange(scratch, c, sess.IU); } catch { /* not drawn */ } }
   for (const c of changes) {
     const now = doc.items.get(c.id), next: any = scratch.items.get(c.id);
@@ -1101,6 +1167,7 @@ async function undoChanges(req: Request): Promise<Reply> {
       if (blocked.length >= 8) break;
     }
     const redo = req.tool === "redo_changes", word = redo ? "redone" : "undone";
+    if (redo && doc.type === "pcb") requireSheetReview(req);
     if (blocked.length) throw new ToolError(`"${rec.title}" cannot be ${word} as a whole, because the design has moved on: ${blocked.join("; ")}. Nothing was changed. Make the correction as a new change instead.`);
     // what this call takes away is kept, so that the opposite tool can put it back
     let rulesNow: unknown;
@@ -1241,6 +1308,8 @@ async function runPython(req: Request): Promise<Reply> {
       finally { design.planned.doc = null; }
       if (r.record) records.push(r.record as ChangeRecord);
       const res: any = r.result; const c = res && res.connectivity;
+      const sheet = p.docs.find(d => d.path === res?.document && d.docType === "kicad_sch");
+      if (sheet && res.changes && !req.pendingSheets?.includes(sheet.docId)) (req.pendingSheets ??= []).push(sheet.docId);
       if (res && res.staged) {
         const st = [...staged.values()].find((x) => x.sess.entry.path === res.document); if (st) for (const e of res.edits || []) if (st.edits.length < 200) st.edits.push(e);
         return Object.assign({}, res, { staged: undefined, connectivity: c && typeof c === "object" ? c.changed : undefined });
@@ -2937,6 +3006,8 @@ async function layoutCandidatesTool(req: Request): Promise<Reply> {
   const mode = a.mode === undefined ? "find" : String(a.mode);
   if (!["find", "apply", "branches"].includes(mode)) throw new ToolError("mode is find, apply or branches.");
   if (mode !== "find") needWrite(req, p);
+  // Apply goes through applyChanges. Branch creation writes the placement directly.
+  if (mode === "branches") requireSheetReview(req);
   const rq: Record<string, unknown> = { kind: "layout_candidates", count: typeof a.count === "number" ? a.count : 4, seed: typeof a.seed === "number" ? a.seed : 1, preview: false };
   if (typeof a.spacing === "number") rq.spacing = a.spacing;
   if (Array.isArray(a.parts) && a.parts.length) rq.footprints = a.parts.map((x: unknown) => (typeof x === "string" ? { ref: x } : x));
@@ -3197,6 +3268,8 @@ async function hdiTool(req: Request): Promise<Reply> {
     if (action === "set") {
       if (!pro) throw new ToolError("This project has no .kicad_pro file to keep the HDI settings in.");
       const next = H.mergeHdi(s, a.settings && typeof a.settings === "object" ? a.settings : {});
+      if (a.dry_run === true) return { result: Object.assign(view(next), { problems: findings(next), dry_run: true }) };
+      requireSheetReview(req);
       const was = rulesBefore(text || "{}", [["junction", "hdi"]]);
       const saved = await editProjectFile(conn, pro.docId, (j) => setPath(j, ["junction", "hdi"], H.hdiJson(next)), "HDI settings"); proCache.set(pro.docId, { at: Date.now(), text: saved.text }); ed.proSettings = saved.text;
       s = next;
@@ -3206,6 +3279,7 @@ async function hdiTool(req: Request): Promise<Reply> {
       const ch = H.viaInPadFixes(doc, s);
       if (!ch.length) return { result: { fixed: 0, note: "Every via in a pad is already filled as the settings ask." } };
       if (a.dry_run === true) return { result: { would_fix: ch.length, dry_run: true } };
+      requireSheetReview(req);
       const undo = await sess.commit(ch);
       return { result: { fixed: ch.length, via_in_pad: s.viaInPad, note: "The vias in pads now carry (filling yes)" + (s.viaInPad === "filled" ? "" : " and (capping yes)") + ": the fabrication outputs mark them IPC-4761. undo_changes takes it back." },
         record: { docId: sess.entry.docId, title: "Fill and cap vias in pads", edits: [`${ch.length} vias filled`], undo } };
@@ -3329,6 +3403,7 @@ async function onshapeReview(req: Request, p: Project): Promise<Reply | null> {
       note: "Nothing changed yet. Show the person these changes; call again with decide: {id: \"accept\" | \"reject\" | \"reject: why\"} (a change not named is rejected). Accepted ones change the board. A rejected part goes back to its place in Onshape too, and the people there read the reason on the Junction board feature." } };
     const other = Object.keys(decide).filter((k) => !ps.some((q) => q.id === k)); if (other.length) throw new ToolError(`The changes that wait for review are others now (${other.join(", ")} is not one of them). Call import again without decide to see them.`);
     const take = (q: any) => decide[q.id] === "accept" || decide[q.id] === true, why = (q: any) => { const v = decide[q.id]; return typeof v === "string" && v.startsWith("reject:") ? v.slice(7).trim() : ""; };
+    if (ps.some(take)) requireSheetReview(req);
     if (link) await S.claimReview(env, box.date);
     const chosen = ps.filter(take), r = X.applyProposals(Object.assign(Object.create(Object.getPrototypeOf(doc)), doc, { items: new Map(doc.items) }), chosen), failed = new Map<string, string>(r.skipped.map((x: any) => [x.p.id, x.why]));
     const undo: UndoRecord = r.changes.length ? await sess.commit(r.changes) : { inverse: [], after: {} }, now = await sess.current();
@@ -3439,6 +3514,7 @@ async function mcadExchange(req: Request): Promise<Reply> {
       const chosen = ps.filter((q) => take(q));
       const scratch = Object.assign(Object.create(Object.getPrototypeOf(doc)), doc, { items: new Map(doc.items) });
       const r = X.applyProposals(scratch, chosen); let undo: UndoRecord = { inverse: [], after: {} };
+      if (r.changes.length) requireSheetReview(req);
       if (kept(JSON.parse(await projectFile(p, true) || "{}")) !== was) throw new ToolError("Somebody else answered or sent a proposal at the same moment. List the changes again, then decide.");
       if (r.changes.length) undo = await sess.commit(r.changes);
       const failed = new Set(r.skipped.map((x: any) => x.p.id));
@@ -3827,6 +3903,7 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
     if (ex.length || unex.length) {
       // DRC dialog, Exclude this violation / Remove exclusion: the project's board.design_settings.drc_exclusions
       const p = needProject(req); needWrite(req, p); if (doc.type === "sch") throw new ToolError("Exclusions are for the board's DRC; open the board.");
+      requireSheetReview(req);
       const pro = p.docs.find((d) => d.docType === "kicad_pro"); if (!pro) throw new ToolError("This project has no .kicad_pro file to keep exclusions in.");
       const text = await projectFile(p, true); if (!text) throw new ToolError("The project file could not be read.");
       const path = ["board", "design_settings", "drc_exclusions"]; const was = rulesBefore(text, [path]);
@@ -3847,7 +3924,7 @@ const TOOLS: Record<string, (req: Request) => Promise<Reply>> = {
   // Reuse a past layout (ai/layout-reuse.ts, pcbnew/analysis/layout_reuse.cpp): find lists, apply goes through apply_changes
   layout_reuse: (req) => layoutReuse(req),
   get_geometry: (req) => withDocument(req, req.args.document, async () => ({ result: await design.geometry({ silk: req.args.silk === true }) })),
-  check_layout: (req) => withDocument(req, req.args.document, async () => ({ result: await checkLayout({ within: req.args.within, of: req.args.of, wrap: req.args.wrap, limit: req.args.limit, free: req.args.free }) })),
+  check_layout: checkSheetLayout,
   review_design: (req) => withDocument(req, req.args.document, async () => ({ result: await reviewDesign({ level: req.args.level, rule: req.args.rule, plan: req.args.plan, reliability: req.args.reliability }) })),
   find_datasheets: (req) => withDocument(req, req.args.document, async () => ({ result: await design.findDatasheets(without(req.args)) })),
   get_board_info: (req) => withDocument(req, "board", async (sess, doc) => {
@@ -4019,9 +4096,14 @@ async function handle(req: Request): Promise<any> {
     // the server names the board of an Onshape link by its id
     if (req.tool === "mcad_exchange" && req.args && typeof req.args.doc === "string" && !req.args.document) req.args.document = req.args.doc;
     const chosen = TOOLS[req.tool] && req.tool !== "create_pcb" ? scopeToPcb(req) : null;
+    if (req.tool === "set_constraints" && !req.args?.dry_run) requireSheetReview(req);
+    if (req.tool === "cad_move_board_part") req.beforeBoardWrite = id => requireSheetReview(req, id);
     announce(req);
     let r: Reply;
-    try { r = await tool(req); } finally { settleActivity(); }
+    try {
+      r = await tool(req);
+      if (req.tool === "apply_changes" || req.tool === "run_python") await verifyAppliedSheets(req, r);
+    } finally { settleActivity(); }
     // the server draws the pictures without fonts: a plot's text goes as stroke-font paths
     if (r && typeof r.svg === "string") r.svg = svgTextToPaths(r.svg);
     if (r && Array.isArray(r.svgs)) r.svgs = r.svgs.map((x) => (typeof x === "string" ? svgTextToPaths(x) : x));

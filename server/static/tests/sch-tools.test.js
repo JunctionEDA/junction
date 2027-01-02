@@ -384,9 +384,14 @@ test("power (P): the picker offers power symbols only; with none in the sheet th
   assert.strictEqual(_.isPowerSymbol(doc, "Device:R"), false);
   _.pickSymbol(ctx, "power:GND");
   assert.ok(sch.state.carry && sch.state.carry.kind === "symbol", "picked symbol rides on the cursor");
-  sch.onPointerMove(ev(), [88.95, 114.25], ctx); sch.onPointerDown(ev(), [88.95, 114.25], ctx);
+  sch.onPointerMove(ev(), [88.95, 114.25], ctx);
+  for (let i = 0; i < 2; i++) assert.ok(sch.onKey("r", {}, ctx));
+  assert.deepStrictEqual(atOf(kids(sch.state.carry.node, "property")[1]), [88.9, 110.49, 0], "a half-turn keeps compact spacing above the inverted symbol");
+  for (let i = 0; i < 2; i++) assert.ok(sch.onKey("r", {}, ctx));
+  sch.onPointerDown(ev(), [88.95, 114.25], ctx);
   const c = lastCommit(ctx); assert.strictEqual(c.label, "Place Symbol"); assert.strictEqual(c.changes[0].typeName, "SCH_SYMBOL");
   const n = fragItem(c.changes[0]); assert.deepStrictEqual(atOf(n), [88.9, 114.3, 0]);
+  assert.deepStrictEqual(atOf(kids(n, "property")[1]), [88.9, 118.11, 0], "the power picker keeps GND's compact Value offset while moving the preview");
   assert.deepStrictEqual(kids(n, "property").slice(0, 2).map((p) => [p[1], p[2]]), [["Reference", "#PWR?"], ["Value", "GND"]]);
   assert.ok(c.changes[0].sexpr.includes("(lib_symbols (symbol \"power:GND"), "fragment embeds the power symbol");
   assert.strictEqual(sch.state.carry, null); assert.strictEqual(sch.state.tool, "power", "ready for the next one");
@@ -1180,11 +1185,41 @@ test("autoplace fields (O): AUTOPLACER's side choice, 50 mil rounding and justif
   assert.deepStrictEqual(kid(kid(kids(gn, "property")[1], "effects"), "justify"), null, "centred (no justify token)");
   const v = K.createItem(d, _.symbolNode(d, "power:VCC", [139.7, 50.8], 0, "")), vn = _.autoplaceNode(d, v, { manual: true });
   assert.deepStrictEqual(atOf(kids(vn, "property")[1]), [139.7, 45.72, 0], "VCC's value sits above its bar (body top 48.26 - 15 mil, rounded down)");
+  // A new proposal has no geometry yet. Both 100 mil marks use a 150 mil Value offset even on an off-grid anchor.
+  const valueAt = (n) => atOf(kids(n, "property")[1]);
+  const proposed = (name, rot, mirror) => _.autoplaceNode(d, { node: _.symbolNode(d, name, [149.2, 50.8], rot, mirror), id: "__new", kind: "symbol" }, { manual: false, compactPower: true });
+  assert.deepStrictEqual(valueAt(proposed("power:GND", 0)), [149.2, 54.61, 0]);
+  assert.deepStrictEqual(valueAt(proposed("power:VCC", 0)), [149.2, 46.99, 0]);
+  assert.deepStrictEqual(valueAt(proposed("power:GND", 180)), [149.2, 46.99, 0]);
+  assert.deepStrictEqual(valueAt(proposed("power:VCC", 0, "x")), [149.2, 54.61, 0]);
+  c.selected = { id: g.id };
+  assert.ok(sch.onKey("o", {}, c));
+  assert.deepStrictEqual(valueAt(fragItem(lastCommit(c).changes[0])), [127, 54.61, 0], "explicit Autoplace Fields reapplies compact placement");
   K.createItem(d, _.lineNode("wire", [27.94, 96.52], [40.64, 96.52])); K.createItem(d, _.lineNode("wire", [27.94, 101.6], [40.64, 101.6]));
   const blocked = _.autoplaceNode(d, d.items.get("s1"), { manual: true });
   assert.ok(atOf(kids(blocked, "property")[0])[0] < 24.384, "wires on the right: the fields go left, right-justified: " + atOf(kids(blocked, "property")[0]));
   assert.deepStrictEqual(kid(kid(kids(blocked, "property")[0], "effects"), "justify"), ["justify", "right"]);
   c.selected = null; c.selection = new Set(["w1"]); assert.strictEqual(sch.runAction("autoplace", c), false);
+});
+
+test("power Value follows the drawn outline, leaving protected fields, sideways symbols and PWR_FLAG alone", () => {
+  const { d } = fresh();
+  const ground = LIB_SYM("power:GND", "#PWR", "(power)").replace("(width 0)", "(width 0.4)").replace("(xy 0 -2.54)", "(xy 0 -3.54)");
+  d.lib.set("power:GND", K.parse(ground));
+  d.lib.set("power:PWR_FLAG", K.parse(LIB_SYM("power:PWR_FLAG", "#FLG", "(power)")));
+  const make = (name, rot = 0) => K.createItem(d, _.symbolNode(d, name, [127, 50.8], rot, ""));
+  const placed = (it) => _.autoplaceNode(d, it, { compactPower: true });
+  const g = make("power:GND"), original = JSON.stringify(g.node);
+  assert.deepStrictEqual(atOf(kids(placed(g), "property")[1]), [127, 55.8566, 0], "extra 1 mm of drawing and half the extra stroke width");
+  assert.deepStrictEqual(_.expectedPowerValue(d, g), [127, 55.8566], "a read-only check uses the same target");
+  assert.strictEqual(JSON.stringify(g.node), original, "calculating placement did not change the existing instance");
+  kid(kids(g.node, "property")[1], "do_not_autoplace")[1] = "yes";
+  assert.strictEqual(placed(g), null);
+  assert.strictEqual(_.expectedPowerValue(d, g), null);
+  for (const it of [make("power:GND", 90), make("power:PWR_FLAG")]) {
+    assert.deepStrictEqual(placed(it), _.autoplaceNode(d, it));
+    assert.strictEqual(_.expectedPowerValue(d, it), null);
+  }
 });
 
 test("annotate: X-then-Y numbering per prefix, incremental keeps existing references, reset renumbers, sheet start; clear goes back to R?; instances follow", () => {

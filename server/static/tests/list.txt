@@ -256,6 +256,8 @@ audit-a2
 board-textvars
 import-sheet
 sch-rtree
+schematic-verification
+optimize-symbol
 rescue-bbox
 rescue-bbox2
 lib-fields

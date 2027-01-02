@@ -38,6 +38,7 @@ export class DocSession {
   lastUsed = Date.now();
   private ws: any = null;
   private lastSeq = 0;
+  get revision(): number { return this.lastSeq; }
   private joined = false;
   private opening: Promise<void> | null = null;
   private onSnapshot: (() => void)[] = [];

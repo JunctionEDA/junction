@@ -1,23 +1,27 @@
 # kicad_harness
 
-Drive KiCad schematics and boards with plain Python calls, so that a model (or a person) designs
-by writing a short script instead of editing file text or looking at screenshots.
+Drive KiCad schematics and boards with plain Python calls. This local example draws an LED indicator,
+checks its connections and writes an SVG for visual inspection before any PCB work.
 
 ```python
 import kicad_harness as kh
 
-project = kh.new("blinky")                       # or kh.open("my_board/") for existing KiCad files
+project = kh.new("indicator")
 sch = project.schematic()
-sch.place("Timer:NE555D", ref="U1", footprint="Package_SO:SOIC-8_3.9x4.9mm_P1.27mm")
-sch.net("GND", "U1.GND"); sch.net("+5V", "U1.VCC", "U1.RST")
-r1 = sch.attach("U1.DISCH", "Device:R", value="10k", to="+5V")
-sch.connect("U1.THRES", "U1.TRIG")
-print(sch.check())                               # ERC
-
-board = project.board()
-board.sync(); board.outline(100, 100, 125, 120)
-board.autoplace(); print(board.route()); print(board.check())
-project.save()                                   # writes .kicad_sch / .kicad_pcb / .kicad_pro
+parts = {
+    "J1": {"value": "Input", "lib": "Connector:Conn_01x02_Pin", "footprint": "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical"},
+    "R1": {"lib": "Device:R", "value": "1k", "footprint": "Resistor_SMD:R_0603_1608Metric"},
+    "D1": {"lib": "Device:LED", "value": "LED", "footprint": "LED_SMD:LED_0603_1608Metric"},
+}
+nets = {"IN": ["J1.1", "R1.1"], "LED_A": ["R1.2", "D1.2"], "GND": ["D1.1", "J1.2"]}
+sch.build(parts, nets, groups={"Indicator": list(parts)}, labels=["IN"])
+sch.title("Indicator (V1)", rev="V1")
+before = sch.nets()
+print(sch.tidy())
+assert sch.nets() == before
+print(sch.check(warnings=True))
+project.save()
+sch.svg("indicator.svg")
 ```
 
 Nothing here writes KiCad file text. Every call becomes an edit for the design engine, which is the
@@ -50,6 +54,35 @@ project on the server, add the MCP server `https://<site>/mcp` to the agent (the
 page has the line for each one) and it uses `run_python`. No model is assumed anywhere: the package
 is plain Python and the server speaks standard MCP.
 
+## Before starting the PCB
+
+Apply these drawing rules automatically when creating, editing or cleaning up a schematic. Prioritise
+electrical correctness, then readability, compactness, visual consistency and efficient use of page space.
+Keep schematic edits and PCB work in separate scripts. On every editable sheet, including the root and
+sub-sheets, run `sch.tidy()`. The equivalent MCP edit is `format_schematic`, sent alone in its own
+`apply_changes` call. Compare every pin, component, value, footprint, unit, intentional no-connect and
+net before and after cosmetic work. Undo and fix any unintended difference.
+
+For AI work through Junction, review every sheet for the affected PCB after editing and before
+any PCB sync, placement or routing. Include the root sheet and every unreviewed sibling sheet.
+
+1. Call `check_layout` with the sheet's `document` and `verify: true`, without `inspection`. Request each
+   `verification_page` from 1 through the returned `verification_pages` for that sheet. Inspect the
+   fresh whole-sheet drawing and every detail image. Zoom into each section and every dense area,
+   using `render_view` for additional views. Check rectangular borders, centred circuits and headings,
+   margins, compact wiring, power names, passive fields, symbols and annotations.
+2. Resolve all errors, overlaps and formatting issues. Review every ERC warning, fixing its cause or
+   explaining why it is intentional. Repeat formatting and verification after edits. Render and inspect
+   the saved result again. Both electrical and visual verification are mandatory.
+3. From the same client, repeat `check_layout` for the same sheet with `verify: true` and an
+   `inspection` describing what you saw in the overview and close-ups, which pins or nets you checked,
+   what you fixed and how you handled warnings. Wait for `pcb_review.passed` on every current sheet.
+   Later schematic edits require a new review. If an image or check fails, stop before the PCB.
+
+For local files, inspect `sch.svg(path)` at full-sheet scale and zoomed in. Check `sch.nets()`,
+`sch.overlaps()`, `sch.check(warnings=True)` and `sch.review()` for every sheet. A local report or an
+edit preview cannot record the MCP review.
+
 ## The calls
 
 Sub-sheets: `project.new_sheet("Power", title="Power supplies")` makes a hierarchical sub-sheet (its file and its
@@ -61,15 +94,43 @@ Schematic (`project.schematic()`): `place`, `attach`, `decouple`, `connect`, `ne
 `no_connect`, `move`, `rotate`, `remove`, `set`, `text`, `build` (a whole sheet from a netlist), and to
 read: `refs`, `parts`, `pins`, `pin`, `nets`, `net_of`, `unconnected`, `check`.
 
-How the sheet reads: `build(groups={"Title": [refs]}, notes={"Title": "why ..."})` draws each group as a
-framed section with its title and notes; `section(title, refs, notes)`, `frame(box, title, notes)` and
-`note(text, near=ref)` do the same on a sheet that exists. `overlaps()` lists everything that is drawn on top
-of something else or off the page (an empty list is a clean sheet), `tidy()` moves any reference or value
-that is drawn over something to the nearest clear spot and reports what is left (fields that are clear stay,
-so a built sheet keeps its look), `autoplace_fields(refs)` puts fields back beside their parts, `title("Name (V1)", rev="V1")` fills in the title block, `clear()` empties
-the sheet for a rebuild (`board.clear()` does the same on the board and keeps the outline), `page("A3")`, `fit_page()` (the smallest paper that holds the drawing, clear of the title block, with the drawing moved to the middle of it; `build` ends with it), `layout()`, `sections()` and `svg(path)` (a picture, on
-local files) are the tools around them. `build` draws every block off the page, measures it as drawn and
-packs the blocks onto the smallest page they fit on, so its result has `overlaps: 0`.
+`build(groups={"Title": [refs]}, notes={"Title": "why ..."})` draws functional groups. Use
+`section(title, refs, notes)`, `frame(box, title, notes)` and `note(text, near=ref)` on an existing sheet.
+
+- Give each electrical function a complete rectangle with straight edges and square corners. Use
+  0.13 mm muted-red (`#9F3A33`) dashed graphics. Adjacent cells can share a border and the sheet frame
+  can form an outer edge. Reserve the title block. If an obstacle clips a divider, move the contents
+  or resize the cell until all edges are complete. Keep every border clear of circuitry and text.
+- Measure the whole circuit including fields, labels, wires and power symbols. Reserve space for a
+  heading and centre the visible contents horizontally and vertically. Leave two grid steps (2.54 mm)
+  of padding wherever practical. Balance opposite margins, fit each cell to the circuit and align
+  related sections in a grid. Keep the circuit compact even on a large sheet.
+- Centre one short, bold black heading above its circuit inside the same cell. Use 3.5 mm for headings
+  (3 to 4 mm consistently) and about 1.27 mm for fields. Always use “Decoupling” for a section of
+  supply capacitors. Reserve “Bypass” for an actual bypass path or operating mode. Put the IC name
+  in the IC's own cell. Keep only useful notes, such as impedance,
+  placement limits, assembly exceptions, firmware settings, startup order or reference designs.
+  Avoid obvious descriptions, manufacturer banners and repeated values.
+- Keep standard KiCad symbol and wire colours. Draw signals left to right and power top to bottom.
+  Use short horizontal and vertical wires on the 1.27 mm grid, clear junctions and few crossings.
+  Move parts closer before extending a wire. Remove unnecessary steps, bends and detours. Use labels
+  for distant connections and align short, consistent stubs on common axes. Check `layout()`,
+  `sections()` and `overlaps()`.
+
+`tidy()` straightens simple wire runs, arranges power and passive fields and reports remaining overlaps.
+`autoplace_fields(*refs)` resets selected symbols, including an explicit `#PWR` reference. Standard 2.54 mm
+power marks with 1.27 mm text put the name exactly 3.81 mm above the supply pin or below the ground pin
+on the same vertical axis. Other sizes leave about 0.55 mm between visible edges. Keep power marks
+above and grounds below their connections, with short wires and matching heights where practical.
+Keep series resistors horizontal on the wire with both pins on the same row. Put the reference just
+above the wire on the left and the value on the right. Align parallel resistors in a column. Keep
+pull-ups and pull-downs vertical. Stack the fields of vertical resistors, capacitors and inductors
+close beside their bodies. Keep filters and pulls by their pins and decoupling in evenly spaced banks.
+Never bend wires solely to make room for text.
+
+`title("Name (V1)", rev="V1")` fills the title block. Use `page("A3")` to choose a paper size or
+`fit_page()` to centre the drawing clear of the title block. `build` measures each block before packing
+the page. Always check the finished drawing.
 
 More for the board and for later scripts: `board.fence(path, spacing, net, offset)` is a row of vias along a path you
 choose; `board.sync()` after a redrawn sheet keeps the routing (a net the sheet renamed carries its tracks, vias and
@@ -94,10 +155,22 @@ file is missing takes the STEP model of the same name, and a reference with none
 (the project's or KiCad's older library's VRML file through KiCad's engine, else the LCSC model), kept with the project
 as `3dshapes/<name>.step`.  Only the model file names change.
 
-`build` swaps pins for a clean drawing, as a person does in the symbol editor: on the left and right of an IC (up to
-24 pins) supply straps go to the top, then pins whose parts rise to a supply, supply pins, signals, pins whose parts
-drop to ground, and ground straps at the bottom and a supply or ground pin drawn on the side of a sensor or logic part moves to the top or bottom edge, so all its supply pins share one rail with their capacitors (a regulator or charger reads left to right: its supply input moves to the left side with the input capacitor, outputs stay on the right) (`pins_swapped` in the result; `swap_pins=False` turns it off). A
-supply name KiCad's power library does not have (`VSYS`, `VDD_SPI`) gets a power symbol made for it instead of a
+When a symbol wastes space, you may optimise its drawing on a project-local copy. Keep shared library
+originals intact. Remove excess internal space and group related pins. Position supplies at the top and
+grounds at the bottom where practical. Arrange signals to shorten external connections while keeping
+lettering legible and pin pitch consistent. Never hide, remove, combine or retype pins to make a symbol smaller.
+
+For a plain upright rectangular IC, `sch.optimize_symbol("U1")` trims excess space on pin-free edges of a
+private copy in this sheet. It leaves pins, wires and fields in place and refuses an unsafe trim.
+Check field spacing and verify all pins on the saved sheet.
+
+`build` can rearrange pin drawings on some ICs. Inspect `pins_swapped` and use `swap_pins=False` if the
+library drawing must be retained. Compare every pin's identity, number, name, function, alternate,
+electrical type, visibility, unit and connection before and after any redraw. Preserve component
+identity, manufacturer part number, values, footprint, unit assignments and intentional no-connect
+markers. Verify all affected units and inspect the saved result.
+
+A supply name KiCad's power library does not have (`VSYS`, `VDD_SPI`) gets a power symbol made for it instead of a
 label; `sch.supply("VMOTOR")` declares any name a supply. Pins tied together by a short bus get their rail straight off the end of that bus, an even number of tied signal pins sends its wire or name out from the middle of the tie, and a wire that crosses its own net gets a junction (`sch.crossings()` lists any that are left, and `sch.overlaps()` reports them). A part with one connected pin (an antenna) stands on the
 end of the chain that feeds it.
 
@@ -164,7 +237,7 @@ antenna through openEMS in 3D: S11, match, far field; `engine="openems"` puts a 
 a run again).
 `kh.calc` has the sums (impedance, current, clearance, wavelength, via pitch, bend radius) and
 `kh.calc.interface("ddr4")` the rules of each bus from I2C to DDR5. `kh.materials.choose(...)` picks a
-material and finish for the job. `sch.review()` checks the support circuits from the netlist before any of that: a bypass capacitor per
+material and finish for the job. `sch.review()` checks the support circuits from the netlist before any of that, including a decoupling capacitor per
 supply pin, I2C pull-ups, crystal load capacitors, USB-C CC resistors, regulator capacitors, set point
 and heat, LED current, net names a slip apart. The reference, with sources, is `../docs/pcb-design-rules.md`.
 

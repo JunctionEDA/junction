@@ -97,7 +97,7 @@ const SCH_RULES: Rule[] = [
   { id: "caps.voltage", what: "Capacitors are rated for at least twice their working voltage" },
   { id: "resistors.power", what: "Power dissipation is checked on all resistors" },
   { id: "mosfets", what: "MOSFETs are oriented correctly with respect to the body diode" },
-  { id: "bypass", what: "Small ceramic bypass capacitors on every IC supply" },
+  { id: "bypass", what: "Small ceramic decoupling capacitors on every IC supply" },
   { id: "domains", what: "Signal levels match across power domains, and an unpowered domain is not fed through its inputs" },
   { id: "uart", what: "UART TX goes to RX and RX to TX, and the nets are named after their source (MCU_TX)" },
   { id: "pullups", what: "Pull-ups on open-drain lines (I2C) and a defined default state on reset, enable and boot pins" },
@@ -314,13 +314,13 @@ export async function reviewSchematic(doc: any, path: string): Promise<any> {
     if (fets.length) add("mosfets", "error", "Check these MOSFETs against the body diode. If the diode is meant to conduct (reverse polarity protection), say so in a note beside the part.", fets);
   }
 
-  // ---- bypass capacitors, power domains
+  // ---- decoupling capacitors, power domains
   const icSupply = new Map<string, number>();
   {
     const none: string[] = [], bulkOnly: string[] = [];
     const capsOn = (net: string) => (netPins.get(net) || []).filter((q) => /^C\d/i.test(q.ref)).map((q) => byRef.get(q.ref)).filter((c: any) => c && c.pins.some((z: SPin) => isGround(pinNet(z))));
     // a development board soldered or plugged in as one part (Teensy, Arduino, Pico, a devkit) carries its own
-    // regulator and bypass capacitors: its 3V3 is that regulator's output and VBAT a battery input, neither an IC's
+    // regulator and decoupling capacitors: its 3V3 is that regulator's output and VBAT a battery input, neither an IC's
     // bare supply pin
     const devBoard = (p: any): boolean => /^MCU_Module:/i.test(p.lib) || /teensy|arduino|raspberry_?pi_?pico|\bpico\b|feather|itsybitsy|qt_?py|seeed_?xiao|\bxiao\b|nodemcu|wemos|d1_?mini|devkit|dev_?board|breakout|blue_?pill|black_?pill|nucleo/i.test(`${p.lib} ${p.value} ${(p.fields && (p.fields.Footprint || p.fields.footprint)) || ""}`);
     for (const p of parts) {
@@ -334,7 +334,7 @@ export async function reviewSchematic(doc: any, path: string): Promise<any> {
       }
       if (top !== null) icSupply.set(p.ref, top);
     }
-    if (none.length) add("bypass", "error", "Every IC supply pin needs a small ceramic bypass capacitor to ground (sch.decouple(pin, \"100nF\"); check the datasheet for the value).", none);
+    if (none.length) add("bypass", "error", "Every IC supply pin needs a small ceramic decoupling capacitor to ground (sch.decouple(pin, \"100nF\"); check the datasheet for the value).", none);
     if (bulkOnly.length) add("bypass", "warning", "These supplies have bulk capacitance but no small (100 nF class) ceramic for the fast edges.", bulkOnly);
     const mixed: string[] = [];
     for (const n of nets) {
@@ -420,7 +420,7 @@ export async function reviewSchematic(doc: any, path: string): Promise<any> {
 // ---------------------------------------------------------------- board
 
 const PCB_RULES: Rule[] = [
-  { id: "bypass.near", what: "Small bypass capacitors sit right next to the power and ground leads of their IC" },
+  { id: "bypass.near", what: "Small decoupling capacitors sit right next to the power and ground leads of their IC" },
   { id: "power.width", what: "Power lines are as wide as reasonably possible" },
   { id: "power.vias", what: "Power lines change layer through larger drills or several vias" },
   { id: "ground.planes", what: "Ground planes on both sides, with a zone clearance above the design rule" },
@@ -466,7 +466,7 @@ export async function reviewBoard(doc: any, path: string): Promise<any> {
   const ics = fps.filter((f) => /^(U|IC)\d/i.test(f.ref)), caps = fps.filter((f) => /^C\d/i.test(f.ref));
   const smd = (side: string) => fps.some((f) => f.side === side && f.pads.length >= 2 && f.pads.some((p: any) => p.type === "smd"));
 
-  // ---- bypass capacitors at their pins
+  // ---- decoupling capacitors at their pins
   {
     const far: string[] = [], none: string[] = [];
     for (const u of ics) {
@@ -478,7 +478,7 @@ export async function reviewBoard(doc: any, path: string): Promise<any> {
         if (!isFinite(best)) none.push(`${u.ref}.${p.number} (${bare(p.net)})`); else if (best > 4) far.push(`${u.ref}.${p.number} (${bare(p.net)}): nearest capacitor ${who} is ${r2(best)} mm away`);
       }
     }
-    if (far.length) add("bypass.near", "warning", "A bypass capacitor belongs within a couple of millimetres of the supply pin it serves, closer than anything else (board.autoplace(near={\"C1\": \"U1\"}) or board.place).", far);
+    if (far.length) add("bypass.near", "warning", "A decoupling capacitor belongs within a couple of millimetres of the supply pin it serves, closer than anything else (board.autoplace(near={\"C1\": \"U1\"}) or board.place).", far);
     if (none.length) add("bypass.near", "error", "These IC supply pads have no capacitor on their net at all.", none);
   }
   // ---- power tracks and vias
@@ -586,7 +586,7 @@ export async function reviewBoard(doc: any, path: string): Promise<any> {
 const DATASHEET_CHECKS = [
   "Every supply pin's net is inside the recommended operating range, and no pin sees more than its absolute maximum (inputs driven from a higher rail included).",
   "The pin numbers and names of the symbol match the pinout of the package that is on the board.",
-  "The typical application circuit's required parts are all there with the stated values: bypass and bulk capacitors, regulator input and output capacitors and their ESR range, inductors, feedback and bias resistors.",
+  "The typical application circuit's required parts are all there with the stated values: decoupling and bulk capacitors, regulator input and output capacitors and their ESR range, inductors, feedback and bias resistors.",
   "Strap, mode, enable, reset and address pins are tied the way the wanted mode needs; none that must not float is left open.",
   "Each output's load is within what the pin or regulator can supply, and each input's level is within its high and low thresholds.",
   "Polarity and sense: active-low against active-high, open-drain against push-pull, a diode's or a MOSFET's direction, a TVS's working voltage and whether it is one-way.",
