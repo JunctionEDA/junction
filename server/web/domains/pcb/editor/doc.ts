@@ -1,4 +1,6 @@
 // editor — GENERATED SOURCE MODULE (split from the former static/app.js; static/dist/editor.js is the esbuild output of web/domains/pcb/editor/index.ts — edit these modules, not the bundle).
+import { subSheetDocs } from "./subsheets";
+import { sheetAtPath, sheetPath } from "../sheet-path";
 import { watchTutorial } from "./tutorial";
 import { GENERATOR_VERSION, SEXPR_SCHEMATIC_FILE_VERSION } from "../canvas/format-version";
 import { KICAD_LAYERS, SCH_LAYERS, setStatusBar, setToggle, state, store } from "./appstore";
@@ -9,7 +11,8 @@ import { loadProposals } from "./proposals";
 import { $ } from "./dom";
 import { pruneSelection, resetInteraction } from "./gestures";
 import { loadHistory } from "./history";
-import { dropHistoryView, historyActive } from "./versions";
+import { drawHistory, dropHistoryView, historyActive, pauseHistory, showPoint } from "./versions";
+import { historyPoint, type HistoryDocument, type HistoryPoint } from "./history-point";
 import { sheetOpened } from "./open-cleanup";
 import { navigate, showView } from "./home";
 import { connect, requestResync, setConn } from "./net";
@@ -62,10 +65,10 @@ export function syncItemsFromDoc() {
   // Remember what this sheet calls its children and what page number it gives them: a child .kicad_sch
   // carries neither (its ${SHEETPATH} name and its ${#} both live in the parent's (sheet …) node), and
   // KiCad reads them off the sheet path / SCH_SCREEN::GetPageNumber() rather than out of the child file.
-  const dir = state.doc ? state.doc.path.split("/").slice(0, -1).join("/") : "";
   for (const sh of E.sheets) {
     if (!sh.file) continue;
-    const path = dir ? `${dir}/${sh.file}` : sh.file;
+    const path = sheetPath(state.doc?.path || "", sh.file);
+    if (!path) continue;
     if (sh.name) sheetNames.set(path, sh.name);
     if (sh.page) sheetPages.set(path, sh.page);
   }
@@ -116,6 +119,7 @@ export const sheetHumanPaths = new Map<string, string>();
 export async function learnHierarchy() {
   const pid = state.project ? state.project.projectId : null;
   const tops = pid ? topLevelSchematics() : [];
+  const point = historyPoint();
   if (!tops.length || hierarchyLearned === pid) return;
   hierarchyLearned = pid;
   const multi = tops.length > 1;
@@ -123,13 +127,12 @@ export async function learnHierarchy() {
   if (multi) for (const t of tops) sheetHumanPaths.set(t.doc.path, "/" + t.name + "/");
   await Promise.all(tops.map(async (t) => {
     try {
-      const r = await fetch(`/api/docs/${t.doc.docId}/content`);
-      if (!r.ok) return;
-      const d = KiCadCanvas.parseDoc(await r.text(), "kicad_sch");
-      const dir = t.doc.path.split("/").slice(0, -1).join("/");
+      const d = await readSavedSchematic(t.doc.docId);
+      if (!d || point !== historyPoint() || !state.docs?.some(x => x.docId === t.doc.docId)) return;
       for (const m of KiCadCanvas.movableItems(d)) {
         if (m.kind !== "sheet" || !m.file) continue;
-        const path = dir ? `${dir}/${m.file}` : m.file;
+        const path = sheetPath(t.doc.path, m.file);
+        if (!path) continue;
         if (m.name && !sheetNames.has(path)) sheetNames.set(path, m.name);
         if (m.page && !sheetPages.has(path)) sheetPages.set(path, m.page);
         if (multi && !sheetHumanPaths.has(path)) sheetHumanPaths.set(path, "/" + t.name + "/" + (m.name || m.file.replace(/\.kicad_sch$/, "")) + "/");
@@ -179,6 +182,14 @@ async function editsSince(docId: string, seq: number): Promise<{ changes: WireCh
 
 /** A background schematic must include edits made since its last saved snapshot. */
 export async function readSavedSchematic(docId: string): Promise<KDoc | null> {
+  const point = historyPoint();
+  if (point) {
+    const file = await point.background(docId).catch(() => null);
+    if (!file || point !== historyPoint()) return null;
+    const doc = KiCadCanvas.parseDoc(file.file, "kicad_sch");
+    for (const op of file.ops) for (const change of op.changes) KiCadCanvas.applyChange(doc, change, 10000);
+    return doc;
+  }
   const r = await fetch(`/api/docs/${docId}/content?v=${Date.now()}`);
   if (!r.ok) return null;
   const doc = KiCadCanvas.parseDoc(await r.text(), "kicad_sch");
@@ -420,8 +431,10 @@ export function snapMm(mm: number[]): number[] {
 
 export function leaveEditor() {
   stopGithubWatch?.(); stopGithubWatch = null;
+  openGen++;
   closeHostedDoc();
   leaveDoc();
+  dropHistoryView();
   state.doc = null; state.docId = null;
   setConn("offline", "");
 }
@@ -482,13 +495,17 @@ function enterPcb(pcb: Pcb<DocEntry>, docId: string): boolean {
   if (how === "bound") {
     // nothing of a project file, custom rules or the hierarchy has been read for this PCB yet (the caches keyed
     // on pcbscope's scopeKey start afresh by themselves)
-    E.proSettings = null; E.druText = null; hierarchyLearned = null;
-    // what is remembered by a sheet's path (relative to the PCB's folder, so another PCB may have the same one)
-    sheetNames.clear(); sheetPages.clear(); sheetHumanPaths.clear();
+    resetPcbContext();
     applyProjectDocs(allDocs());
     window.dispatchEvent(new CustomEvent(PCB_BOUND_EVENT, { detail: { projectId: pid, key: pcb.key } }));
   }
   return true;
+}
+
+/** Settings, sheet names and paths belong to one PCB at one point in its history. */
+export function resetPcbContext(): void {
+  E.proSettings = null; E.druText = null; hierarchyLearned = null;
+  sheetNames.clear(); sheetPages.clear(); sheetHumanPaths.clear(); subSheetDocs.clear();
 }
 
 export async function openEditor(id: string) {
@@ -504,7 +521,7 @@ export async function openEditor(id: string) {
     if (!state.me) { location.href = "/signin?next=" + encodeURIComponent(location.pathname + location.search); return; }
     toast("Project not found or private", 3500); navigate("/", true); return;
   }
-  unbindPcb(); installPathScope();
+  unbindPcb(); installPathScope(projectPcbs);
   state.project = info; fontsForProject(info.projectId);
   state.role = info.role;
   document.title = `${info.name} — Junction`;
@@ -565,9 +582,16 @@ export async function openEditor(id: string) {
     if (doc) { rootSchematic(); await openDoc(doc); return; }
   }
   // A link to a placement tool needs an editor. A bare project link shows everything in the project.
-  if ((params.get("block") || params.get("parts")) && rootPcb && enterPcb(rootPcb, (rootPcb.schematic || rootPcb.boards[0] || rootPcb.pro!).docId)) {
-    const doc = firstDoc(state.docs!, state.project!.docs, null);
-    if (doc) { await openDoc(doc); return; }
+  if (params.get("block") || params.get("parts")) {
+    const boards = projectPcbs();
+    const placement = boards.length === 1 ? boards[0] : boards.find(p => !p.dir);
+    const target = placement?.schematic || placement?.boards[0];
+    if (placement && target) {
+      if (!enterPcb(placement, target.docId)) return;
+      rootSchematic();
+      const doc = firstDoc(state.docs!, state.project!.docs, null);
+      if (doc) { await openDoc(doc); return; }
+    }
   }
   await openDoc(homeDoc());
 }
@@ -637,7 +661,7 @@ function openPlainStart(): void {
 async function refreshFromGithub(result: GithubPullResult): Promise<void> {
   const pid = state.project!.projectId;
   const info = await api(`/api/projects/${pid}/info`) as ProjectInfo;
-  if (state.project?.projectId !== pid || state.view !== "editor") return;
+  if (state.project?.projectId !== pid || state.view !== "editor" || historyActive()) return;
   // through the PCB scope, as at open: the editor sees only the bound PCB's files (applyProjectDocs)
   state.project = { ...state.project!, ...info }; applyProjectDocs(info.docs); publishDocs();
   E.proSettings = null; E.druText = null; hierarchyLearned = null;
@@ -654,10 +678,12 @@ async function refreshFromGithub(result: GithubPullResult): Promise<void> {
 
 
 export function rootSchematic(): DocEntry | undefined {
+  const point = historyPoint();
+  const content = (id: string) => point ? point.background(id).then(d => d.file) : api(`/api/docs/${id}/content`);
   const pro = state.project!.docs.find((d) => d.docType === "kicad_pro");
   // a file read for one PCB lands only while that PCB is still bound (another may have been opened meanwhile)
-  const proHere = (): boolean => !!state.project && state.project.docs.some((d) => d.docId === pro!.docId);
-  if (pro && E.proSettings === null) { E.proSettings = ""; api(`/api/docs/${pro.docId}/content`).then((t) => { if (!proHere()) return; E.proSettings = typeof t === "string" ? t : JSON.stringify(t); if (CollabTools.pcb && CollabTools.pcb.setDesignSettings) { try { CollabTools.pcb.setDesignSettings(E.proSettings); } catch (e) { /* module without rules */ } }
+  const proHere = (): boolean => point === historyPoint() && !!state.project && state.project.docs.some((d) => d.docId === pro!.docId);
+  if (pro && E.proSettings === null) { E.proSettings = ""; content(pro.docId).then((t) => { if (!proHere()) return; E.proSettings = typeof t === "string" ? t : JSON.stringify(t); if (CollabTools.pcb && CollabTools.pcb.setDesignSettings) { try { CollabTools.pcb.setDesignSettings(E.proSettings); } catch (e) { /* module without rules */ } }
     // the title block's last resolver arrives with this file, so a sheet already on screen needs a repaint; the
     // file's top-level sheets may name another root, so the hierarchy is learned again
     hierarchyLearned = null; void learnHierarchy().then(() => { if (E.kdoc) { applySheetContext(E.kdoc); requestRender(); } });
@@ -665,8 +691,8 @@ export function rootSchematic(): DocEntry | undefined {
     if (E.kdoc) { applySheetContext(E.kdoc); requestRender(); } }).catch(() => { if (proHere()) E.proSettings = ""; }); }
   // the custom rules (.kicad_dru) the PCB tools resolve length / skew constraints from
   const dru = state.project!.docs.find((d) => d.docType === "design_rules");
-  const druHere = (): boolean => !!state.project && state.project.docs.some((d) => d.docId === dru!.docId);
-  if (dru && E.druText === null) { E.druText = ""; api(`/api/docs/${dru.docId}/content`).then((t) => { if (druHere()) E.druText = typeof t === "string" ? t : ""; }).catch(() => { if (druHere()) E.druText = ""; }); }
+  const druHere = (): boolean => point === historyPoint() && !!state.project && state.project.docs.some((d) => d.docId === dru!.docId);
+  if (dru && E.druText === null) { E.druText = ""; content(dru.docId).then((t) => { if (druHere()) E.druText = typeof t === "string" ? t : ""; }).catch(() => { if (druHere()) E.druText = ""; }); }
   return topLevelSchematics()[0]?.doc || rootSchematicOf(state.docs!, state.project!.docs);
 }
 
@@ -694,18 +720,10 @@ export function topLevelSheetsChanged(): void {
 export function multiTopLevel(): boolean { return topLevelSchematics().length > 1; }
 
 
-/** The project's schematic a sheet's Sheetfile names, seen from the folder of `parentPath` (else by file name). */
+/** Resolve the reference in the open PCB's document list. */
 export function findSheetDoc(file: string, parentPath: string): DocEntry | undefined {
-  file = file.replace(/\\/g, "/");
-  const base = file.split("/").pop(), dir = parentPath.split("/").slice(0, -1).join("/");
-  const rel = normPath(dir ? `${dir}/${file}` : file);
-  const docs = (state.docs || []).filter((d) => d.docType === "kicad_sch");
-  const exact = docs.find((d) => d.path === rel) || docs.find((d) => d.path === file);
-  if (exact || file.includes("/")) return exact;
-  const matches = docs.filter((d) => d.path.split("/").pop() === base);
-  return matches.length === 1 ? matches[0] : undefined;
+  return sheetAtPath(state.docs || [], parentPath, file);
 }
-function normPath(p: string): string { const out: string[] = []; for (const x of p.split("/")) { if (!x || x === ".") continue; if (x === "..") out.pop(); else out.push(x); } return out.join("/"); }
 
 let docsFetch: Promise<boolean> | null = null;
 /**
@@ -713,13 +731,13 @@ let docsFetch: Promise<boolean> | null = null;
  * server's "docs" notice, or a sheet that names a file this page has not heard of).  True when files were added.
  */
 export function refreshDocs(): Promise<boolean> {
-  if (!state.project) return Promise.resolve(false);
+  if (!state.project || historyActive()) return Promise.resolve(false);
   if (docsFetch) return docsFetch;
   const pid = state.project.projectId;
   docsFetch = (async () => {
     try {
       const info = await api(`/api/projects/${pid}/info`) as ProjectInfo | null;
-      if (!info || !Array.isArray(info.docs) || !state.project || state.project.projectId !== pid) return false;
+      if (!info || !Array.isArray(info.docs) || !state.project || state.project.projectId !== pid || historyActive()) return false;
       const known = new Set(allDocs().map((d) => d.docId)), now = new Set(info.docs.map((d) => d.docId));
       const added = info.docs.filter((d) => !known.has(d.docId));
       // a file deleted elsewhere (a sheet removed with the last sheet that used it): it leaves the lists too, but
@@ -747,14 +765,15 @@ function emptySchematic(): string {
  * like eeschema, which gives a sheet with a missing file a new empty screen, make the file and enter it.
  */
 async function createSheetFile(file: string, parentPath: string): Promise<DocEntry | undefined> {
-  if (!state.project) return undefined;
-  const dir = parentPath.split("/").slice(0, -1).join("/"), path = normPath(dir ? `${dir}/${file}` : file);
+  if (!state.project || historyActive() || E.viewOnly) return undefined;
+  const path = sheetPath(parentPath, file);
   if (!/\.kicad_sch$/i.test(path)) return undefined;
   const res = await api(`/api/projects/${state.project.projectId}/docs`, { method: "POST", body: JSON.stringify({ path, docType: "kicad_sch" }) }) as { docId?: string; path?: string; existing?: boolean } | null;
-  if (!res || !res.docId) return undefined;
+  if (!res?.docId || res.path !== path) return undefined;
   if (!res.existing) await api(`/api/docs/${res.docId}/snapshots?seq=0`, { method: "POST", headers: { "content-type": "text/plain" }, body: emptySchematic() });
   await refreshDocs();
-  return state.docs!.find((d) => d.docId === res.docId);
+  const entry = findSheetDoc(file, parentPath);
+  return entry?.docId === res.docId ? entry : undefined;
 }
 
 /**
@@ -763,12 +782,20 @@ async function createSheetFile(file: string, parentPath: string): Promise<DocEnt
  */
 export async function enterSheet(file: string, parentPath?: string): Promise<void> {
   const parent = parentPath !== undefined ? parentPath : state.doc ? state.doc.path : "";
+  // The user can switch to another PCB (or history point) during a refresh.
+  const gen = openGen, pcb = boundPcb(), point = historyPoint();
+  const here = () => gen === openGen && pcb === boundPcb() && point === historyPoint();
   let doc = findSheetDoc(file, parent);
-  if (!doc && await refreshDocs()) doc = findSheetDoc(file, parent);
-  if (!doc && !E.viewOnly) {
+  if (!doc && !historyActive()) {
+    await refreshDocs();
+    if (!here()) return;
+    doc = findSheetDoc(file, parent);
+  }
+  if (!doc && !E.viewOnly && !historyActive()) {
     try { doc = await createSheetFile(file, parent); }
     catch (e) { toast(`Could not create the sheet file '${file}': ${(e as Error).message || e}`, 5000); return; }
   }
+  if (!here()) return;
   if (doc) { await openDoc(doc); return; }
   toast(`The sheet file '${file}' is not in this project`, 4000);
 }
@@ -792,15 +819,26 @@ const stageSize = (): string => stage.clientWidth + "x" + stage.clientHeight;
 /** Back where this document was left (the same thing in the middle of the stage, at the same zoom), or shown whole. */
 function placeView(docId: string): void {
   const seen = viewMemo.get(docId);
-  if (seen) { E.zoom = seen.zoom; E.panX = seen.panX + (stage.clientWidth - seen.w) / 2; E.panY = seen.panY + (stage.clientHeight - seen.h) / 2; E.viewTouched = true; applyView(); requestRender(); }
-  else fitView();
+  if (!seen) { fitView(); return; }
+  const w = stage.clientWidth, h = stage.clientHeight;
+  if (!w || !h) return;
+  // As in fitView, the next resize must start at this size, not the previous
+  // document's. A schematic and its board can have different side panels.
+  E.lastStageW = w; E.lastStageH = h;
+  world.style.width = w + "px";
+  E.zoom = seen.w ? seen.zoom * seen.w / w : seen.zoom;
+  E.panX = seen.panX + (w - seen.w) / 2;
+  E.panY = seen.panY + (h - seen.h) / 2;
+  E.viewTouched = true;
+  applyView(); requestRender();
 }
 const viewMemo = new Map<string, { zoom: number; panX: number; panY: number; w: number; h: number }>();
 
 export function leaveDoc() {
+  subSheetDocs.clear();
   if (state.docId && E.kdoc && E.viewTouched) viewMemo.set(state.docId, { zoom: E.zoom, panX: E.panX, panY: E.panY, w: stage.clientWidth, h: stage.clientHeight });
   else if (state.docId && E.kdoc) viewMemo.delete(state.docId);
-  dropHistoryView();    // the timeline belongs to the document being left
+  pauseHistory();       // leave the file, keeping the project at the selected time
   resetInteraction();   // no drag, menu, hover or tool survives into the next document
   E.connectGen++;   // any connect() still waiting for its ticket must give up
   if (E.ws) { E.ws.onclose = null; E.ws.close(); E.ws = null; }
@@ -839,15 +877,41 @@ async function prefetchDoc(doc: DocEntry): Promise<Prefetched | null> {
   } catch (e) { console.warn(e); return null; }
 }
 
-export async function openDoc(doc: DocEntry) {
+export async function openDoc(doc: DocEntry, requestedPoint?: HistoryPoint) {
   const probe = probeForSwitch(doc.docType);
   const gen = ++openGen;
+  const before = historyPoint(), point = requestedPoint ?? before;
+  const navigating = docNav.lock;
+  let past: HistoryDocument | null = null;
+  if (point && doc.docType !== "@home") {
+    if (doc.docType !== "kicad_pcb" && doc.docType !== "kicad_sch") {
+      toast("Go back to current to open this tab.", 4000); return;
+    }
+    // A missing file, expired point or failed request leaves the previous tab intact.
+    // In particular, do not bind a different PCB or fetch its live preview first.
+    pauseHistory();
+    try {
+      const tools = doc.docType === "kicad_pcb" ? ensurePcbTools() : null;
+      [past] = await Promise.all([point.read(doc.docId), tools]);
+    } catch (e) {
+      if (gen === openGen && before === historyPoint()) toast(e instanceof Error ? e.message : String(e), 4500);
+      return;
+    }
+  }
   // Switching between the schematic and the board: the page on screen stays until the next one is fetched (and
   // the board tools loaded), then the chrome, the panes and the new picture change together, already at the view
   // it was left at (or fitted), instead of an empty canvas, a half-built toolbar and a picture that jumps.
-  const pre = state.docId && E.kdoc && !isHostedDoc(doc) && doc.docId !== state.docId ? await prefetchDoc(doc) : null;
-  if (gen !== openGen) return;   // another document was asked for meanwhile
+  const pre = !point && state.docId && E.kdoc && !isHostedDoc(doc) && doc.docId !== state.docId ? await prefetchDoc(doc) : null;
+  if (gen !== openGen || before !== historyPoint()) return;
   leaveDoc();
+  if (point && past) {
+    // Binding a PCB starts background reads of its project settings and sheets.
+    // Install the requested point before any of those readers can start.
+    showPoint(point, doc.docId, past.seq, past.head);
+    const pcb = pcbOfDoc(projectPcbs(), doc.docId);
+    if (pcb && !enterPcb(pcb, doc.docId)) return;
+    doc = state.docs!.find(d => d.docId === doc.docId) || doc;
+  }
   // A part studio, an assembly: the domain's own editor draws it in the "cad" view (dochost.ts).  The tabs, the
   // menu bar and the status bar stay; nothing of the schematic or board editor runs meanwhile.
   if (isHostedDoc(doc)) {
@@ -871,7 +935,7 @@ export async function openDoc(doc: DocEntry) {
   // DRAWING_TOOL::Reset( MODEL_RELOAD ) writes the constraint field from the angle snap mode; eeschema never writes it
   setStatusBar({ mode: "", constraint: isSch() ? "" : boardConstraintMsg() });
   // SCH_NAVIGATE_TOOL::pushToHistory: the forward entries go, a sheet already on top is not pushed again; only sheets are history
-  if (!docNav.lock && doc.docType === "kicad_sch") { docNav.list.length = docNav.idx + 1; if (docNav.list[docNav.list.length - 1] !== doc.docId) docNav.list.push(doc.docId); docNav.idx = docNav.list.length - 1; }
+  if (!navigating && doc.docType === "kicad_sch") { docNav.list.length = docNav.idx + 1; if (docNav.list[docNav.list.length - 1] !== doc.docId) docNav.list.push(doc.docId); docNav.idx = docNav.list.length - 1; }
   setupEditorChrome(); publishDocs();
   // the address names the document whenever the project has more than one thing to open
   const several = shellOn() || state.docs!.length > 1 || !!(boundPcb() && boundPcb()!.dir);
@@ -895,20 +959,23 @@ export async function openDoc(doc: DocEntry) {
   // the chrome (React, in the ui bundle) commits this editor's panes and toolbars in a microtask: let it, so the
   // view placed below fits the stage those leave and the first frame is already the final one
   await Promise.resolve();
-  if (state.docId !== docId) return;
+  if (gen !== openGen || state.docId !== docId || point !== historyPoint()) return;
   // a board or a footprint is drawn and edited by the board tools, which the page no longer runs up front
   const tools = isSch() ? null : ensurePcbTools().catch((e) => { console.warn(e); });
   if (tools && doc.docType === "kicad_pcb") noteBoardOpened(doc.docId, firstDoc(state.docs!, state.project!.docs, null) === doc ? state.project!.projectId : null);
   try {
     const own = privateText(doc);
     if (own !== null && tools) await tools;   // a board footprint's private copy: no document on the server
-    if (own !== null) ok = setDocFromText(own);
+    if (point && past) {
+      ok = drawHistory(point, docId, past);
+      if (ok) placeView(docId);
+    } else if (own !== null) ok = setDocFromText(own);
     else {
       // the document the page asked for as it arrived (boot.ts), when it is this one; otherwise ask now
       const early = pre ? null : takeBoot("content", state.project!.projectId);
       const had = pre || (early ? await early : null);
       if (tools) await tools;
-      if (state.docId !== docId) return;
+      if (gen !== openGen || state.docId !== docId || historyActive()) return;
       let got: { text: string; seq: number; head: number } | null = had && had.docId === docId ? had : null;
       if (!got) {
         const r = await fetch(`/api/docs/${docId}/content?v=${Date.now()}`);
@@ -920,7 +987,7 @@ export async function openDoc(doc: DocEntry) {
         // before the first picture, or the sheet would open as it once was (blank, for a project built here).
         const late = pre && got === pre ? pre.late : got.head > got.seq ? await editsSince(docId, got.seq) : null;
         if (tools) await tools;
-        if (state.docId !== docId) return;
+        if (gen !== openGen || state.docId !== docId || historyActive()) return;
         performance.mark("kc:doc-text");
         ok = setDocFromText(got.text, late ? late.changes : null);
         if (ok) placeView(docId);   // before the first frame of the new document is painted
@@ -940,6 +1007,12 @@ export async function openDoc(doc: DocEntry) {
     if (rootSch && rootSch.docId !== docId) {
       learnHierarchy().then(() => { if (state.docId === docId && E.kdoc) { applySheetContext(E.kdoc); requestRender(); } });
     }
+  }
+  if (gen !== openGen || state.docId !== docId || point !== historyPoint()) return;
+  if (!ok && point) {
+    base.replaceChildren();
+    setDocNotice("That version of the file cannot be read here.");
+    return;
   }
   if (!ok) {
     const itemsReq = isSch()
@@ -1048,7 +1121,7 @@ export function openDocId(id: string) {
   if (id === HOME_TAB) { void openDoc(homeDoc()); return; }
   if (id.startsWith("bom:")) { if (projectPcbs().some((p) => p.key === id.slice(4))) void openDoc(bomDoc(id.slice(4))); return; }
   const whole = allDocs().find((x) => x.docId === id);
-  if (whole && isHostedDoc(whole)) { void openDoc(whole); return; }
+  if (whole && (historyActive() || isHostedDoc(whole))) { void openDoc(whole); return; }
   // a sheet or a board: of the PCB the editor is on, or of another, which is entered first
   if (whole && (whole.docType === "kicad_sch" || whole.docType === "kicad_pcb")) {
     const pcb = pcbOfDoc(projectPcbs(), id);
@@ -1065,7 +1138,7 @@ export function openDocId(id: string) {
  * project's first document.
  */
 export function setProjectDocs(docs: DocEntry[], open?: string) {
-  if (!state.project) return;
+  if (!state.project || historyActive()) return;
   applyProjectDocs(docs);
   const id = state.docId;
   // the open document as the editor has it now: a sheet or board by its place in its PCB, anything else by its place in the project
@@ -1092,6 +1165,7 @@ export function navigateDocs(dir: number) {
 export function switchEditor() {
   const sheetFile = selectedSchematicFile();
   const target = isSch() ? state.docs!.find((d) => d.docType === "kicad_pcb")
-    : (sheetFile && findSheetDoc(sheetFile, state.doc?.path || "")) || rootSchematic();
+    : sheetFile ? findSheetDoc(sheetFile, state.doc?.path || "") : rootSchematic();
+  if (!target && sheetFile && !isSch()) { toast(`The sheet file '${sheetFile}' is not in this PCB`); return; }
   if (target) openDoc(target); else toast(isSch() ? "This project has no board yet" : "This project has no schematic yet");
 }

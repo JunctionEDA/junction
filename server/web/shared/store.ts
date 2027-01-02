@@ -105,13 +105,15 @@ export interface BranchInfo {
 export interface HistoryAt { docId: string; seq: number }
 /** The earlier state on screen while the timeline is open. */
 export interface HistoryView {
+  /** The original project point. The displayed file can have an entirely different sequence. */
+  anchor: HistoryAt;
   docId: string; seq: number; head: number; floor: number; loading: boolean; playing: boolean; error: string | null;
   /** when that edit was made (ms) and by whom, once the document's edit index has loaded */
   at: number | null; who: string | null;
   /** the kept version that sits exactly here, if any */
   versionId: string | null;
   /** kept versions of this document, for the ticks on the scrubber */
-  marks: { seq: number; name: string; named: boolean }[];
+  marks: { versionId: string; seq: number; name: string; named: boolean }[];
 }
 export type VersionDialog =
   | { kind: "save"; at?: HistoryAt }

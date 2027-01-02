@@ -62,7 +62,7 @@ async function download(projectId, name) {
 // ---------------------------------------------------------------- the list and the pictures
 const list = await api(null, '/api/templates');
 const templates = list.body?.templates || [];
-check('the list is open to everyone and has the four templates', list.status === 200 && templates.length === 4, templates.map((t) => t.id).join(', '));
+check('the list is open to everyone and has the five templates', list.status === 200 && templates.length === 5, templates.map((t) => t.id).join(', '));
 check('the 555 blinker is first and is the guided one', templates[0]?.id === 'blinker' && templates[0].guided === true && templates.slice(1).every((t) => t.guided === false));
 for (const t of templates) {
   check(`${t.id}: says what it is`, !!(t.title && t.summary && t.detail && t.level && t.parts > 0 && t.nets > 0 && t.size?.length === 2));
@@ -77,9 +77,9 @@ for (const t of templates) {
   const r = await api(token, '/api/projects/from-template', { method: 'POST', json: { template: t.id, name } });
   const stem = name.replace(/ /g, '_');
   const paths = (r.body?.docs || []).map((d) => d.path).sort();
-  check(`${t.id}: a project is made with the three files under its own name`, r.status === 200 && r.body.name === name && JSON.stringify(paths) === JSON.stringify([`${stem}.kicad_pcb`, `${stem}.kicad_pro`, `${stem}.kicad_sch`]), paths.join(', '));
+  check(`${t.id}: the three files share the new PCB folder`, r.status === 200 && r.body.name === name && JSON.stringify(paths) === JSON.stringify([`${stem}/${stem}.kicad_pcb`, `${stem}/${stem}.kicad_pro`, `${stem}/${stem}.kicad_sch`]), paths.join(', '));
   if (r.status !== 200) continue;
-  const dir = await download(r.body.projectId, t.id);
+  const dir = path.join(await download(r.body.projectId, t.id), stem);
   const read = (ext) => fs.readFileSync(path.join(dir, `${stem}.${ext}`), 'utf8');
   check(`${t.id}: the files name the new project inside`, JSON.parse(read('kicad_pro')).meta.filename === `${stem}.kicad_pro` && read('kicad_sch').includes(`(project "${stem}"`) && !read('kicad_sch').includes(`(project "${t.stem}"`) && read('kicad_pcb').includes(`(sheetfile "${stem}.kicad_sch")`));
   if (KICAD) { const v = kicadCheck(dir, stem); check(`${t.id}: KiCad's ERC and DRC report nothing on the renamed project`, v.erc === 0 && v.drc === 0 && v.unconnected === 0 && v.parity === 0, JSON.stringify(v)); }
@@ -103,7 +103,7 @@ check('guided on a template without a guided board gives the whole board', await
   return r.status === 200 && segs(await pcbOf(r)) > 50;
 })());
 if (KICAD) {
-  const dir = await download(guided.body.projectId, 'guided'); const v = kicadCheck(dir, 'First_board');
+  const dir = path.join(await download(guided.body.projectId, 'guided'), 'First_board'); const v = kicadCheck(dir, 'First_board');
   // the via the missing back-layer jumper started from is left hanging until the jumper is routed
   check('KiCad finds the four open connections on the guided board, and nothing else', v.erc === 0 && v.parity === 0 && v.unconnected === 4 && v.kinds === '[via_dangling] [unconnected_items]', JSON.stringify(v));
 }

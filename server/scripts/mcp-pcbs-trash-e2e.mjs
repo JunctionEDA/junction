@@ -102,6 +102,10 @@ const P = made.data.project_id;
   check('dry_run says what would be made and makes nothing', !dry.isError && dry.data.would_create.length === 3 && dry.data.created === false && !live(await docsOf(P)).some((d) => d.path.startsWith('Dry one/')), dry.text);
   const bad = await call(adaJwt, 'create_pcb', { project: P, name: '   ' });
   check('an empty name is refused', bad.isError, bad.text);
+  for (const name of ['Main.collab', 'Main-backups', 'Main..v2', '..']) {
+    const invalid = await call(adaJwt, 'create_pcb', { project: P, name, dry_run: true });
+    check(`a PCB folder that cannot hold new sheets is refused (${name})`, invalid.isError, invalid.text);
+  }
   // a folder that is another KiCad project
   await fetch(`${BASE}/api/projects/${P}/pcbs`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${adaJwt}` }, body: JSON.stringify({ name: 'Other', stem: 'legacy' }) });
   const other = await call(adaJwt, 'create_pcb', { project: P, name: 'Other' });
@@ -163,6 +167,30 @@ const P = made.data.project_id;
   check('restoring over a document that now stands there is refused', restoreClash.isError && /rename or remove/.test(restoreClash.text), restoreClash.text);
 }
 
+{
+  // A child with the same Sheetfile on two PCBs must be two documents.
+  const folders = ['Board 01', 'boards/rev-a/Inner'];
+  for (const folder of folders) {
+    const added = await call(adaJwt, 'apply_changes', { project: P, document: `${folder}/schematic`, edits: [{ op: 'add_sheet', name: 'Power' }] });
+    check(`a Power sheet can be created on ${folder}`, !added.isError && added.data.applied, added.text);
+  }
+  const rows = live(await docsOf(P));
+  const [first, second] = folders.map(folder => rows.find(d => d.path === `${folder}/power.kicad_sch`));
+  check('equal sheet names stay in separate PCB folders', first && second && first.id !== second.id && !rows.some(d => d.path === 'power.kicad_sch'), rows.map(d => d.path));
+  if (first && second) {
+    const prune = async (doc, path) => (await fetch(`${BASE}/api/docs/${doc.id}/remove-unused-sheet?path=${encodeURIComponent(path)}`, {
+      method: 'POST', headers: { authorization: `Bearer ${adaJwt}` },
+    })).json();
+    const moved = await prune(second, first.path);
+    check('a stale prune request for the wrong folder keeps the sheet', moved.ok === false && /moved/.test(moved.reason), moved.reason);
+    const root = rows.find(d => d.path === 'boards/rev-a/Inner/Inner.kicad_sch');
+    const top = await prune(root, root.path);
+    check('the nested PCB root cannot be pruned', top.ok === false && /top-level/.test(top.reason), top.reason);
+    const referenced = await prune(second, second.path);
+    check('the nested sheet is protected by its own parent', referenced.ok === false && referenced.reason.includes(root.path), referenced.reason);
+  }
+}
+
 // ------------------------------------------------------------------ cad_remove_documents / cad_trash
 
 const made2 = await call(adaJwt, 'create_project', { name: 'mcp-trial-cad', private: true });
@@ -189,8 +217,8 @@ check('the STEP model is a document of the project', !!model, JSON.stringify(liv
   check('a path in another letter case is refused with the exact one', near.isError && /Lid\.jpart/.test(near.text), near.text);
   const nope = await call(adaJwt, 'cad_remove_documents', { project: Q, paths: ['Nothing.jpart'] });
   check('a path that is not there is refused', nope.isError && /no document/.test(nope.text), nope.text);
-  const wrongKind = await call(adaJwt, 'cad_remove_documents', { project: Q, paths: ['mcp-trial-cad.kicad_pcb'] });
-  check('a board is not removed by this tool', wrongKind.isError, wrongKind.text);
+  const wrongKind = await call(adaJwt, 'cad_remove_documents', { project: Q, paths: ['mcp-trial-cad/mcp-trial-cad.kicad_pcb'] });
+  check('a board is not removed by this tool', wrongKind.isError && /is a kicad_pcb/.test(wrongKind.text), wrongKind.text);
 
   const dry = await call(adaJwt, 'cad_remove_documents', { project: Q, paths: ['Lid.jpart', model.path], dry_run: true });
   const deps = dry.data && dry.data.dependents || [];

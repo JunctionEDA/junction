@@ -97,7 +97,7 @@ export interface Prefs {
    * options that mean something in a browser: input.hotkey_feedback, appearance.grid_striping,
    * appearance.use_custom_cursors (on), appearance.show_scrollbars (off) and appearance.use_icons_in_menus
    */
-  common: { hcDimming: number; immediateActions: boolean; useCustomCursors: boolean; showScrollbars: boolean; hotkeyFeedback?: boolean; gridStriping?: boolean; menuIcons?: boolean;
+  common: { downloadDatasheets: boolean; hcDimming: number; immediateActions: boolean; useCustomCursors: boolean; showScrollbars: boolean; hotkeyFeedback?: boolean; gridStriping?: boolean; menuIcons?: boolean;
     /** COMMON_SETTINGS m_Input.warp_mouse_on_move ("Warp mouse to anchor of moved object", GetMoveWarpsCursor) */ warpMouseOnMove?: boolean;
     /** m_Appearance.icon_theme (ICON_THEME: light / dark / automatic, which follows the window theme) */ iconTheme?: "light" | "dark" | "auto";
     /** m_Appearance.toolbar_icon_size: 16 (Small), 24 (Normal) or 32 (Large) */ toolbarIconSize?: 16 | 24 | 32 };
@@ -160,7 +160,7 @@ export const DEFAULT_PREFS: Prefs = {
   pcbDisplay: { showPadNumbers: true, showNetNames: true, showPageLimits: true, netNamesMode: 3, trackClearance: 2, padClearance: true,
     viaColorForTHPads: false, forceShowFieldsWhenFPSelected: true, live3DRefresh: false,
     crossProbing: { onSelection: true, centerOnItems: true, zoomToFit: true, autoHighlight: true, flashSelection: false } },
-  common: { hcDimming: 0.8, immediateActions: true, useCustomCursors: true, showScrollbars: false, hotkeyFeedback: true, gridStriping: false, menuIcons: !IS_MAC, warpMouseOnMove: true, iconTheme: "auto", toolbarIconSize: 24 },
+  common: { downloadDatasheets: true, hcDimming: 0.8, immediateActions: true, useCustomCursors: true, showScrollbars: false, hotkeyFeedback: true, gridStriping: false, menuIcons: !IS_MAC, warpMouseOnMove: true, iconTheme: "auto", toolbarIconSize: 24 },
   envVars: [],
   symDisplay: { showHiddenPins: true, showHiddenFields: true, showETypes: true, showAltIcons: true },
   symEditing: { lineWidth: 0, textSize: 50 * 0.0254, pinLength: 100 * 0.0254, pinNumSize: 50 * 0.0254, pinNameSize: 50 * 0.0254, pinPitch: 100 * 0.0254, labelDelta: 1, dragPinsWithEdges: true, autoSplitUnits: true, autoSplitPins: 64 },

@@ -3,12 +3,13 @@
 // "Edit" (the grouped, filterable grid; a cell edit applies to every symbol of its row) and "Export" (the BOM:
 // delimiters, format presets, preview, Export downloads the file).  The field list on the left sets each column's
 // BOM name, whether it is included and whether rows group by it; view presets are KiCad's built-ins plus the project's.
+import { sheetAtPath } from "../sheet-path";
 import { bitmapButton } from "../../../shared/components/kicon-dom";
 import { E, appState, toast, toolCtx, cloneNode } from "./editor";
 import { KD, checkbox, download, h, popupMenu, promptFields, promptText, select, textInput, unsavedChangesBox, type GridApi, type GridColumn } from "./dom";
 import { messageBox } from "./sch-items";
 import { clearVariantSymbol, setVariantSymbol } from "./change-symbols";
-import { datasheetButton, docFiles, footprintButton } from "./browse-cells";
+import { datasheetButton, docFiles, footprintButton, openDatasheet } from "./browse-cells";
 import { commonChooserFilters, type FpChooserFilters } from "../library/fpchoice";
 import { fieldNamesAreDuplicates } from "./sch-items-logic";
 import { resolvedFieldTemplates } from "./field-templates";
@@ -66,9 +67,11 @@ function sheetAndDown(docs: Map<string, KDoc>, docId: string): Set<string> {
   const all = projectDocs().filter((d) => d.docType === "kicad_sch"), out = new Set<string>([docId]), queue = [docId];
   while (queue.length) {
     const id = queue.pop()!, d = docs.get(id), entry = all.find((x) => x.docId === id); if (!d || !entry) continue;
-    const dir = entry.path.split("/").slice(0, -1).join("/");
-    for (const it of d.items.values()) { if (it.kind !== "sheet" || !it.file) continue; const path = dir ? `${dir}/${it.file}` : it.file;
-      const sub = all.find((x) => x.path === path) || all.find((x) => x.path.split("/").pop() === it.file!.split("/").pop()); if (sub && !out.has(sub.docId)) { out.add(sub.docId); queue.push(sub.docId); } }
+    for (const it of d.items.values()) {
+      if (it.kind !== "sheet" || !it.file) continue;
+      const sub = sheetAtPath(all, entry.path, it.file);
+      if (sub && !out.has(sub.docId)) { out.add(sub.docId); queue.push(sub.docId); }
+    }
   }
   return out;
 }
@@ -124,10 +127,10 @@ export function openFieldsTable(exportTab = false): void {
     // Selection: the selected symbols, and every symbol of the sheets a selected sheet reaches (getSheetSymbolReferences)
     const selSheets = new Set<string>();
     if (scope === "Selection") {
-      const hd = docs.get(here), all = projectDocs().filter((x) => x.docType === "kicad_sch"), entry = all.find((x) => x.docId === here), dir = entry ? entry.path.split("/").slice(0, -1).join("/") : "";
-      if (hd) for (const it of hd.items.values()) {
+      const hd = docs.get(here), all = projectDocs().filter((x) => x.docType === "kicad_sch"), entry = all.find((x) => x.docId === here);
+      if (hd && entry) for (const it of hd.items.values()) {
         if (it.kind !== "sheet" || !it.file || !selection.has(it.id)) continue;
-        const path = dir ? `${dir}/${it.file}` : it.file, subDoc = all.find((x) => x.path === path) || all.find((x) => x.path.split("/").pop() === it.file!.split("/").pop());
+        const subDoc = sheetAtPath(all, entry.path, it.file);
         if (subDoc) for (const id of sheetAndDown(docs, subDoc.docId)) selSheets.add(id);
       }
     }
@@ -234,7 +237,7 @@ export function openFieldsTable(exportTab = false): void {
         if (c.key === "Footprint") items.push({ label: "Select Footprint...", title: "Browse for footprint", disabled: !editable, run: () => footprintButton(() => rowFilters(r)).run(str(r[c.key]), setCell) }, { sep: true });
         else if (c.key === "Datasheet") {
           const url = str(r[c.key]).trim();
-          items.push({ label: "Show Datasheet", title: "Show datasheet in browser", disabled: !url || url === "~", run: () => { if (/^https?:/i.test(url)) window.open(url, "_blank", "noopener"); else toast("Datasheet: " + url); } }, { sep: true });
+          items.push({ label: "Show Datasheet", title: "Show datasheet in browser", disabled: !url || url === "~", run: () => { if (/^https?:/i.test(url)) openDatasheet(url); else toast("Datasheet: " + url); } }, { sep: true });
         }
         // showFieldsTablePopupMenu under a design variant: a row of one symbol offers Set Variant Symbol... and, when
         // its variant record holds a symbol override, Clear Variant Symbol (SyncSelection, then the actions)

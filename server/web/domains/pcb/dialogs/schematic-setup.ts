@@ -139,7 +139,7 @@ async function applyEmbeddedFiles(edit: EmbeddedFilesEdit): Promise<void> {
     for (const [file, d] of screens) {
       const names: string[] = [];
       for (const [name, lib] of d.lib) { const ef = KiCadCanvas.kid(lib, "embedded_files") as SNode | null; if (ef && edit.remove.some((n) => embeddedFileNode(ef, n))) names.push(name); }
-      const entry = docs.find((x) => x.path === file || x.path.endsWith("/" + file));
+      const entry = docs.find(x => x.docType === "kicad_sch" && x.path === file);
       if (names.length && entry) users.push({ docId: entry.docId, doc: d, names });
     }
     const del = users.length ? await new Promise<boolean>((resolve) => { buttonBox("Confirmation", "Deleted embedded files are also referenced in some symbols.\nDelete from symbols as well?", [{ label: "No", fn: () => resolve(false) }, { label: "Yes", fn: () => resolve(true) }], 0); }) : false;

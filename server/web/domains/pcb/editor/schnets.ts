@@ -62,14 +62,14 @@ async function readSheet(d: ProjectDocInfo): Promise<SheetFile | null> {
 }
 /** Read the sheets that are not on screen (again when older than STALE_MS); resolves when they are in. */
 export function loadSheets(force = false): Promise<void> {
-  if (sheetsProject !== projectKey()) { sheets.clear(); sheetsProject = projectKey(); }
+  if (sheetsProject !== projectKey()) { sheets.clear(); loading = null; sheetsProject = projectKey(); }
   const now = Date.now(), cur = state.docId as string | null;
   const want = schDocs().filter((d) => d.docId !== cur && (force || !sheets.has(d.docId) || now - (sheets.get(d.docId) as Cached).at > STALE_MS));
   if (!want.length) return Promise.resolve();
   if (loading) return force ? loading.then(() => loadSheets(true)) : loading;
   const pid = projectKey();
   loading = Promise.all(want.map(async (d) => { const f = await readSheet(d); if (f && pid === projectKey()) sheets.set(d.docId, { file: f, at: Date.now() }); }))
-    .then(() => { loading = null; loadedVer++; computed = null; syncInstancePath(); refreshNetTexts(); changed(); }, () => { loading = null; });
+    .then(() => { if (pid !== projectKey()) return; loading = null; loadedVer++; computed = null; syncInstancePath(); refreshNetTexts(); changed(); }, () => { if (pid === projectKey()) loading = null; });
   return loading;
 }
 
@@ -204,10 +204,10 @@ export function highlightPick(ctx: ToolCtx, pick: Pick | null): void {
 function docChanged(ctx: ToolCtx, sameDoc: boolean): void {
   docGen++;
   const cur = state.docId as string | null;
-  if (!sameDoc) {
+  if (!sameDoc || sheetsProject !== projectKey()) {
     // the sheet just left: what was on screen is newer than the server's copy for a moment
     const left = lastLive && lastLive.docId !== cur ? schDocs().find((d) => d.docId === lastLive!.docId) : null;
-    if (left && lastLive) sheets.set(left.docId, { file: { doc: lastLive.doc, uuid: String((lastLive.doc as KDoc & { uuid?: string }).uuid || ""), file: left.path }, at: Date.now() });
+    if (left && lastLive && sheetsProject === projectKey()) sheets.set(left.docId, { file: { doc: lastLive.doc, uuid: String((lastLive.doc as KDoc & { uuid?: string }).uuid || ""), file: left.path }, at: Date.now() });
     void loadSheets().then(() => { syncInstancePath(); if (HL.name || HL.chain) applyHighlight(); else changed(); });
   }
   if (cur && E.kdoc) lastLive = { docId: cur, doc: E.kdoc as KDoc };

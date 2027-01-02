@@ -17,7 +17,8 @@
 // page load (`bindPcb` answers "bound" and the caller drops what it holds of the project file and custom rules).
 // Only a PCB that was renamed or moved under the page (`stale`) still loads the page again, since the editor
 // remembers sheets by path.
-import { fullPath, pcbsOf, relativePath, scopedDocs, type Pcb } from "../../../platform/doctabs/pcbs";
+import { fullPath, pcbsOf, relativePath, scopedDocs, sheetWritePath, type Pcb } from "../../../platform/doctabs/pcbs";
+import { historyPoint } from "./history-point";
 import type { DocEntry } from "../../../shared/store";
 import "../../../platform/documents/rawfetch";   // declares window.__junctionRawFetch
 
@@ -42,7 +43,9 @@ export const PCB_BOUND_EVENT = "kc-pcb-bound";
  */
 export function scopeKey(projectId: string | null | undefined): string {
   if (!projectId) return "";
-  return bound && bound.projectId === projectId ? projectId + "#" + bound.key : projectId;
+  const pcb = bound && bound.projectId === projectId ? projectId + "#" + bound.key : projectId;
+  const point = historyPoint();
+  return point ? pcb + "@" + point.key : pcb;
 }
 
 /** The PCB of a project this page worked on before (the key of the last one bound), if any. */
@@ -83,13 +86,13 @@ export function outgoingPath(dir: string, path: string): string | null { return 
 export function incomingPath(dir: string, path: string): string { return relativePath(dir, path); }
 
 /** Wrap fetch once (see the top of this file). */
-export function installPathScope(): void {
+export function installPathScope(projectPcbs: () => Pcb[]): void {
   if (typeof window === "undefined" || window.__junctionRawFetch) return;
   const raw: RawFetch = window.fetch.bind(window);
   window.__junctionRawFetch = raw;
   window.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const b = bound;
-    if (!b || !b.dir || !init || typeof init.body !== "string") return raw(input, init);
+    if (!b || !init || typeof init.body !== "string") return raw(input, init);
     const method = (init.method || "GET").toUpperCase();
     if (method !== "POST" && method !== "PATCH") return raw(input, init);
     let pathname = "";
@@ -100,14 +103,22 @@ export function installPathScope(): void {
     let body: { path?: unknown };
     try { body = JSON.parse(init.body); } catch (e) { return raw(input, init); }
     if (!body || typeof body.path !== "string") return raw(input, init);
-    const full = outgoingPath(b.dir, body.path);
-    if (full === null) return new Response("that path is outside the project", { status: 400, headers: { "content-type": "text/plain" } });
+    const sheet = /\.kicad_sch$/i.test(body.path);
+    if (!sheet && !b.dir) return raw(input, init);
+    if (sheet && historyPoint()) return new Response("Project history is read-only", { status: 403 });
+    const pcbs = sheet ? projectPcbs() : [];
+    if (sheet && (stale.has(b.projectId) || !pcbs.some(p => p.key === b.key && p.dir === b.dir)))
+      return new Response("The PCB has changed. Reopen it before editing sheets.", { status: 409 });
+    const full = sheet ? sheetWritePath(b.dir, body.path, pcbs) : outgoingPath(b.dir, body.path);
+    if (full === null) return new Response(sheet ? "That sheet is outside the current PCB" : "that path is outside the project", { status: 400, headers: { "content-type": "text/plain" } });
     const r = await raw(input, { ...init, body: JSON.stringify({ ...body, path: full }) });
     if (!r.ok || !(r.headers.get("content-type") || "").includes("json")) return r;
     let answer: unknown;
     try { answer = await r.clone().json(); } catch (e) { return r; }
     if (!answer || typeof answer !== "object" || typeof (answer as { path?: unknown }).path !== "string") return r;
-    const seen = { ...(answer as Record<string, unknown>), path: incomingPath(b.dir, (answer as { path: string }).path) };
+    const returned = (answer as { path: string }).path;
+    if (sheet && returned !== full) return new Response("The server returned a different sheet path", { status: 409 });
+    const seen = { ...(answer as Record<string, unknown>), path: incomingPath(b.dir, returned) };
     return new Response(JSON.stringify(seen), { status: r.status, statusText: r.statusText, headers: { "content-type": "application/json" } });
   }) as RawFetch;
 }

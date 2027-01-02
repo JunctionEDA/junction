@@ -17,7 +17,8 @@
 import { shortChecks, shortSim } from "./short";
 import { foldOps } from "./compact";
 import { repairDemoGround } from "./repair-demo-ground";
-import { fullPath, pcbOfDoc, pcbsOf, relativePath, scopedDocs, type Pcb } from "../../../platform/doctabs/pcbs";
+import { sheetPath } from "../sheet-path";
+import { fullPath, pcbOfDoc, pcbsOf, relativePath, scopedDocs, sheetWritePath, type Pcb } from "../../../platform/doctabs/pcbs";
 import "./env";
 import "../canvas/index";
 import "../canvas/newstroke-ext";   // the whole Newstroke table (a browser page fetches the rest as static/dist/newstroke-ext.js)
@@ -142,20 +143,23 @@ W.fetch = (input: any, init?: any) => {
  * (editor/pcbscope.ts), the two requests that carry such a path get the folder put in front on the way out and
  * taken off the answer.
  */
-let scope: { projectId: string; dir: string } | null = null;
+let scope: { projectId: string; dir: string; pcbs: Pcb[] } | null = null;
 async function scopedFetch(url: string, path: string, init: any): Promise<any> {
   const sc = scope, method = String((init && init.method) || "GET").toUpperCase();
   const at = path.split("?")[0].replace(/\/$/, "");
-  const names = !!sc && !!sc.dir && typeof init.body === "string" && ((method === "POST" && at === `/api/projects/${sc.projectId}/docs`) || (method === "PATCH" && /^\/api\/docs\/[0-9a-f-]{36}$/i.test(at)));
+  const names = !!sc && typeof init.body === "string" && ((method === "POST" && at === `/api/projects/${sc.projectId}/docs`) || (method === "PATCH" && /^\/api\/docs\/[0-9a-f-]{36}$/i.test(at)));
   if (!names) return realFetch(url, init);
   let body: any; try { body = JSON.parse(init.body); } catch { return realFetch(url, init); }
   if (!body || typeof body.path !== "string") return realFetch(url, init);
-  const full = fullPath(sc!.dir, body.path);
+  const sheet = /\.kicad_sch$/i.test(body.path);
+  if (!sheet && !sc!.dir) return realFetch(url, init);
+  const full = sheet ? sheetWritePath(sc!.dir, body.path, sc!.pcbs) : fullPath(sc!.dir, body.path);
   if (full === null) return new W.Response("that path is outside the project", { status: 400 });
   const r = await realFetch(url, Object.assign({}, init, { body: JSON.stringify(Object.assign({}, body, { path: full })) }));
   if (!r.ok) return r;
   let answer: any; try { answer = await r.clone().json(); } catch { return r; }
   if (!answer || typeof answer.path !== "string") return r;
+  if (sheet && answer.path !== full) return new W.Response("The server returned a different sheet path", { status: 409 });
   return new W.Response(JSON.stringify(Object.assign({}, answer, { path: relativePath(sc!.dir, answer.path) })), { status: r.status, headers: { "content-type": "application/json" } });
 }
 
@@ -237,7 +241,7 @@ function rootSchematic(p: Project): DocEntry | null {
   const sch = p.docs.filter((d) => d.docType === "kicad_sch"); if (!sch.length) return null;
   const pro = p.docs.find((d) => d.docType === "kicad_pro");
   const want = pro ? pro.path.replace(/\.kicad_pro$/, ".kicad_sch") : "";
-  return sch.find((d) => d.path === want) || sch.slice().sort((a, b) => depth(a.path) - depth(b.path) || a.path.localeCompare(b.path))[0];
+  return sch.find((d) => d.path === want) || sch.slice().sort((a, b) => depth(a.path) - depth(b.path) || a.path.length - b.path.length)[0];
 }
 
 function findDocument(p: Project, name: unknown): DocEntry {
@@ -447,7 +451,7 @@ async function applyChanges(req: Request, live = false, stage?: (sess: DocSessio
       const have = p.docs.find((d) => d.path === path); if (have) return { docId: have.docId, path: have.path, created: false };
       if (args.dry_run || args.propose === true) return { docId: "", path, created: true };
       needWrite(req, p); if (ed.viewOnly) throw new ToolError(`You have view-only access to ${p.name}.`);
-      const res = await post(`/api/projects/${p.projectId}/docs`, { path, docType: "kicad_sch" }); if (!res || !res.docId) throw new ToolError(`${path} could not be made.`);
+      const res = await post(`/api/projects/${p.projectId}/docs`, { path, docType: "kicad_sch" }); if (!res?.docId || res.path !== path) throw new ToolError(`${path} could not be made.`);
       if (!res.existing) { const r = await W.fetch(`/api/docs/${res.docId}/snapshots?seq=0`, { method: "POST", headers: { "content-type": "text/plain" }, body: seed }); if (!r.ok) throw new ToolError(`${path} could not be written (${r.status}).`); }
       const entry = { docId: res.docId, path: res.path || path, docType: "kicad_sch" } as DocEntry;
       if (!p.docs.some((d) => d.docId === entry.docId)) p.docs.push(entry);
@@ -639,9 +643,7 @@ async function schematicSpice(req: Request, p: Project, withCommands: boolean, n
     let tops: { sheet: { doc: any; uuid: string; file: string }; name: string; uuid: string }[] = [];
     if (!req.args.document) { try { const pt = await projectFile(p); tops = topLevelSheetsOf(pt ? JSON.parse(pt) : null, p.docs, p.docs).map((t) => ({ sheet: files.get(t.doc.path)!, name: t.name, uuid: t.uuid })).filter((t) => !!t.sheet); } catch { tops = []; } }
     const resolve = (file: string, parent: { file: string }) => {
-      const parts = [...parent.file.split("/").slice(0, -1), ...file.split("/")].filter((x) => x && x !== "."); const out: string[] = [];
-      for (const x of parts) { if (x === "..") out.pop(); else out.push(x); }
-      return files.get(out.join("/")) || files.get(file) || null;
+      return files.get(sheetPath(parent.file, file)) || null;
     };
     const isPower = (d: any, it: any) => hp.isPowerSymbol(d, String((k.kid(it.node, "lib_id") || [])[1]));
     const nl = k.pcbNetlist.buildNetlist(tops.length > 1 ? tops : rootFile, resolve, { symbolPins: hp.symbolPins, isPower }, root.path.split("/").pop()!.replace(/\.kicad_sch$/, ""), k.pcbNetlist.netlistOptions(ed.proSettings || null));
@@ -1891,7 +1893,10 @@ async function storeExport(p: Project, name: string, data: string | Uint8Array, 
 async function engineProjectFiles(p: Project): Promise<{ root: string | null; files: Record<string, string> }> {
   const r = await W.fetch(`/api/projects/${p.projectId}/engine-files`);
   if (!r.ok) throw new ToolError(`The project's files could not be read (${r.status}).`);
-  const body: any = await r.json(); return { root: body.root || null, files: body.files || {} };
+  const body: any = await r.json(), files = body.files || {};
+  const sheet = rootSchematic(p);
+  const root = sheet ? fullPath(scope?.dir || "", sheet.path) : null;
+  return { root: root && root in files ? root : null, files };
 }
 /** Library footprints by LIB_ID from the library service, as files "<nick>.pretty/<name>.kicad_mod" (the schematic jobs' pin maps). */
 async function libraryFootprints(ids: string[]): Promise<Record<string, string>> {
@@ -3970,7 +3975,9 @@ export function scopeToPcb(req: Request): { pcb: string; note: string } | null {
   if (!pcb && said) {
     const whole = p.docs.find((d) => d.docId === said || d.path.toLowerCase() === lower);
     if (whole) { pcb = pcbOfDoc(pcbs, whole.docId); if (pcb) within = relativePath(pcb.dir, whole.path); }
-    if (!pcb) {
+    // A folder called "Board" must not swallow document: "board". Use pcb: "Board"
+    // or "Board/board" to choose that PCB explicitly.
+    if (!pcb && !/^(board|pcb|the board|schematic|sch|root|the schematic)$/.test(lower)) {
       // "<PCB folder or name>/<what>", the longest that fits
       const fits = (x: Pcb<DocEntry>): string | null => [x.dir, x.name].filter(Boolean).map((n) => n.toLowerCase()).find((n) => lower === n || lower.startsWith(n + "/")) || null;
       pcb = pcbs.filter((x) => fits(x) !== null).sort((a, b) => fits(b)!.length - fits(a)!.length)[0];
@@ -3985,7 +3992,7 @@ export function scopeToPcb(req: Request): { pcb: string; note: string } | null {
   lastPcb.set(p.projectId, pcb.key);
   if (named) { if (within) req.args.document = within; else delete req.args.document; }
   req.project = { ...p, docs: scopedDocs(p.docs, pcbs, pcb) };
-  scope = { projectId: p.projectId, dir: pcb.dir };
+  scope = { projectId: p.projectId, dir: pcb.dir, pcbs };
   if (pcbs.length < 2) return { pcb: pcb.name, note: "" };
   return { pcb: pcb.name, note: `This project has ${pcbs.length} PCBs: ${pcbs.map((x) => `"${x.name}"`).join(", ")}. This call worked on "${pcb.name}"${named ? "" : " (none was named: the one used last, else the first)"}. Documents are named inside their PCB; to work on another, pass document as "<PCB name>/board", "<PCB name>/schematic" or "<PCB name>/<sheet>.kicad_sch".` };
 }

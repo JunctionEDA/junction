@@ -67,7 +67,7 @@ export function pcbsOf<T extends PcbDoc>(docs: readonly T[], projectName = ""): 
     const pro = pros.filter((d) => dirOf(d.path) === dir).sort(byPath)[0] || null;
     const stem = pro ? stemOf(pro.path) : null;
     const sch = mine.filter((d) => d.docType === "kicad_sch");
-    const root = (stem !== null && sch.find((d) => baseOf(d.path) === stem + ".kicad_sch"))
+    const root = (pro && sch.find((d) => d.path === pro.path.replace(/\.kicad_pro$/, ".kicad_sch")))
       || sch.slice().sort((a, b) => depth(a.path) - depth(b.path) || a.path.length - b.path.length)[0] || null;
     const boards = mine.filter((d) => d.docType === "kicad_pcb").sort((a, b) => Number(stemOf(b.path) === stem) - Number(stemOf(a.path) === stem) || byPath(a, b));
     if (!pro && !root && !boards.length) continue;
@@ -92,6 +92,15 @@ export function relativePath(dir: string, path: string): string {
   let same = 0;
   while (same < from.length && same < to.length - 1 && from[same] === to[same]) same++;
   return "../".repeat(from.length - same) + to.slice(same).join("/");
+}
+
+/** New sheet files stay inside their PCB, including when it contains another PCB's folder. */
+export function sheetWritePath(dir: string, path: string, pcbs: readonly Pick<Pcb, "dir">[]): string | null {
+  if (/^[\\/]|:/.test(path)) return null;
+  const local = fullPath("", path);
+  const full = local && fullPath(dir, local);
+  if (!full || !inDir(full, dir) || !pcbs.some(p => p.dir === dir)) return null;
+  return pcbs.some(p => p.dir.length > dir.length && inDir(full.toLowerCase(), p.dir.toLowerCase())) ? null : full;
 }
 
 /** The project path of what the editor of the PCB in `dir` calls `rel`.  Null when it would leave the project. */

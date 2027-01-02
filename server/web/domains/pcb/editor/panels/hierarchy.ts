@@ -9,6 +9,7 @@ import { store } from "../appstore";
 import { requestRender } from "../view";
 import { enterSheet, findSheetDoc, readSavedSchematic, openDoc, publishDocs, rootSchematic, topLevelSchematics, topLevelSheetsChanged } from "../doc";
 import { E } from "../state";
+import { sheetPath } from "../../sheet-path";
 import { scopeKey } from "../pcbscope";
 import { api, toast } from "../util";
 import { selectionIds } from "../gestures";
@@ -42,7 +43,7 @@ export function schDocs(): DocEntryLite[] { return openDocs().filter((d) => d.do
 
 /** Read the sheets that are not open (again after `stale`), then rebuild the tree. */
 export async function loadSheets(stale?: string | null, remote = false): Promise<void> {
-  if (cacheProject !== scopeKey(projectId())) { cache.clear(); pending.clear(); cacheProject = scopeKey(projectId()); }
+  if (cacheProject !== scopeKey(projectId())) { cache.clear(); pending.clear(); live = null; cacheProject = scopeKey(projectId()); }
   if (stale) {
     pending.delete(stale);
     if (!remote && live && live.docId === stale && stale !== currentDocId()) cache.set(stale, { doc: live.doc, sheets: sheetsOf(live.doc), page: String((live.doc as unknown as { pageNumber?: string }).pageNumber || "1") });
@@ -200,8 +201,7 @@ function setSheetPage(n: SNode, page: string): boolean {
 /** The project file's schematic.top_level_sheets entry (TOP_LEVEL_SHEET_INFO) for this root schematic file. */
 function topLevelEntry(file: string, pro: Record<string, unknown> = projectJson()): Record<string, unknown> | null {
   const sch = pro.schematic as Record<string, unknown> | undefined, list = sch && Array.isArray(sch.top_level_sheets) ? sch.top_level_sheets as Record<string, unknown>[] : [];
-  const base = file.split("/").pop();
-  return list.find((e) => e && (e.filename === file || e.filename === base)) || null;
+  return list.find(e => e && typeof e.filename === "string" && sheetPath("", e.filename) === relToPro(file)) || null;
 }
 /**
  * HIERARCHY_PANE's Rename (the row's label edited in place, Hierarchy.tsx), then onTreeEditFinished and renameSheet: a sub-sheet's Sheetname field in its parent sheet; a top-level sheet's
@@ -220,8 +220,8 @@ async function rename(path: string, nm: string): Promise<void> {
       const list = sub(pro, "schematic").top_level_sheets;
       const e = topLevelEntry(root.path, pro);
       if (e) e.name = nm;
-      else if (Array.isArray(list)) list.push({ uuid: "00000000-0000-0000-0000-000000000000", name: nm, filename: node.file });
-      else sub(pro, "schematic").top_level_sheets = [{ uuid: "00000000-0000-0000-0000-000000000000", name: nm, filename: node.file }];
+      else if (Array.isArray(list)) list.push({ uuid: "00000000-0000-0000-0000-000000000000", name: nm, filename: relToPro(root.path) });
+      else sub(pro, "schematic").top_level_sheets = [{ uuid: "00000000-0000-0000-0000-000000000000", name: nm, filename: relToPro(root.path) }];
     }, "rename sheet");
   } catch (e) { toast(`Could not rename the sheet: ${(e as Error).message}`, 5000); return; }
   topLevelSheetsChanged();
@@ -277,8 +277,9 @@ export function hierarchyDispatch(a: PanelAction): boolean {
       const n = find(a.path); if (!n) return true;
       if (!n.docId) {   // a file this page has not heard of: enterSheet reads the file list again (or makes the file, as eeschema would)
         const parent = schDocs().find((x) => x.docId === n.parentDocId);
+        if (!parent) return true;
         preferInstance(humanOf(a.path));
-        void enterSheet(n.file, parent ? parent.path : undefined);
+        void enterSheet(n.file, parent.path);
         return true;
       }
       // the SCH_SHEET_PATH the row stands for: a sheet used twice shows as the instance that was clicked
@@ -369,9 +370,11 @@ function relToPro(path: string): string { const dir = proDir(); return dir && pa
  *  unused page number, added to the project's top-level sheets. */
 async function newTopLevelSheet(): Promise<void> {
   if (E.viewOnly) { toast("View-only access"); return; }
+  const scope = scopeKey(projectId());
   const name = await textEntry("New Top-Level Sheet", "Enter name for new top-level sheet:", "Untitled"); if (name === null || !name) return;
   let filename = name.replace(/ /g, "_").toLowerCase(); if (!filename.endsWith(".kicad_sch")) filename += ".kicad_sch";
-  const dir = proDir(), path = dir ? `${dir}/${filename}` : filename;
+  const dir = proDir(), path = sheetPath(dir ? dir + "/" : "", filename);
+  if (!path || scope !== scopeKey(projectId()) || E.viewOnly) return;
   if (schDocs().some((d) => d.path === path)) { toast(`'${filename}' already exists in this project.`, 4000); return; }
   const used = new Set(pageNumbersAndNames().map((p) => p[0])); let n = 1; while (used.has(String(n))) n++;
   const project = store.get().project as { projectId?: string; docs?: DocEntryLite[] } | null;
@@ -380,11 +383,13 @@ async function newTopLevelSheet(): Promise<void> {
   // SCH_IO_KICAD_SEXPR::preservableVersion: a sheet never loaded is written at the project's (the open sheet's) version
   try {
     await loadProject();
+    if (scope !== scopeKey(projectId()) || E.viewOnly) return;
     const res = await api(`/api/projects/${project.projectId}/docs`, { method: "POST", body: JSON.stringify({ path, docType: "kicad_sch" }) }) as { docId?: string; path?: string; existing?: boolean };
-    if (!res || !res.docId) throw new Error("no document id returned");
-    if (!res.existing) await api(`/api/docs/${res.docId}/snapshots?seq=0`, { method: "POST", headers: { "content-type": "text/plain" },
+    if (!res?.docId || res.path !== path || res.existing) throw new Error("The sheet could not be created at this path.");
+    await api(`/api/docs/${res.docId}/snapshots?seq=0`, { method: "POST", headers: { "content-type": "text/plain" },
       body: `(kicad_sch (version ${(E.kdoc && E.kdoc.type === "sch" && Number((E.kdoc as { version?: number }).version)) || SEXPR_SCHEMATIC_FILE_VERSION}) (generator "eeschema") (generator_version "${GENERATOR_VERSION}") (uuid "${uuid}") (paper "A4") (lib_symbols) (sheet_instances (path "/" (page "${n}"))) (embedded_fonts no))\n` });
-    const docEntry: DocEntryLite = { docId: res.docId, path: res.path || path, docType: "kicad_sch" };
+    if (scope !== scopeKey(projectId()) || E.viewOnly) return;
+    const docEntry: DocEntryLite = { docId: res.docId, path, docType: "kicad_sch" };
     for (const list of [openDocs(), project.docs]) if (Array.isArray(list) && !list.some((d) => d.docId === docEntry.docId)) list.push(docEntry);
     await saveProject((pro) => { topEntries(pro as never).push({ uuid, name, filename: relToPro(docEntry.path) }); }, "new top-level sheet");
     publishDocs(); topLevelSheetsChanged(); await loadSheets();
@@ -403,7 +408,7 @@ async function deleteTopLevelSheet(path: string): Promise<void> {
   try {
     await saveProject((pro) => {
       const list = topEntries(pro as never), file = relToPro(gone.doc.path);
-      const i = list.findIndex((e) => e && (e.filename === file || e.filename === gone.doc.path.split("/").pop())); if (i >= 0) list.splice(i, 1);
+      const i = list.findIndex(e => e && typeof e.filename === "string" && sheetPath("", e.filename) === file); if (i >= 0) list.splice(i, 1);
     }, "delete top-level sheet");
   } catch (e) { toast(`Could not delete the sheet: ${(e as Error).message}`, 5000); return; }
   topLevelSheetsChanged(); publishHierarchy();

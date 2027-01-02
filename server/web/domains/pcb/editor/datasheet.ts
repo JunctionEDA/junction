@@ -48,9 +48,9 @@ export class DatasheetFetchError extends Error {
 /** The message shown when Junction itself refused because nobody is signed in on this page. */
 export const SIGNED_OUT_DATASHEETS = "sign in to read datasheets";
 
-export async function fetchDatasheetPdf(url: string): Promise<ArrayBuffer> {
+export async function fetchDatasheetPdf(url: string, signal?: AbortSignal): Promise<ArrayBuffer> {
   let r: Response;
-  try { r = await fetch("/api/datasheet/pdf", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ url }) }); }
+  try { r = await fetch("/api/datasheet/pdf", { method: "POST", credentials: "same-origin", mode: "same-origin", redirect: "error", referrerPolicy: "no-referrer", signal, headers: { "content-type": "application/json" }, body: JSON.stringify({ url }) }); }
   catch { throw new DatasheetFetchError("Junction could not be reached", 0); }
   if (r.status === 401) throw new DatasheetFetchError(SIGNED_OUT_DATASHEETS, 401);
   if (!r.ok) { let msg = `The datasheet could not be fetched (${r.status}).`; try { const j = await r.json() as { message?: string; error?: string }; msg = j.message || j.error || msg; } catch { /* not JSON */ } throw new DatasheetFetchError(msg, r.status); }

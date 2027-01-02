@@ -130,7 +130,11 @@ pub fn renamed(t: &Template, stem: &str, board: &str) -> [(String, String); 3] {
     );
     let sch = t.sch.replace(&format!("(project \"{}\"", t.stem), &format!("(project \"{stem}\""));
     let pcb = board.replace(&format!("(sheetfile \"{}.kicad_sch\")", t.stem), &format!("(sheetfile \"{stem}.kicad_sch\")"));
-    [(format!("{stem}.kicad_pro"), pro), (format!("{stem}.kicad_sch"), sch), (format!("{stem}.kicad_pcb"), pcb)]
+    [
+        (format!("{stem}/{stem}.kicad_pro"), pro),
+        (format!("{stem}/{stem}.kicad_sch"), sch),
+        (format!("{stem}/{stem}.kicad_pcb"), pcb),
+    ]
 }
 
 /// A handed-over board is taken only if it reads as a KiCad board: one balanced `(kicad_pcb …)` list.
@@ -246,7 +250,7 @@ mod tests {
     fn a_project_from_a_template_is_named_throughout() {
         let t = find("usb-c-3v3-regulator").unwrap();
         let [(pro_path, pro), (sch_path, sch), (pcb_path, pcb)] = renamed(t, "My_supply", t.pcb);
-        assert_eq!((pro_path.as_str(), sch_path.as_str(), pcb_path.as_str()), ("My_supply.kicad_pro", "My_supply.kicad_sch", "My_supply.kicad_pcb"));
+        assert_eq!((pro_path.as_str(), sch_path.as_str(), pcb_path.as_str()), ("My_supply/My_supply.kicad_pro", "My_supply/My_supply.kicad_sch", "My_supply/My_supply.kicad_pcb"));
         assert!(pro.contains("\"filename\": \"My_supply.kicad_pro\"") && !pro.contains("usb-c-3v3-regulator.kicad_pro"));
         assert!(sch.contains("(project \"My_supply\"") && !sch.contains("(project \"usb-c-3v3-regulator\""));
         assert!(pcb.contains("(sheetfile \"My_supply.kicad_sch\")") && !pcb.contains("(sheetfile \"usb-c-3v3-regulator.kicad_sch\")"));

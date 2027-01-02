@@ -2,6 +2,7 @@
 // per hierarchical sheet on this page, the sheet's unmatched hierarchical labels on the left and the unmatched sheet
 // pins on the right.  As on the desktop the changes happen at once: sheet pins change the sheet symbol here, labels
 // change the sub-sheet's own document.
+import { sheetAtPath, sheetPath } from "../sheet-path";
 import { E, appState, pushUndoFor, toast, toolCtx, cloneNode } from "./editor";
 import { KD, h } from "./dom";
 import { kids, str } from "./logic";
@@ -19,8 +20,6 @@ export function openSyncSheetPins(): void {
   const sheets = [...doc.items.values()].filter((it) => it.kind === "sheet");
   if (!sheets.length) { toast("No hierarchical sheets on this page"); return; }
   const ro = !!E.viewOnly, I = CollabTools.sch!._ as unknown as SchInternals;
-  const here = projectDocs().find((d) => d.docId === S.docId), dir = here ? here.path.split("/").slice(0, -1).join("/") : "";
-  const subEntry = (it: KItem) => { const f = it.file || ""; const path = dir ? `${dir}/${f}` : f; const all = projectDocs().filter((d) => d.docType === "kicad_sch"); return all.find((d) => d.path === path) || all.find((d) => d.path.split("/").pop() === f.split("/").pop()) || null; };
   const subs = new Map<string, KDoc>();
   const labelsOf = (d: KDoc) => [...d.items.values()].filter((o) => o.kind === "hierarchical_label");
   const live = (id: string) => (E.kdoc as KDoc).items.get(id) || null;
@@ -29,7 +28,7 @@ export function openSyncSheetPins(): void {
     build(body) {
       body.append(h("p", { class: "kd-note" }, "Changes made in this dialog occur immediately, use Undo in each affected document to undo them"));
       KD().notebook(body, sheets.map((sh) => ({ label: sh.name || sh.file || "Sheet", build(page: HTMLElement) {
-        const entry = subEntry(sh);
+        const entry = sheetFileEntry(sh);
         const render = () => {
           const it = live(sh.id), sub = entry ? subs.get(entry.docId) : undefined; page.replaceChildren();
           if (!it) { page.append(h("p", { class: "kd-note" }, "This sheet has been deleted.")); return; }
@@ -73,11 +72,10 @@ export function openSyncSheetPins(): void {
     } });
 }
 
-/** The project document a sheet symbol on the open page names (its Sheetfile beside this page, else by file name). */
+/** Resolve the file from the schematic that contains the sheet symbol. */
 export function sheetFileEntry(it: KItem) {
-  const here = projectDocs().find((d) => d.docId === S.docId), dir = here ? here.path.split("/").slice(0, -1).join("/") : "";
-  const f = it.file || "", path = dir ? `${dir}/${f}` : f, all = projectDocs().filter((d) => d.docType === "kicad_sch");
-  return all.find((d) => d.path === path) || all.find((d) => d.path.split("/").pop() === f.split("/").pop()) || null;
+  const docs = projectDocs(), here = docs.find(d => d.docId === S.docId);
+  return here ? sheetAtPath(docs, here.path, it.file || "") : undefined;
 }
 
 /**
@@ -106,8 +104,6 @@ interface ShapeApi {
   hierLabelShapeChanges(doc: KDoc, text: string, shape: string): KChange[];
   sheetPinShapeChanges(doc: KDoc, use: (sheetFile: string) => boolean, text: string, shape: string): KChange[];
 }
-const dirOfPath = (path: string): string => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
-const joinPath = (dir: string, f: string): string => { const out: string[] = []; for (const x of (dir ? dir + "/" + f : f).split("/")) { if (x === "..") out.pop(); else if (x && x !== ".") out.push(x); } return out.join("/"); };
 /**
  * A hierarchical label whose shape is changed takes the other hierarchical labels of its text on the sheet with it and
  * the sheet pins of that text on every sheet symbol that uses this sheet; a sheet pin takes the other pins of its text
@@ -126,12 +122,12 @@ async function followLabelShapeElsewhere(A: ShapeApi, f: ShapeFollowers): Promis
   const jobs = new Map<string, ((doc: KDoc) => KChange[])[]>();
   const job = (docId: string, fn: (doc: KDoc) => KChange[]): void => { const l = jobs.get(docId); if (l) l.push(fn); else jobs.set(docId, [fn]); };
   for (const l of f.labels) {
-    const path = joinPath(dirOfPath(here.path), l.file), d = all.find((x) => x.path === path) || all.find((x) => x.path.split("/").pop() === l.file.split("/").pop());
+    const d = sheetAtPath(all, here.path, l.file);
     if (d && d.docId !== here.docId) job(d.docId, (doc) => A.hierLabelShapeChanges(doc, l.text, l.shape));
   }
   if (f.pins.length) for (const d of all) {
     if (d.docId === here.docId) continue;
-    for (const p of f.pins) job(d.docId, (doc) => A.sheetPinShapeChanges(doc, (file) => joinPath(dirOfPath(d.path), file) === here.path, p.text, p.shape));
+    for (const p of f.pins) job(d.docId, (doc) => A.sheetPinShapeChanges(doc, (file) => sheetPath(d.path, file) === here.path, p.text, p.shape));
   }
   for (const [docId, fns] of jobs) {
     const doc = await readDoc(docId, "kicad_sch"), changes: KChange[] = [], inverse: KChange[] = [], seen = new Set<string>();

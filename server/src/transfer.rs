@@ -279,6 +279,13 @@ impl<'a> Source<'a> {
     }
 }
 
+/// Use the same folder ownership for the sheet hierarchy as for copying a PCB.
+/// In particular a nested PCB owns its own sheets, even under a PCB at the root.
+pub(crate) fn pcb_documents<'a>(docs: &'a [Document], doc: &Document) -> Vec<&'a Document> {
+    let source = Source::new(docs);
+    source.pcb_of(doc).map(|dir| source.pcb_docs(dir)).unwrap_or_default()
+}
+
 /// What was asked for, and everything it needs.
 #[derive(Default)]
 struct Along {

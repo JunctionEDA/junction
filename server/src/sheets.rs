@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde_json::{json, Value};
@@ -154,7 +154,7 @@ pub fn join(dir: &str, rel: &str) -> String {
     for p in dir.split('/').chain(rel.split('/')) {
         match p {
             "" | "." => {}
-            ".." => {
+            ".." if out.last().is_some_and(|x| *x != "..") => {
                 out.pop();
             }
             p => out.push(p),
@@ -167,31 +167,70 @@ fn dir_of(path: &str) -> &str {
     path.rfind('/').map(|i| &path[..i]).unwrap_or("")
 }
 
-/// The schematics the hierarchy starts from: the project file's top-level sheets, else the schematic named after
-/// the project file (the shallowest, shortest-named one when there is no project file), as the editor picks it.
-pub fn roots(docs: &[Document], pro_text: Option<&str>) -> Vec<String> {
-    let pro = docs.iter().find(|d| d.doc_type == "kicad_pro");
-    let pro_dir = pro.map(|p| dir_of(&p.path)).unwrap_or("");
+/// The top-level sheets for one PCB, in the order KiCad opens them. Ignore a
+/// missing entry instead of matching its basename in another folder.
+fn roots(docs: &[&Document], projects: &HashMap<Uuid, String>) -> Vec<String> {
+    let sheets: Vec<&Document> = docs.iter().copied().filter(|d| d.doc_type == "kicad_sch").collect();
+    let fallback = || sheets.iter().min_by_key(|d| (d.path.matches('/').count(), d.path.len()));
     let mut out = Vec::new();
-    if let Some(v) = pro_text.and_then(|t| serde_json::from_str::<Value>(t).ok()) {
-        for e in v.pointer("/schematic/top_level_sheets").and_then(Value::as_array).into_iter().flatten() {
-            if let Some(f) = e.get("filename").and_then(Value::as_str).filter(|f| !f.is_empty()) {
-                out.push(join(pro_dir, &f.replace('\\', "/")));
+    for pro in docs.iter().filter(|d| d.doc_type == "kicad_pro") {
+        let start = out.len();
+        if let Some(v) = projects.get(&pro.id).and_then(|t| serde_json::from_str::<Value>(t).ok()) {
+            for e in v.pointer("/schematic/top_level_sheets").and_then(Value::as_array).into_iter().flatten() {
+                let Some(f) = e.get("filename").and_then(Value::as_str) else { continue };
+                let f = f.replace('\\', "/");
+                if f.is_empty() || f.starts_with('/') || f.contains(':') {
+                    continue;
+                }
+                let path = join(dir_of(&pro.path), &f);
+                if sheets.iter().any(|d| d.path == path) {
+                    out.push(path);
+                }
+            }
+        }
+        // A matching project/schematic pair must never be automatically pruned,
+        // even while a separate list of top-level sheets is being edited.
+        let named = format!("{}.kicad_sch", pro.path.trim_end_matches(".kicad_pro"));
+        if sheets.iter().any(|d| d.path == named) {
+            if !out.contains(&named) {
+                out.push(named);
+            }
+        } else if out.len() == start {
+            if let Some(d) = fallback() {
+                out.push(d.path.clone());
             }
         }
     }
-    let sch: Vec<&Document> = docs.iter().filter(|d| d.doc_type == "kicad_sch").collect();
-    let stem = pro.map(|p| p.path.rsplit('/').next().unwrap_or("").trim_end_matches(".kicad_pro").to_string());
-    let named = stem.and_then(|s| sch.iter().find(|d| d.path.rsplit('/').next() == Some(&format!("{s}.kicad_sch"))));
-    let root = named.copied().or_else(|| {
-        sch.iter().copied().min_by(|a, b| {
-            (a.path.split('/').count(), a.path.len()).cmp(&(b.path.split('/').count(), b.path.len()))
-        })
-    });
     if out.is_empty() {
-        out.extend(root.map(|d| d.path.clone()));
+        out.extend(fallback().map(|d| d.path.clone()));
     }
     out
+}
+
+/// Only read project files that own the requested sheet. All paths stay relative
+/// to the whole Junction project so equal names on sibling PCBs never alias.
+async fn board_roots(pool: &sqlx::PgPool, docs: &[Document], doc: &Document) -> AppResult<Vec<String>> {
+    let pcb = crate::transfer::pcb_documents(docs, doc);
+    if !pcb.iter().any(|d| d.id == doc.id && d.path == doc.path) {
+        return Err(AppError::NotFound);
+    }
+    let mut projects = HashMap::new();
+    for pro in pcb.iter().filter(|d| d.doc_type == "kicad_pro") {
+        if let Some((_, bytes)) = persist::latest_snapshot(pool, pro.id).await? {
+            projects.insert(pro.id, String::from_utf8_lossy(&bytes).into_owned());
+        }
+    }
+    Ok(roots(&pcb, &projects))
+}
+
+pub(crate) async fn root_for(pool: &sqlx::PgPool, docs: &[Document], doc: &Document) -> AppResult<Document> {
+    let roots = board_roots(pool, docs, doc).await?;
+    docs.iter().find(|d| roots.first() == Some(&d.path)).cloned().ok_or(AppError::NotFound)
+}
+
+#[derive(serde::Deserialize)]
+pub struct ExpectedSheet {
+    path: Option<String>,
 }
 
 /// POST /api/docs/{id}/remove-unused-sheet: delete a sheet file no schematic of the project names any more.
@@ -200,6 +239,7 @@ pub async fn remove_unused_sheet(
     State(state): State<AppState>,
     AuthUser(user): AuthUser,
     Path(doc_id): Path<Uuid>,
+    Query(expected): Query<ExpectedSheet>,
 ) -> AppResult<Response> {
     let doc = persist::get_document(&state.pool, doc_id).await?.ok_or(AppError::NotFound)?;
     let role = persist::effective_role(&state.pool, user.id, doc.project_id).await?.ok_or(AppError::Forbidden)?;
@@ -211,11 +251,10 @@ pub async fn remove_unused_sheet(
     }
     let kept = |reason: String| Ok(Json(json!({ "ok": false, "reason": reason })).into_response());
     let docs = persist::project_documents(&state.pool, doc.project_id).await?;
-    let pro_text = match docs.iter().find(|d| d.doc_type == "kicad_pro") {
-        Some(p) => persist::latest_snapshot(&state.pool, p.id).await?.map(|(_, c)| String::from_utf8_lossy(&c).into_owned()),
-        None => None,
-    };
-    if roots(&docs, pro_text.as_deref()).contains(&doc.path) {
+    if expected.path.as_ref().is_some_and(|p| *p != doc.path) {
+        return kept("the sheet moved".into());
+    }
+    if board_roots(&state.pool, &docs, &doc).await?.contains(&doc.path) {
         return kept(format!("{} is a top-level sheet", doc.path));
     }
     for other in docs.iter().filter(|d| d.doc_type == "kicad_sch" && d.id != doc.id) {
@@ -237,8 +276,15 @@ pub async fn remove_unused_sheet(
         .await?
         .map(|(_, c)| String::from_utf8_lossy(&c).into_owned())
         .unwrap_or_default();
-    if !persist::delete_document(&state.pool, doc.id).await? {
-        return kept("it was already removed".into());
+    // A concurrent rename or transfer invalidates the hierarchy checks above.
+    let removed = sqlx::query("DELETE FROM documents WHERE id = $1 AND project_id = $2 AND path = $3")
+        .bind(doc.id)
+        .bind(doc.project_id)
+        .bind(&doc.path)
+        .execute(&state.pool)
+        .await?;
+    if removed.rows_affected() == 0 {
+        return kept("the sheet moved or was already removed".into());
     }
     crate::http::notify_docs(&state, doc.project_id, &user, "deleted", doc.id, &doc.path, &doc.doc_type, None).await;
     Ok(Json(json!({ "ok": true, "docId": doc.id, "path": doc.path, "content": content })).into_response())
@@ -275,9 +321,59 @@ mod tests {
     #[test]
     fn roots_follow_the_project_file() {
         let docs = vec![doc("forus.kicad_pro", "kicad_pro"), doc("forus.kicad_sch", "kicad_sch"), doc("a.kicad_sch", "kicad_sch")];
-        assert_eq!(roots(&docs, Some("{}")), vec!["forus.kicad_sch".to_string()]);
+        let pcb = crate::transfer::pcb_documents(&docs, &docs[1]);
+        assert_eq!(roots(&pcb, &HashMap::new()), vec!["forus.kicad_sch"]);
         let pro = r#"{"schematic":{"top_level_sheets":[{"filename":"a.kicad_sch"},{"filename":"forus.kicad_sch"}]}}"#;
-        assert_eq!(roots(&docs, Some(pro)), vec!["a.kicad_sch".to_string(), "forus.kicad_sch".to_string()]);
+        assert_eq!(roots(&pcb, &HashMap::from([(docs[0].id, pro.into())])), vec!["a.kicad_sch", "forus.kicad_sch"]);
         assert_eq!(join("hw", "../x/./y.kicad_sch"), "x/y.kicad_sch");
+    }
+
+    #[test]
+    fn protects_top_level_files_in_each_pcb_even_with_identical_names() {
+        let docs = [
+            doc("main.kicad_pro", "kicad_pro"),
+            doc("main.kicad_sch", "kicad_sch"),
+            doc("power.kicad_sch", "kicad_sch"),
+            doc("daughter/main.kicad_pro", "kicad_pro"),
+            doc("daughter/main.kicad_sch", "kicad_sch"),
+            doc("daughter/power.kicad_sch", "kicad_sch"),
+            doc("daughter/sub/power.kicad_sch", "kicad_sch"),
+        ];
+        let text = r#"{"schematic":{"top_level_sheets":[{"filename":"sub\\power.kicad_sch"}]}}"#;
+        let projects = HashMap::from([(docs[3].id, text.into())]);
+        let main = crate::transfer::pcb_documents(&docs, &docs[2]);
+        assert_eq!(roots(&main, &projects), ["main.kicad_sch"]);
+        let daughter = crate::transfer::pcb_documents(&docs, &docs[6]);
+        assert_eq!(roots(&daughter, &projects), ["daughter/sub/power.kicad_sch", "daughter/main.kicad_sch"]);
+        assert_eq!(roots(&daughter, &HashMap::new()), ["daughter/main.kicad_sch"]);
+    }
+
+    #[test]
+    fn missing_top_level_sheet_falls_back_inside_its_own_board() {
+        let docs = [
+            doc("a/main.kicad_pro", "kicad_pro"),
+            doc("a/main.kicad_sch", "kicad_sch"),
+            doc("b/main.kicad_pro", "kicad_pro"),
+            doc("b/nested/main.kicad_sch", "kicad_sch"),
+            doc("b/top.kicad_sch", "kicad_sch"),
+            doc("loose.kicad_sch", "kicad_sch"),
+        ];
+        let text = r#"{"schematic":{"top_level_sheets":[{"filename":"main.kicad_sch"},{"filename":"../a/main.kicad_sch"}]}}"#;
+        let projects = HashMap::from([(docs[2].id, text.into())]);
+        let b = crate::transfer::pcb_documents(&docs, &docs[3]);
+        assert_eq!(roots(&b, &projects), ["b/top.kicad_sch"]);
+        let loose = crate::transfer::pcb_documents(&docs, &docs[5]);
+        assert_eq!(roots(&loose, &projects), ["loose.kicad_sch"]);
+        assert_eq!(join("", "../power.kicad_sch"), "../power.kicad_sch");
+    }
+
+    #[test]
+    fn project_preview_prefers_the_schematic_beside_its_project_file() {
+        let docs = [
+            doc("aux/main.kicad_sch", "kicad_sch"),
+            doc("pcb/main.kicad_pro", "kicad_pro"),
+            doc("pcb/main.kicad_sch", "kicad_sch"),
+        ];
+        assert_eq!(crate::http::root_schematic(&docs).unwrap().id, docs[2].id);
     }
 }

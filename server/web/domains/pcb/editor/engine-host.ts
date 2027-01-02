@@ -2,6 +2,8 @@
 import { E } from "./state";
 import { loadProjectFile, settlePendingOps } from "./projectfile";
 import { state } from "./appstore";
+import { projectPathOf, topLevelSchematics } from "./doc";
+import { historyPoint } from "./history-point";
 import { api } from "./util";
 import { installEngine } from "../engine/bridge";
 import { commitChanges } from "./tools";
@@ -59,11 +61,17 @@ export function installEngineHost(): void {
     },
     // the schematic as the server holds it once this editor's own edits have arrived: every sheet of the project
     schProject: async () => {
-      const project = state.project; if (!project) return null;
+      const project = state.project, sheet = topLevelSchematics()[0]?.doc;
+      if (!project || !sheet || historyPoint()) return null;
+      // engine-files holds every PCB. Use this board's full path, even if its
+      // root has the same basename as the project-wide default.
+      const root = projectPathOf(sheet.docId);
+      if (!root) return null;
       await settlePendingOps();
       try {
         const r = await (api(`/api/projects/${project.projectId}/engine-files?v=${Date.now()}`) as Promise<{ root?: string | null; files?: Record<string, string> }>);
-        return r && r.root && r.files ? { root: r.root, files: r.files } : null;
+        if (historyPoint() || topLevelSchematics()[0]?.doc?.docId !== sheet.docId || projectPathOf(sheet.docId) !== root) return null;
+        return r?.files && root in r.files ? { root, files: r.files } : null;
       } catch (e) { return null; }
     },
   });

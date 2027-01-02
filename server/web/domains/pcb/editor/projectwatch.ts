@@ -136,7 +136,7 @@ function createWatch(docType: string, adopt: (text: string) => void, fromOps: (o
   /** Follow the store: watch the open project's document of this type while the editor shows it to a signed-in user. */
   function sync(): void {
     const st = state as unknown as { view?: string; me?: unknown; project?: { docs?: ProDocEntry[] } | null };
-    const pro = st.view === "editor" && st.me && st.project && Array.isArray(st.project.docs) ? st.project.docs.find((d) => d.docType === docType) : undefined;
+    const pro = !E.history && st.view === "editor" && st.me && st.project && Array.isArray(st.project.docs) ? st.project.docs.find((d) => d.docType === docType) : undefined;
     const want = pro ? pro.docId : null;
     if (want === watchedDoc) return;
     close();

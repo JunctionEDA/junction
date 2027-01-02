@@ -3,6 +3,7 @@
 // its parent's instance data gives it, and the document, read once and given the drawing-sheet context
 // (${SHEETPATH}, ${SHEETNAME}, ${#}, ${##}) eeschema would show on that page.  Sorted by page number like
 // SCH_SHEET_LIST::SortByPageNumbers.  The open sheet is the live document, unsaved edits included.
+import { sheetAtPath } from "../sheet-path";
 import { E, appState, type DocEntry } from "./editor";
 import { readDoc } from "./project";
 import * as docMod from "../editor/doc";
@@ -18,7 +19,7 @@ const ROOT_SHEET_NAME = docMod.ROOT_SHEET_NAME as string;
 export async function sheetList(): Promise<SheetInstance[]> {
   const S = appState as unknown as { docs: DocEntry[]; docId: string | null; project: { name: string } | null };
   const tops = topLevelSchematics(); if (!tops.length) return [];
-  const multi = tops.length > 1;
+  const multi = tops.length > 1, docs = S.docs;
   const cache = new Map<string, KDoc>();
   const load = async (d: DocEntry): Promise<KDoc> => {
     if (d.docId === S.docId && E.kdoc) return E.kdoc;
@@ -32,11 +33,9 @@ export async function sheetList(): Promise<SheetInstance[]> {
     out.push({ docId: d.docId, path: d.path, name, sheetPath, page, doc, uuidPath, sheetItemId, parentDocId });
     if (depth === 0) rootId = topUuid || String((doc as KDoc & { uuid?: string }).uuid || "");
     pageKeys.push({ uuids: [topUuid || String((doc as KDoc & { uuid?: string }).uuid || "")].concat(uuidPath), page: depth === 0 && !pageFromFile ? "" : page, virt: virt++ });
-    const dir = d.path.split("/").slice(0, -1).join("/");
     for (const m of KiCadCanvas.movableItems(doc)) {
       if (m.kind !== "sheet" || !m.file) continue;
-      const rel = dir ? `${dir}/${m.file}` : m.file;
-      const child = S.docs.find((x) => x.docType === "kicad_sch" && x.path === rel) || S.docs.find((x) => x.docType === "kicad_sch" && x.path.split("/").pop() === m.file!.split("/").pop());
+      const child = sheetAtPath(docs, d.path, m.file);
       if (!child) continue;
       const nm = m.name || m.file.replace(/\.kicad_sch$/, "");
       const it = doc.items.get(m.id);

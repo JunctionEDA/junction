@@ -23,6 +23,7 @@ import { state, store } from "./appstore";
 import { applyChanges } from "./doc";
 import { sendOp } from "./net";
 import { E } from "./state";
+import { historyPoint } from "./history-point";
 import { api } from "./util";
 import { requestRender } from "./view";
 import { editProject, type Plain, type ProjectEdit } from "../canvas/project-file";
@@ -86,8 +87,12 @@ function withDocument<T>(docId: string, onJoined: (live: LiveDocument, sendOp: (
   });
 }
 
-/** A document as the server has it now: its newest snapshot and the ops journalled after it. */
-export function liveDocument(docId: string): Promise<LiveDocument> { return withDocument(docId, (live) => Promise.resolve(live)); }
+/** Background readers (nets, board checks) follow the same history point as the canvas. */
+export function liveDocument(docId: string): Promise<LiveDocument> {
+  const point = historyPoint();
+  if (point) return point.background(docId).then(d => ({ file: d.file, seq: d.snapSeq, ops: d.ops, role: "viewer" }));
+  return withDocument(docId, (live) => Promise.resolve(live));
+}
 
 /** Send item ops to a document that is not the open one (the board a footprint editor tab writes back to); resolves with the seq. */
 export function sendDocOps(docId: string, changes: KChange[]): Promise<number> {
@@ -108,6 +113,7 @@ function withFileOps(text: string, ops: JournalOp[]): string {
 /** The .kicad_pro in its current state; null when the project has none or it cannot be read. */
 export async function loadProjectFile(): Promise<string | null> {
   const pro = projectDoc("kicad_pro"); if (!pro) return null;
+  if (historyPoint()) return liveDocument(pro.docId).then(d => withFileOps(d.file, d.ops), () => null);
   if (!appState().me) {                       // anonymous viewers have no socket: the snapshot route is all there is
     try { const t = await (api(`/api/docs/${pro.docId}/content?v=${Date.now()}`) as Promise<unknown>); return typeof t === "string" ? t : JSON.stringify(t); } catch (e) { return null; }
   }

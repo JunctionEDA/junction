@@ -67,6 +67,18 @@ pub(crate) fn folder_name(name: &str) -> Option<String> {
     Some(cleaned)
 }
 
+/// The same PCB folder must work on every collaborator's disk. Exclude
+/// Junction state, KiCad design-block folders and Windows device names.
+pub(crate) fn valid_pcb_name(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    let base = lower.split('.').next().unwrap_or("").trim_end();
+    let port = base.strip_prefix("com").or_else(|| base.strip_prefix("lpt"));
+    !name.is_empty() && !name.contains("..") && !name.ends_with(['.', ' '])
+        && !is_local_state_path(&lower) && !lower.ends_with(".kicad_block")
+        && !matches!(base, "con" | "prn" | "aux" | "nul" | "conin$" | "conout$")
+        && !port.is_some_and(|n| n.len() == 1 && n.as_bytes()[0].is_ascii_digit())
+}
+
 pub(crate) fn in_folder(path: &str, folder: &str) -> bool {
     folder.is_empty() || (path.len() > folder.len() + 1 && path.starts_with(folder) && path.as_bytes()[folder.len()] == b'/')
 }
@@ -230,13 +242,20 @@ pub async fn create_pcb(
     editor(&state, &user, id).await?;
     let name = folder_name(&req.name).ok_or_else(|| AppError::BadRequest("give the PCB a name".into()))?;
     let parent = clean_folder(req.folder.as_deref().unwrap_or("")).ok_or_else(|| AppError::BadRequest("bad folder".into()))?;
+    let stem = req.stem.as_deref().map(|s| {
+        folder_name(s).ok_or_else(|| AppError::BadRequest("invalid PCB file name".into()))
+    }).transpose()?;
+    if !valid_pcb_name(&name) || stem.as_deref().is_some_and(|s| !valid_pcb_name(s))
+        || (!parent.is_empty() && !parent.split('/').all(valid_pcb_name)) {
+        return Err(AppError::BadRequest("choose a different PCB name or folder".into()));
+    }
     let docs = persist::project_documents(&state.pool, id).await?;
     if docs.len() + 3 > MAX_FILES {
         return Err(AppError::BadRequest(format!("too many files (max {MAX_FILES})")));
     }
     if req.exact {
         let dir = if parent.is_empty() { name.clone() } else { format!("{parent}/{name}") };
-        let stem = req.stem.as_deref().and_then(folder_name).unwrap_or_else(|| name.clone());
+        let stem = stem.unwrap_or_else(|| name.clone());
         let plan = plan_exact_pcb(&docs, &dir, &stem).map_err(AppError::BadRequest)?;
         let missing = plan.iter().filter(|(_, have)| have.is_none()).count();
         if docs.len() + missing > MAX_FILES {
@@ -268,7 +287,7 @@ pub async fn create_pcb(
     }
     let dir = free_folder(&docs, &parent, &name);
     // the files are named like the folder, as KiCad names a new project's
-    let stem = match req.stem.as_deref().and_then(folder_name) {
+    let stem = match stem {
         Some(s) => s,
         None => dir.rsplit('/').next().unwrap_or(&dir).to_string(),
     };
@@ -526,6 +545,16 @@ mod tests {
         assert_eq!(clean_folder("/a/b/").as_deref(), Some("a/b"));
         assert_eq!(clean_folder("").as_deref(), Some(""));
         assert!(clean_folder("a/../b").is_none() && clean_folder("x.collab/y").is_none());
+    }
+
+    #[test]
+    fn new_pcb_folders_are_portable_and_keep_the_requested_parent() {
+        for name in ["Motor.collab", "Rev..B", "Motor-backups", "Block.kicad_block", "CON", "lpt2.dev", "Nul"] {
+            assert!(!valid_pcb_name(name), "{name}");
+        }
+        assert!(valid_pcb_name("COM port") && valid_pcb_name("Motor 2.0"));
+        let plan = plan_exact_pcb(&[], "boards/rev2/Main", "Motor").unwrap();
+        assert_eq!(plan[0].0, "boards/rev2/Main/Motor.kicad_pro");
     }
 
     #[test]

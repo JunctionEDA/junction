@@ -1762,8 +1762,11 @@ await testAsync("sheet: an existing file is referenced (no request) relative to 
   const { d, c } = fresh();
   c.docs = [{ docId: "root", path: "hw/main.kicad_sch", docType: "kicad_sch" }, { docId: "sub", path: "hw/sub/Power.kicad_sch", docType: "kicad_sch" }, { docId: "other", path: "lib/Old.kicad_sch", docType: "kicad_sch" }];
   c.docId = "root"; c.project = { projectId: "p" }; c.api = async () => { throw new Error("boom"); };
-  assert.deepStrictEqual(await _.ensureSheetDoc(c, "Power.kicad_sch"), { file: "sub/Power.kicad_sch", docId: "sub", created: false });
-  assert.deepStrictEqual(await _.ensureSheetDoc(c, "Old.kicad_sch"), { file: "../lib/Old.kicad_sch", docId: "other", created: false });
+  await assert.rejects(_.ensureSheetDoc(c, "Power.kicad_sch"), /boom/, "a missing sibling never binds to a subsheet with the same name");
+  await assert.rejects(_.ensureSheetDoc(c, "Old.kicad_sch"), /boom/, "another folder is not a fallback");
+  await assert.rejects(_.ensureSheetDoc(c, "../../Old.kicad_sch"), /outside this PCB/);
+  assert.deepStrictEqual(await _.ensureSheetDoc(c, "sub/Power.kicad_sch"), { file: "sub/Power.kicad_sch", docId: "sub", created: false });
+  assert.deepStrictEqual(await _.ensureSheetDoc(c, "../lib/Old.kicad_sch"), { file: "../lib/Old.kicad_sch", docId: "other", created: false });
   await assert.rejects(_.ensureSheetDoc(c, "New.kicad_sch"), /boom/);
   sch.setPrompt((title, initial, client, done) => done(title === "Sheet name" ? "New" : initial));
   sch.onActivate("sheet", c); sch.onPointerDown(ev(), [10.16, 10.16], c); sch.onPointerDown(ev(), [30.48, 20.32], c);

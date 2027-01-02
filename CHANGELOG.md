@@ -10,8 +10,20 @@ Junction updates itself from this version on. 2.4.4 and older only say that a
 new version is out, so install this one by hand once more.
 
 ### Desktop
+- On Mac, use **File > New Window** to open another project. Clicking the Dock
+  icon brings Junction back to the front.
+- The Mac disk image now includes Calculator Tools, Gerber Viewer, Drawing
+  Sheet Editor and the standalone schematic and PCB editors.
 - Open a board straight from Online Projects. When a project contains several
   boards, each has its own row, with its folder path. Sync follows that board.
+- In Online Projects select a project and choose **New PCB** to add a board.
+  New boards get their own folder, including the first PCB in a new online
+  project. Existing projects keep their layout.
+- Two boards can each have a `power.kicad_sch`. New sheets stay in their
+  board's folder. If an old link is ambiguous, reopen the board from Online
+  Projects. Save As checks for duplicate destinations before copying sheets.
+- Online project requests and incoming message parsing run in the background.
+  The schematic editor updates previews one sheet at a time.
 - On systems with a supported web view, Vendor Parts puts Search, My Libraries
   and the BOM in one window. Select a part to see its photo, symbol and
   footprint where available. Windows builds without WebView2 support and
@@ -35,6 +47,9 @@ new version is out, so install this one by hand once more.
   or built by yourself) say that a release is out and link to the download.
 
 ### Parts
+- Desktop projects and linked local folders in the browser can keep PDFs in
+  `datasheets/` for offline use. Direct public HTTPS links to PDF files work.
+  Turn off automatic downloads in Preferences to keep using online links.
 - **Auto Match LCSC** suggests parts from the name or value and the footprint.
   Review the suggestions together and apply the ones you want. Parts you
   already picked are left alone.
@@ -45,8 +60,13 @@ new version is out, so install this one by hand once more.
   the results for the current search.
 - In the browser, start typing as soon as you press **A**. Loading vendor
   results keeps the symbol chooser in place.
+- On desktop, confirm a vendor symbol with OK, Enter or a double-click.
+  If the download fails, Junction looks for a matching saved copy and
+  keeps the chooser open if it can't find one.
 
 ### Projects
+- In the browser, pick a point in History and browse sheets and boards at
+  that time. Choose **Back to current** to resume editing.
 - With CAD enabled, opening a project in the browser takes you to Home so
   you can choose a board, part, assembly or file. Direct links still work.
 

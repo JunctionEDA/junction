@@ -8,6 +8,7 @@
 // Sheet Properties: the fields grid (Sheetname, Sheetfile and user fields), Border width / color, Background fill,
 // Page number:, Hierarchical path:, the Attributes box, and SCH_EDIT_FRAME::ChangeSheetFile's rules for a new file
 // name (link an existing file, or copy this sheet's contents to the new file).  Drawing a sheet opens it first.
+import { sheetPath } from "../sheet-path";
 import { REF_PREFIX_FIELD } from "../tools/sch-tools/ref-prefix";
 import { bitmapButton } from "../../../shared/components/kicon-dom";
 import { E, api, appState, rootSchematic, toast } from "./editor";
@@ -423,7 +424,7 @@ function openSimModelFor(grid: { rows(): L.FieldRow[]; setRows?(rows: L.FieldRow
 }
 
 // ---------------------------------------------------------------- DIALOG_SHEET_PROPERTIES
-const normFile = (f: string): string => { f = f.trim().replace(/\\/g, "/").replace(/^\/+/, ""); if (f && !/\.kicad_sch$/i.test(f)) f += ".kicad_sch"; return f; };
+const normFile = (f: string): string => { f = f.trim().replace(/\\/g, "/"); if (f.startsWith("/")) return ""; if (f && !/\.kicad_sch$/i.test(f)) f += ".kicad_sch"; return f; };
 interface SheetOpts { onCreate?(node: SNode): boolean | void; isNew?: boolean; cancel?(): void }
 export function openSheetProperties(ctx: Ctx, item: KItem, opts: SheetOpts = {}): void {
   // the sheet instance edited: this sheet on the sheet path now open (instance = GetCurrentSheet() + m_sheet)
@@ -558,12 +559,10 @@ async function subFiles(file: string): Promise<string[]> {
     const entry = docs.find((x) => x.path === f);
     if (!d && entry) { try { d = await readDoc(entry.docId, "kicad_sch"); } catch (e) { d = null; } }
     if (!d) continue;
-    const dir = f.split("/").slice(0, -1);
     for (const it of d.items.values()) {
       if (it.kind !== "sheet") continue;
       const p = L.kids(it.node, "property").find((q) => /^Sheet ?file$/i.test(L.fieldName(q))); if (!p) continue;
-      const parts: string[] = []; for (const s of [...dir, ...normFile(L.fieldValue(p)).split("/")]) { if (!s || s === ".") continue; if (s === "..") parts.pop(); else parts.push(s); }
-      todo.push(parts.join("/"));
+      todo.push(sheetPath(f, normFile(L.fieldValue(p))));
     }
   }
   return out;
@@ -596,8 +595,9 @@ export async function changeSheetFileProp(ctx: Ctx, item: KItem, value: string):
 /** SCH_EDIT_FRAME::ChangeSheetFile for an existing sheet: link an existing file, or copy this sheet's contents to a new one. */
 async function changeSheetFile(ctx: Ctx, item: KItem, node: SNode, oldFile: string, newFile: string): Promise<boolean | string> {
   const cur = (ctx.docs as { docId: string; path: string; docType: string }[] || []).find((d) => d.docId === ctx.docId) || null;
-  const dir = cur ? cur.path.split("/").slice(0, -1).join("/") : "";
-  const abs = (f: string): string => { const out: string[] = []; for (const p of [...(dir ? dir.split("/") : []), ...f.split("/")]) { if (!p || p === ".") continue; if (p === "..") out.pop(); else out.push(p); } return out.join("/"); };
+  if (!cur || cur.docId !== appState.docId || E.viewOnly) return false;
+  const abs = (f: string): string => sheetPath(cur.path, f);
+  if (!abs(newFile)) return false;
   const docs = projectDocs().filter((d) => d.docType === "kicad_sch");
   const target = docs.find((d) => d.path === abs(newFile)), source = docs.find((d) => d.path === abs(oldFile));
   if (target) {
@@ -613,11 +613,13 @@ async function changeSheetFile(ctx: Ctx, item: KItem, node: SNode, oldFile: stri
   const project = ctx.project as { projectId?: string } | null;
   if (!project || !project.projectId) { void messageBox(`Failed to save schematic '${abs(newFile)}'`); return false; }
   try {
+    if (cur.docId !== appState.docId || E.viewOnly) return false;
     const res = await api(`/api/projects/${project.projectId}/docs`, { method: "POST", body: JSON.stringify({ path: abs(newFile), docType: "kicad_sch" }) }) as { docId?: string; existing?: boolean; path?: string };
-    if (!res || !res.docId) throw new Error("no document id");
+    // Another editor may have created the target after the local file list was read.
+    if (!res?.docId || res.existing || res.path !== abs(newFile)) throw new Error("Sheet already exists or changed");
     if (source) {
       const base = await docBase(source.docId);
-      if (!res.existing && base.file !== null) await api(`/api/docs/${res.docId}/snapshots?seq=0`, { method: "POST", headers: { "content-type": "text/plain" }, body: base.file });
+      if (base.file !== null) await api(`/api/docs/${res.docId}/snapshots?seq=0`, { method: "POST", headers: { "content-type": "text/plain" }, body: base.file });
       const changes = base.ops.flatMap((o) => (Array.isArray(o.changes) ? o.changes : []));
       if (changes.length) await submitDocOp(res.docId, changes);
     }
@@ -653,8 +655,7 @@ async function annotateNewSheetPaths(ctx: Ctx, sheetNode: SNode, file: string): 
     if (!e) { try { const d = await readDoc(de.docId, "kicad_sch"); e = { docId: de.docId, doc: d, before: new Map(d.items), touched: new Set() }; loaded.set(t.file, e); } catch { failed.push(t.file); continue; } }
     const r = L.newSheetPathNodes(e.doc, t.path, project, () => ++page);
     for (const [id, n] of r.nodes) { const it = e.doc.items.get(id); if (it) { e.doc.items.set(id, Object.assign({}, it, { node: n })); e.touched.add(id); } }
-    const dir = t.file.split("/").slice(0, -1);
-    for (const s of r.subs) { const parts = dir.slice(); for (const x of normFile(s.file).split("/")) { if (!x || x === ".") continue; if (x === "..") parts.pop(); else parts.push(x); } todo.push({ file: parts.join("/"), path: s.path }); }
+    for (const s of r.subs) todo.push({ file: sheetPath(t.file, normFile(s.file)), path: s.path });
   }
   for (const [f, e] of loaded) {
     const ch: KChange[] = [];

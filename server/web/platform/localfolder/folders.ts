@@ -31,8 +31,10 @@ export async function pickFolder(): Promise<FileSystemDirectoryHandle | null> {
 /** Read and write access to a remembered folder.  Asking needs a click, so `ask` only from one. */
 export async function folderAccess(h: FileSystemDirectoryHandle, ask: boolean): Promise<boolean> {
   const p = h as unknown as PermHandle;
-  if ((await p.queryPermission({ mode: "readwrite" })) === "granted") return true;
-  return ask && (await p.requestPermission({ mode: "readwrite" })) === "granted";
+  const allowed = (await p.queryPermission({ mode: "readwrite" })) === "granted"
+    || (ask && (await p.requestPermission({ mode: "readwrite" })) === "granted");
+  if (ask && allowed) window.dispatchEvent(new Event("kc:folder-access"));
+  return allowed;
 }
 
 // ---------------------------------------------------------------- IndexedDB

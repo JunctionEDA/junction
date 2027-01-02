@@ -1159,7 +1159,9 @@ fn pcbs_of(p: &ProjectCtx) -> Vec<Pcb<'_>> {
 fn pcb_named<'a, 'p>(p: &ProjectCtx, pcbs: &'a [Pcb<'p>], pcb: &str, document: &str) -> Option<(&'a Pcb<'p>, String)> {
     let plain = |s: &str| s.trim().replace('\\', "/").to_lowercase();
     let (asked, said) = (plain(pcb).trim_end_matches('/').to_string(), plain(document));
-    let begins = |name: &str| !name.is_empty() && said.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+    // Keep document aliases intact even if a PCB has the same name (scopeToPcb).
+    let alias = matches!(said.as_str(), "board" | "pcb" | "the board" | "schematic" | "sch" | "root" | "the schematic");
+    let begins = |name: &str| !alias && !name.is_empty() && said.strip_prefix(name).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
     let fits = |x: &Pcb| [&x.folder, &x.name].into_iter().map(|n| n.to_lowercase()).find(|n| begins(n)).map(|n| n.len());
     let whole = p.docs.iter().find(|d| d.id.to_string() == said || d.path.to_lowercase() == said).filter(|_| !said.is_empty());
     let chosen = if !asked.is_empty() {
@@ -1939,6 +1941,11 @@ mod tests {
             assert_eq!(w("cad_move_board_part", json!({ "document": "Case", "part": "J1", "x": 5 })).split(", after").next(), Some(key.as_str()));
             assert_eq!(keys_of(&p, "undo_changes", json!({}), Some(board.id)), key);
         }
+        let p = project_of(&["Board/Board.kicad_pro", "Board/Board.kicad_pcb", "Board/Board.kicad_sch"]);
+        assert_eq!(keys_of(&p, "apply_changes", json!({ "document": "board", "edits": edit }), None), "design/board/board/board.kicad_pcb");
+        let p = project_of(&["Board/Board.kicad_pro", "Board/Board.kicad_pcb", "B/B.kicad_pro", "B/B.kicad_pcb"]);
+        assert_eq!(keys_of(&p, "apply_changes", json!({ "document": "board", "edits": edit }), None), "design/*");
+        assert_eq!(keys_of(&p, "apply_changes", json!({ "document": "Board/board", "edits": edit }), None), "design/board/board/board.kicad_pcb");
         // sheets of no PCB in a project with two: one more, at the root
         let p = project_of(&["A/A.kicad_pro", "A/A.kicad_pcb", "B/B.kicad_pro", "B/B.kicad_pcb", "old.kicad_pcb"]);
         let names: Vec<_> = pcbs_of(&p).iter().map(|x| (x.folder.clone(), x.name.clone(), x.docs.len())).collect();

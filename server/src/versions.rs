@@ -48,6 +48,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/projects/{id}/versions/{vid}/restore", post(restore_version))
         .route("/api/projects/{id}/restore", post(restore))
         .route("/api/projects/{id}/timeline", get(timeline))
+        .route("/api/projects/{id}/at", get(project_at))
         .route("/api/docs/{id}/at/{seq}", get(doc_at))
         .route("/api/docs/{id}/history", get(doc_history))
         .route("/api/projects/{id}/branches", get(list_branches).post(create_branch))
@@ -160,52 +161,58 @@ async fn head_points(pool: &PgPool, project_id: Uuid) -> AppResult<Vec<Point>> {
 /// edit: the other documents are taken at the same moment.
 async fn points_at(pool: &PgPool, project_id: Uuid, anchor: (Uuid, i64)) -> AppResult<Vec<Point>> {
     let (anchor_doc, anchor_seq) = anchor;
-    let when: Option<chrono::DateTime<chrono::Utc>> = sqlx::query_scalar(
-        "SELECT COALESCE((SELECT created_at FROM ops WHERE doc_id = $1 AND seq = $2),
-                         (SELECT created_at FROM snapshots WHERE doc_id = $1 AND seq = $2))",
+    let docs = persist::project_documents(pool, project_id).await?;
+    if anchor_seq < 0 || !docs.iter().any(|d| d.id == anchor_doc) {
+        return Err(AppError::NotFound);
+    }
+
+    // Resolve all the documents in a single read. seq is local to a document, so sibling
+    // sheets and boards must be looked up by the timestamp of the selected edit.
+    let ids: Vec<_> = docs.iter().map(|d| d.id).collect();
+    let points = sqlx::query(
+        "WITH anchor AS (
+           SELECT COALESCE((SELECT created_at FROM ops WHERE doc_id = $1 AND seq = $2),
+                           (SELECT created_at FROM snapshots WHERE doc_id = $1 AND seq = $2)) AS at
+         ), targets AS (
+           SELECT id, CASE WHEN id = $1 THEN $2 ELSE
+                    GREATEST((SELECT MAX(seq) FROM ops WHERE doc_id = docs.id AND created_at <= anchor.at),
+                             (SELECT MAX(seq) FROM snapshots WHERE doc_id = docs.id AND created_at <= anchor.at))
+                  END AS target
+           FROM unnest($3::uuid[]) AS docs(id) CROSS JOIN anchor
+         ), bases AS MATERIALIZED (
+           SELECT id, target,
+                  (SELECT MAX(seq) FROM snapshots WHERE doc_id = targets.id AND seq <= targets.target) AS base
+           FROM targets WHERE target IS NOT NULL
+         )
+         SELECT id, base, target,
+                (SELECT COUNT(*) FROM ops WHERE doc_id = bases.id AND seq > bases.base AND seq <= bases.target)
+                   = target - base AS complete
+         FROM bases WHERE base IS NOT NULL",
     )
     .bind(anchor_doc)
     .bind(anchor_seq)
-    .fetch_one(pool)
+    .bind(&ids)
+    .fetch_all(pool)
     .await?;
-    let mut out = Vec::new();
-    let mut found = false;
-    for doc in persist::project_documents(pool, project_id).await? {
-        if doc.id == anchor_doc {
-            found = true;
-            out.push(point_at(pool, &doc, anchor_seq).await?.ok_or_else(|| {
-                gone("That point in the history is no longer kept. Named versions are kept for good; everything else for 30 days.")
-            })?);
-            continue;
-        }
-        let Some(when) = when else { continue };
-        let seq: Option<i64> = sqlx::query_scalar(
-            "SELECT GREATEST((SELECT MAX(seq) FROM ops WHERE doc_id = $1 AND created_at <= $2),
-                             (SELECT MAX(seq) FROM snapshots WHERE doc_id = $1 AND created_at <= $2))",
-        )
-        .bind(doc.id)
-        .bind(when)
-        .fetch_one(pool)
-        .await?;
-        // No trace of it that early: the file did not exist yet.
-        let Some(seq) = seq else { continue };
-        if let Some(p) = point_at(pool, &doc, seq).await? {
-            out.push(p);
-        } else if let Some(snap) = sqlx::query_scalar::<_, Option<i64>>(
-            "SELECT MAX(seq) FROM snapshots WHERE doc_id = $1 AND seq <= $2",
-        )
-        .bind(doc.id)
-        .bind(seq)
-        .fetch_one(pool)
-        .await?
-        {
-            out.push(Point { doc_id: doc.id, path: doc.path.clone(), snap_seq: snap, seq: snap });
-        }
+    let mut by_id = HashMap::new();
+    for row in points {
+        let doc_id: Uuid = row.get("id");
+        let snap: i64 = row.get("base");
+        // A pruned journal can still supply the last whole-file snapshot for a sibling.
+        // The selected edit itself must always match exactly.
+        let seq = if row.get::<bool, _>("complete") { row.get("target") } else { snap };
+        by_id.insert(doc_id, (snap, seq));
     }
-    if !found {
-        return Err(AppError::NotFound);
+    if by_id.get(&anchor_doc).map(|p| p.1) != Some(anchor_seq) {
+        return Err(gone("That point in the history is no longer kept. Named versions are kept for good; everything else for 30 days."));
     }
-    Ok(out)
+    Ok(docs
+        .into_iter()
+        .filter_map(|doc| {
+            let &(snap_seq, seq) = by_id.get(&doc.id)?;
+            Some(Point { doc_id: doc.id, path: doc.path, snap_seq, seq })
+        })
+        .collect())
 }
 
 #[derive(Deserialize, Clone, Copy)]
@@ -804,6 +811,20 @@ async fn readable(state: &AppState, viewer: Option<User>, project_id: Uuid) -> A
     }
     let user = viewer.ok_or(AppError::Unauthorized)?;
     member(state, &user, project_id).await.map(|_| ())
+}
+
+/// Pin a read-only project view to the same cut used for naming, branching or restoring
+/// this edit. The client only needs to fetch the contents of documents it opens.
+async fn project_at(
+    State(state): State<AppState>,
+    MaybeAuthUser(viewer): MaybeAuthUser,
+    Path(id): Path<Uuid>,
+    axum::extract::Query(at): axum::extract::Query<At>,
+) -> AppResult<Response> {
+    readable(&state, viewer, id).await?;
+    let points = points_at(&state.pool, id, (at.doc_id, at.seq)).await?;
+    let docs: Vec<_> = points.iter().map(|p| json!({ "docId": p.doc_id, "seq": p.seq })).collect();
+    Ok(Json(json!({ "docs": docs })).into_response())
 }
 
 #[derive(Deserialize, Default)]
@@ -1802,6 +1823,49 @@ pub async fn merge(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    #[ignore = "requires TEST_DATABASE_URL with PostgreSQL temporary table access"]
+    async fn project_time_uses_each_files_own_sequence() {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .max_connections(1)
+            .connect(&std::env::var("TEST_DATABASE_URL").unwrap())
+            .await
+            .unwrap();
+        sqlx::raw_sql(
+            "CREATE TEMP TABLE documents (id uuid, project_id uuid, path text, doc_type text);
+             CREATE TEMP TABLE snapshots (doc_id uuid, seq bigint, created_at timestamptz);
+             CREATE TEMP TABLE ops (LIKE snapshots);
+             INSERT INTO documents SELECT md5(n::text)::uuid, md5('project')::uuid, n::text, 'sch'
+                FROM generate_series(1, 6) n;
+             UPDATE documents SET path = '.trash.collab/removed' WHERE path = '6';
+             INSERT INTO snapshots SELECT id, 0, '2026-01-01' FROM documents WHERE path <> '3';
+             INSERT INTO snapshots VALUES (md5('3')::uuid, 0, '2026-01-04'), (md5('5')::uuid, 7, '2026-01-02');
+             INSERT INTO ops VALUES (md5('1')::uuid, 1, '2026-01-03'),
+                                    (md5('1')::uuid, 2, '2026-01-03'),
+                                    (md5('2')::uuid, 1, '2026-01-02'),
+                                    (md5('2')::uuid, 2, '2026-01-02'),
+                                    (md5('2')::uuid, 3, '2026-01-04'),
+                                    (md5('4')::uuid, 2, '2026-01-02');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let id = async |s: &str| {
+            sqlx::query_scalar::<_, Uuid>("SELECT md5($1)::uuid").bind(s).fetch_one(&pool).await.unwrap()
+        };
+        let project = id("project").await;
+        let anchor = id("1").await;
+        let points = points_at(&pool, project, (anchor, 1)).await.unwrap();
+        let seqs: Vec<_> = points.iter().map(|p| (p.path.as_str(), p.seq)).collect();
+        // Same-time edits on the selected sheet stay exact. Omit newer and trashed
+        // files. With a gap in a sibling's journal, use its last complete snapshot.
+        assert_eq!(seqs, [("1", 1), ("2", 2), ("4", 0), ("5", 7)]);
+        assert!(points_at(&pool, project, (id("4").await, 2)).await.is_err());
+        assert!(points_at(&pool, project, (id("6").await, 0)).await.is_err());
+        assert!(points_at(&pool, project, (anchor, -1)).await.is_err());
+        assert!(points_at(&pool, project, (Uuid::nil(), 0)).await.is_err());
+    }
 
     #[test]
     fn labels_name_the_part() {

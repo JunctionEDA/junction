@@ -96,7 +96,7 @@ export function HistoryPane() {
               <span className="flex-none text-ink-3 text-xs font-mono">{clock(e.at)}</span>
             </button>];
         }
-        const r = e.r, here = !!view && view.docId === r.docId && view.versionId === null && view.seq === r.to;
+        const r = e.r, here = !!view && view.anchor.docId === r.docId && view.versionId === null && view.anchor.seq === r.to;
         return [head,
           <button type="button" key={`${r.docId}:${r.from}`} className={cx(ROW, here && "sel")} data-run={`${r.docId}:${r.to}`}
             onClick={() => dispatch({ type: "versions", cmd: "view", docId: r.docId, seq: r.to })}>

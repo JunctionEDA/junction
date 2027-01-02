@@ -8,7 +8,9 @@
 // joins the edit's undo step: Undo makes the file again with the content it had, Redo removes it again.  Cut keeps
 // the file (the sheet may be pasted back), as eeschema keeps it on disk.
 import { commitObservers, undoStack } from "./tools";
-import { allDocs, publishDocs, refreshDocs, topLevelSchematics } from "./doc";
+import { projectPathOf, publishDocs, refreshDocs, topLevelSchematics } from "./doc";
+import { sheetPath } from "../sheet-path";
+import { scopeKey } from "./pcbscope";
 import { state } from "./appstore";
 import { E } from "./state";
 import { api } from "./util";
@@ -16,12 +18,6 @@ import type { CommitOpts, UndoEntry } from "./types";
 
 type Entry = { docId: string; path: string; docType: string };
 
-const dirOf = (p: string): string => p.split("/").slice(0, -1).join("/");
-function joinPath(dir: string, rel: string): string {
-  const out: string[] = [];
-  for (const x of [...dir.split("/"), ...rel.replace(/\\/g, "/").split("/")]) { if (!x || x === ".") continue; if (x === "..") out.pop(); else out.push(x); }
-  return out.join("/");
-}
 /** The Sheetfile of a (sheet …) node, or "". */
 export function sheetFileOfNode(node: unknown[] | null | undefined): string {
   if (!node || node[0] !== "sheet") return "";
@@ -30,10 +26,10 @@ export function sheetFileOfNode(node: unknown[] | null | undefined): string {
   }
   return "";
 }
-/** The files the open sheet's sheets name, as project paths. */
-function filesHere(dir: string): Set<string> {
+/** The files the open sheet's sheets name, relative to the open PCB. */
+function filesHere(parent: string): Set<string> {
   const out = new Set<string>();
-  if (E.kdoc) for (const it of E.kdoc.items.values()) { const f = it.kind === "sheet" ? sheetFileOfNode(it.node) : ""; if (f) out.add(joinPath(dir, f)); }
+  if (E.kdoc) for (const it of E.kdoc.items.values()) { const f = it.kind === "sheet" ? sheetFileOfNode(it.node) : ""; if (f) out.add(sheetPath(parent, f)); }
   return out;
 }
 
@@ -44,23 +40,26 @@ function before(changes: unknown[], opts: CommitOpts | undefined): void {
   pending = null;
   if (!E.kdoc || E.kdoc.type !== "sch" || !state.doc || !state.project || E.viewOnly) return;
   if (opts && (opts.cut || opts.noUndo)) return;   // a cut sheet may be pasted back; a step with no undo has nowhere to keep the file
-  const dir = dirOf(state.doc.path); const files = new Set<string>();
+  const parent = state.doc.path; const files = new Set<string>();
   for (const c of changes as { id: string; kind: string }[]) {
     if (c.kind !== "REMOVED" && c.kind !== "MODIFIED") continue;
     const it = E.kdoc.items.get(c.id); const f = it && it.kind === "sheet" ? sheetFileOfNode(it.node) : "";
-    if (f) files.add(joinPath(dir, f));
+    if (f) files.add(sheetPath(parent, f));
   }
   if (files.size) pending = { docId: state.doc.docId, files };
 }
 
-async function removeFile(doc: Entry): Promise<{ path: string; content: string } | null> {
+async function removeFile(doc: Entry, inScope: () => boolean): Promise<{ path: string; content: string } | null> {
+  const expected = projectPathOf(doc.docId);
+  if (!expected) return null;
   // the edit's op goes out over the socket just before this request: a "still used" answer is tried again once it has landed
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      const r = await api(`/api/docs/${doc.docId}/remove-unused-sheet`, { method: "POST", body: "{}" }) as { ok?: boolean; path?: string; content?: string; reason?: string };
-      if (r && r.ok) {
+      if (!inScope() || projectPathOf(doc.docId) !== expected) return null;
+      const r = await api(`/api/docs/${doc.docId}/remove-unused-sheet?path=${encodeURIComponent(expected)}`, { method: "POST", body: "{}" }) as { ok?: boolean; path?: string; content?: string; reason?: string };
+      if (r?.ok && r.path === expected) {
         await refreshDocs();   // the file list follows at once (the server's notice brings everyone else's)
-        return { path: r.path || doc.path, content: r.content || "" };
+        return { path: doc.path, content: r.content || "" };
       }
       if (!r || !/still uses it/.test(r.reason || "")) return null;
     } catch (e) { return null; }
@@ -69,34 +68,47 @@ async function removeFile(doc: Entry): Promise<{ path: string; content: string }
   return null;
 }
 
-async function restoreFile(path: string, content: string): Promise<void> {
+async function restoreFile(file: Removed): Promise<void> {
+  const { path, content } = file;
   if (!state.project) return;
-  const res = await api(`/api/projects/${state.project.projectId}/docs`, { method: "POST", body: JSON.stringify({ path, docType: "kicad_sch" }) }) as { docId?: string; existing?: boolean } | null;
-  if (!res || !res.docId) return;
-  if (!res.existing) await api(`/api/docs/${res.docId}/snapshots?seq=0`, { method: "POST", headers: { "content-type": "text/plain" }, body: content });
+  const res = await api(`/api/projects/${state.project.projectId}/docs`, { method: "POST", body: JSON.stringify({ path, docType: "kicad_sch" }) }) as { docId?: string; path?: string; existing?: boolean } | null;
+  if (!res?.docId || res.path !== path || res.existing) return;
+  await api(`/api/docs/${res.docId}/snapshots?seq=0`, { method: "POST", headers: { "content-type": "text/plain" }, body: content });
+  file.restoredId = res.docId;
   await refreshDocs(); publishDocs();
 }
+
+type Removed = { path: string; content: string; restoredId?: string };
 
 function after(): void {
   const p = pending; pending = null;
   if (!p || !state.doc || state.doc.docId !== p.docId || !state.project) return;
   const step = undoStack[undoStack.length - 1] as UndoEntry | undefined; if (!step) return;
-  const here = filesHere(dirOf(state.doc.path));
+  const here = filesHere(state.doc.path);
   const tops = new Set(topLevelSchematics().map((t) => t.doc.docId));
-  const gone = Array.from(p.files).filter((f) => !here.has(f))
-    .map((f) => allDocs().find((d) => d.docType === "kicad_sch" && d.path === f))
+  // The sheet names and undo paths are PCB-relative. A project-wide lookup here
+  // would delete a root-level namesake when removing a sheet of a nested PCB.
+  const { docs, projectId } = state.project;
+  const key = scopeKey(projectId);
+  const inScope = () => !E.viewOnly && key === scopeKey(state.project?.projectId);
+  const gone = Array.from(p.files).filter((f) => f && !f.startsWith("../") && !here.has(f))
+    .map((f) => docs.find((d) => d.docType === "kicad_sch" && d.path === f))
     .filter((d): d is Entry => !!d && d.docId !== p.docId && !tops.has(d.docId));
   if (!gone.length) return;
   // the removals belong to this step: Undo brings the files back with the sheets, Redo removes them again
-  const removed: { path: string; content: string }[] = [];
-  const done = Promise.all(gone.map(async (d) => { const r = await removeFile(d); if (r) removed.push(r); }));
+  const removed: Removed[] = [];
+  const done = Promise.all(gone.map(async (d) => { const r = await removeFile(d, inScope); if (r) removed.push(r); }));
   const prevUndo = step.undoOthers, prevRedo = step.redoOthers;
-  step.undoOthers = () => { if (prevUndo) prevUndo(); void done.then(() => Promise.all(removed.map((r) => restoreFile(r.path, r.content)))); };
+  step.undoOthers = () => { if (prevUndo) prevUndo(); void done.then(() => inScope() ? Promise.all(removed.map(restoreFile)) : undefined); };
   step.redoOthers = () => {
     if (prevRedo) prevRedo();
     void done.then(async () => {
+      if (!inScope()) return;
       await refreshDocs();
-      for (const r of removed) { const d = allDocs().find((x) => x.docType === "kicad_sch" && x.path === r.path); if (d) await removeFile(d); }
+      for (const r of removed) {
+        const d = state.project?.docs.find((x) => x.docId === r.restoredId && x.path === r.path);
+        if (d && await removeFile(d, inScope)) r.restoredId = undefined;
+      }
     });
   };
 }

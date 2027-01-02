@@ -861,15 +861,10 @@ pub async fn project_info(
 /// The root sheet of a project: the schematic whose file name matches the
 /// project, else the shortest path (a top-level sheet beats a nested one).
 pub(crate) fn root_schematic(docs: &[persist::Document]) -> Option<&persist::Document> {
-    let pro_stem = docs
-        .iter()
-        .find(|d| d.doc_type == "kicad_pro")
-        .and_then(|d| d.path.rsplit('/').next())
-        .and_then(|b| b.strip_suffix(".kicad_pro"))
-        .map(str::to_string);
     let mut sheets: Vec<&persist::Document> = docs.iter().filter(|d| d.doc_type == "kicad_sch").collect();
-    if let Some(stem) = pro_stem {
-        if let Some(d) = sheets.iter().find(|d| d.path.rsplit('/').next() == Some(&format!("{stem}.kicad_sch"))) {
+    if let Some(pro) = docs.iter().find(|d| d.doc_type == "kicad_pro") {
+        let path = format!("{}.kicad_sch", pro.path.trim_end_matches(".kicad_pro"));
+        if let Some(d) = sheets.iter().find(|d| d.path == path) {
             return Some(d);
         }
     }
@@ -1726,7 +1721,7 @@ pub async fn transfer_project(
 #[derive(Deserialize)]
 pub struct BlankProjectRequest {
     pub name: String,
-    /// "pcb": start with a KiCad project at the root.  "empty": an empty project (the project shell's).  Absent:
+    /// "pcb": start with a KiCad project in its own folder.  "empty": an empty project (the project shell's).  Absent:
     /// as the creator's Mechanical CAD setting says (`blank_template`).
     #[serde(default)]
     pub template: Option<String>,
@@ -1743,8 +1738,17 @@ pub(crate) fn file_stem_for(name: &str) -> String {
         .chars()
         .map(|c| if c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | ' ') { c } else { '_' })
         .collect();
-    let stem = stem.trim().trim_matches('.').replace(' ', "_");
-    if stem.is_empty() { "untitled".into() } else { stem.chars().take(64).collect() }
+    let stem: String = stem.trim().trim_matches('.').replace(' ', "_").replace("..", "_").chars().take(64).collect();
+    let stem = stem.trim_end_matches('.');
+    if stem.is_empty() {
+        "untitled".into()
+    } else if crate::shell::valid_pcb_name(stem) {
+        stem.into()
+    } else {
+        // A project title may be a reserved directory or device name. Keep its
+        // display name and give the new folder and files a portable spelling.
+        format!("_{}_", stem.chars().take(62).collect::<String>())
+    }
 }
 
 /// The three files of a new, empty KiCad project named `stem`, as KiCad's project manager writes them for
@@ -1802,14 +1806,20 @@ pub(crate) fn pcb_stub_files(stem: &str) -> Vec<(String, Vec<u8>)> {
 
 /// Which template a blank project with none named starts from.  The project shell (a Home tab, several PCBs, part
 /// studios and assemblies) comes with Mechanical CAD (web/shared/cad.ts): a person who has it on gets an empty
-/// project, which opens on its Home tab; anybody else gets what the PCB editor has always made, a KiCad project at
-/// the root.
+/// project, which opens on its Home tab. The PCB editor starts with one PCB in its own folder.
 pub(crate) fn blank_template(cad: bool) -> &'static str {
     if cad { "empty" } else { "pcb" }
 }
 
-/// POST /api/projects/blank {name, template?}: start a project online.  `template: "pcb"` is a KiCad project at
-/// the root (a project file, a schematic and a board), which is also what an assistant's `create_project` asks
+/// A project starts with its first PCB alongside any later ones. Keep the
+/// filenames inside the KiCad files relative to the PCB's own directory.
+fn first_pcb_files(name: &str) -> Vec<(String, Vec<u8>)> {
+    let stem = file_stem_for(name);
+    pcb_stub_files(&stem).into_iter().map(|(file, data)| (format!("{stem}/{file}"), data)).collect()
+}
+
+/// POST /api/projects/blank {name, template?}: start a project online.  `template: "pcb"` is a KiCad project in
+/// its own folder (a project file, a schematic and a board), which is also what an assistant's `create_project` asks
 /// for.  `template: "empty"` is an empty project that opens on its Home tab, where a PCB, a part studio or an
 /// assembly is one click (web/platform/projecthome); its one document is the project's own (`project.jproj`,
 /// shell.rs): the order of the tabs, the folders, and the room everybody in the project meets in.  With no
@@ -1830,7 +1840,7 @@ pub async fn create_blank_project(
     };
     let files = match template {
         "empty" => vec![(crate::shell::SHELL_PATH.to_string(), crate::shell::SHELL_TEXT.as_bytes().to_vec())],
-        "pcb" => pcb_stub_files(&file_stem_for(name)),
+        "pcb" => first_pcb_files(name),
         other => return Err(AppError::BadRequest(format!("unknown template: {other}"))),
     };
     let project = persist::create_project(&state.pool, user.id, name, persist::public_unless_private(req.private, req.public)).await?;
@@ -2938,6 +2948,35 @@ pub async fn healthz(State(state): State<AppState>) -> AppResult<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_pcb_uses_one_folder_and_relative_kicad_filenames() {
+        let files = first_pcb_files("E2E blank: one/two");
+        let stem = "E2E_blank__one_two";
+        assert_eq!(files.len(), 3);
+        for ((path, _), kind) in files.iter().zip(["kicad_pro", "kicad_sch", "kicad_pcb"]) {
+            assert_eq!(path, &format!("{stem}/{stem}.{kind}"));
+            assert_eq!(doc_type_for(path), kind);
+        }
+        let pro: serde_json::Value = serde_json::from_slice(&files[0].1).unwrap();
+        assert_eq!(pro["meta"]["filename"], format!("{stem}.kicad_pro"));
+        assert!(pcb_stub_files(stem).iter().all(|(name, _)| !name.contains('/')));
+    }
+
+    #[test]
+    fn first_pcb_does_not_use_a_reserved_folder() {
+        for name in ["Main.collab", "Rev..B", "..", "Motor-backups", "Unit.kicad_block", "COM1", "nul.a", "Aux"] {
+            let stem = file_stem_for(name);
+            assert!(crate::shell::valid_pcb_name(&stem), "{name}");
+            // A later sheet is created through POST /docs, which checks the entire path.
+            for path in [format!("{stem}/{stem}.kicad_sch"), format!("{stem}/power.kicad_sch")] {
+                assert_eq!(safe_zip_name(&path).as_ref(), Some(&path));
+                assert!(!is_local_state_path(&path));
+                assert!(allowed_file(&path));
+                assert_eq!(doc_type_for(&path), "kicad_sch");
+            }
+        }
+    }
 
     #[test]
     fn preview_svg_rejects_active_content() {

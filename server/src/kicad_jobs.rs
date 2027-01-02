@@ -334,7 +334,7 @@ async fn job(State(state): State<AppState>, viewer: Viewer, Path(id): Path<Uuid>
     access::resolve(&state.pool, &viewer, doc.project_id).await?.ok_or(AppError::NotFound)?;
     // a schematic export is of the whole hierarchy, from the root sheet
     let docs = persist::project_documents(&state.pool, doc.project_id).await?;
-    let target = if doc.doc_type == "kicad_sch" { crate::http::root_schematic(&docs).cloned().unwrap_or(doc) } else { doc };
+    let target = if doc.doc_type == "kicad_sch" { crate::sheets::root_for(&state.pool, &docs, &doc).await? } else { doc };
     let stem = target.path.rsplit('/').next().unwrap_or("").rsplit_once('.').map(|(s, _)| s).unwrap_or("export").to_string();
     let (args, output) = plan(&opts, &target.doc_type, &stem)?;
     let cli = cli();

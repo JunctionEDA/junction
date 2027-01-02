@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { dispatch, useApp } from "../store";
-import type { BranchInfo, HistoryAt, HistoryView, VersionDialog, VersionsCmd } from "../store";
+import type { BranchInfo, HistoryView, VersionDialog, VersionsCmd } from "../store";
 import { ago, cx } from "../util";
 import { CloseMark } from "./Icon";
 
@@ -47,7 +47,7 @@ function Scrubber({ view }: { view: HistoryView }) {
         <button type="button" key={i} title={m.name} aria-label={m.name} data-mark={m.seq}
           className={cx("absolute top-0 w-2 h-2 -ml-1 p-0 rounded-full border cursor-pointer", m.named ? "bg-blue border-blue" : "bg-panel border-ink-3")}
           style={{ left: `calc(8px + (100% - 16px) * ${(m.seq - view.floor) / span})` }}
-          onClick={() => run({ cmd: "view", docId: view.docId, seq: m.seq })} />
+          onClick={() => run({ cmd: "viewVersion", versionId: m.versionId })} />
       ))}
       <input type="range" id="historyScrub" className="absolute left-0 right-0 bottom-0 w-full m-0 accent-[var(--blue)]" aria-label="Scrub through the history"
         min={view.floor} max={view.head} step={1} value={view.seq}
@@ -61,7 +61,8 @@ export function HistoryBar() {
   const versions = useApp((s) => s.versions.list);
   const inBranch = useApp((s) => !!s.versions.parentId);
   const role = useApp((s) => s.role);
-  const rect = useStageRect(!!view);
+  const inEditor = useApp(s => s.view === "editor");
+  const rect = useStageRect(!!view && inEditor);
   // Esc leaves the timeline, the arrows step through it (unless a dialog or a field has the keyboard)
   const dialogOpen = useApp((s) => !!s.versions.dialog);
   useEffect(() => {
@@ -70,18 +71,21 @@ export function HistoryBar() {
       const t = ev.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" && (t as HTMLInputElement).type !== "range" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.tagName === "K-SELECT")) return;
       if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); run({ cmd: "exit" }); }
-      else if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") { ev.preventDefault(); ev.stopPropagation(); run({ cmd: "step", by: (ev.key === "ArrowLeft" ? -1 : 1) * (ev.shiftKey ? 10 : 1) }); }
+      else if (inEditor && (ev.key === "ArrowLeft" || ev.key === "ArrowRight")) { ev.preventDefault(); ev.stopPropagation(); run({ cmd: "step", by: (ev.key === "ArrowLeft" ? -1 : 1) * (ev.shiftKey ? 10 : 1) }); }
     };
     window.addEventListener("keydown", key, true);
     return () => window.removeEventListener("keydown", key, true);
-  }, [!!view, dialogOpen]);
+  }, [!!view, dialogOpen, inEditor]);
   if (!view || !rect) return null;
   const editor = role === "editor";
   const version = view.versionId ? versions.find((v) => v.id === view.versionId) || null : null;
+  // A removed version's files need not match the timestamp of any one of its edits.
+  // Keep the picture, but never substitute its anchor for project-wide commands.
+  const missingVersion = !!view.versionId && !version;
   const atHead = view.seq >= view.head;
-  const at: HistoryAt = { docId: view.docId, seq: view.seq };
+  const at = view.anchor;
   const when = view.at ? stamp(view.at) : "";
-  const label = version ? (version.name || "Kept automatically") : atHead ? "Current version" : when || `Edit ${view.seq}`;
+  const label = version ? (version.name || "Kept automatically") : when || `Edit ${at.seq}`;
   const restoreLabel = version && version.name ? `"${version.name}"` : when ? `the version of ${when}` : "this version";
   const canCompare = !!(window as unknown as { CollabReview?: { openCompare?: unknown } }).CollabReview?.openCompare;
   return (
@@ -89,7 +93,7 @@ export function HistoryBar() {
       <div id="historyBanner" className="fixed z-40 flex items-center gap-2 px-3 py-1 rounded-md border border-line bg-panel shadow-panel text-sm text-ink pointer-events-none"
         style={{ left: rect.left + rect.width / 2, top: rect.top + 8, transform: "translateX(-50%)" }}>
         <span className="pill info">History</span>
-        <span>{atHead ? "This is the current version." : "You are looking at an earlier version. Nothing here can be edited."}</span>
+        <span>{missingVersion ? "This saved version is unavailable. Select another point or go back to current." : "You are looking at an earlier version. Nothing here can be edited."}</span>
       </div>
       <div id="historyBar" className="fixed z-40 flex flex-col gap-1.5 px-3 py-2 rounded-md border border-line bg-panel shadow-panel text-sm text-ink"
         style={{ left: rect.left + 12, width: Math.max(280, rect.width - 24), bottom: Math.max(8, window.innerHeight - rect.bottom + 12) }}>
@@ -111,11 +115,11 @@ export function HistoryBar() {
           {canCompare && !atHead ? <button type="button" className="btn sm" data-history-btn="compare" title="See what changed between this version and the current one" onClick={() => run({ cmd: "compare" })}>Compare with current</button> : null}
           {version
             ? <button type="button" className="btn sm" data-history-btn="rename" disabled={!editor} onClick={() => run({ cmd: "dialog", dialog: { kind: "rename", versionId: version.id, name: version.name || "", description: version.description } })}>{version.kind === "named" ? "Rename..." : "Name..."}</button>
-            : <button type="button" className="btn sm" data-history-btn="name" disabled={!editor} onClick={() => run({ cmd: "dialog", dialog: atHead ? { kind: "save" } : { kind: "save", at } })} title="Keep this point for good, under a name">Name...</button>}
+            : <button type="button" className="btn sm" data-history-btn="name" disabled={!editor || missingVersion} onClick={() => run({ cmd: "dialog", dialog: { kind: "save", at } })} title="Keep this point for good, under a name">Name...</button>}
           {version ? <button type="button" className="btn sm danger" data-history-btn="delete" disabled={!editor} onClick={() => run({ cmd: "dialog", dialog: { kind: "deleteVersion", versionId: version.id, label: version.name || "this version" } })}>Delete</button> : null}
-          {!inBranch ? <button type="button" className="btn sm" data-history-btn="branch" disabled={!editor} title="Start a branch from this version; the main line is not touched"
-            onClick={() => run({ cmd: "dialog", dialog: version ? { kind: "newBranch", versionId: version.id, from: restoreLabel } : atHead ? { kind: "newBranch", from: "the current version" } : { kind: "newBranch", at, from: restoreLabel } })}>Branch from here...</button> : null}
-          <button type="button" className="btn sm" data-history-btn="restore" disabled={!editor || atHead} title={editor ? "Make this the current version for everyone" : "Only editors can restore"}
+          {!inBranch ? <button type="button" className="btn sm" data-history-btn="branch" disabled={!editor || missingVersion} title="Start a branch from this version; the main line is not touched"
+            onClick={() => run({ cmd: "dialog", dialog: version ? { kind: "newBranch", versionId: version.id, from: restoreLabel } : { kind: "newBranch", at, from: restoreLabel } })}>Branch from here...</button> : null}
+          <button type="button" className="btn sm" data-history-btn="restore" disabled={!editor || missingVersion || view.loading || !!view.error} title={editor ? "Make this the current version for everyone" : "Only editors can restore"}
             onClick={() => run({ cmd: "dialog", dialog: version ? { kind: "restore", versionId: version.id, label: restoreLabel } : { kind: "restore", at, label: restoreLabel } })}>Restore...</button>
           <button type="button" className="btn sm primary" data-history-btn="done" onClick={() => run({ cmd: "exit" })}>Back to current</button>
         </div>

@@ -1,28 +1,33 @@
 // dialogs/subsheets.ts — the sub-sheet documents the open schematic's sheet symbols name, for the schematic tools that
 // look into them (Place Sheet Pins' importHierLabel, the ERC's sheet pin / hierarchical label checks).  A sheet's file
-// is found beside the open page (else by file name among the project's schematics), read with readDoc and cached by
+// is resolved relative to the open page, read with readDoc and cached by
 // the sheet's Sheetfile; every read refreshes the cache entry, so a later use sees the sub-sheet as it is now.
 // The editor's toolCtx reaches it through E.hooks.loadSheetDoc (the editor modules do not import the dialogs).
 import { readDoc, submitDocOp } from "./project";
 import { E, appState, pushUndoFor, undoStack } from "./editor";
 import { messageBox } from "./sch-items";
 import type { DocEntry } from "../../../shared/store";
+import { sheetAtPath } from "../sheet-path";
+import { historyPoint } from "../editor/history-point";
 import { subSheetDocs } from "../editor/subsheets";
 
 /** The project document a sheet symbol on the open page names, or null. */
 export function sheetDocEntry(sheet: KItem): DocEntry | null {
   const st = appState as unknown as { docs: DocEntry[] | null; docId: string | null };
   const docs = (st.docs || []) as DocEntry[], here = docs.find((d) => d.docId === st.docId);
-  const dir = here ? here.path.split("/").slice(0, -1).join("/") : "", f = sheet.file || "";
-  if (!f) return null;
-  const path = dir ? `${dir}/${f}` : f, all = docs.filter((d) => d.docType === "kicad_sch");
-  return all.find((d) => d.path === path) || all.find((d) => d.path.split("/").pop() === f.split("/").pop()) || null;
+  return here ? sheetAtPath(docs, here.path, sheet.file || "") || null : null;
 }
 
 /** Read the sub-sheet a sheet symbol names (null when the project has no such file or it cannot be read). */
 export async function loadSheetDoc(sheet: KItem): Promise<KDoc | null> {
   const entry = sheetDocEntry(sheet); if (!entry) return null;
-  try { const d = await readDoc(entry.docId, "kicad_sch"); if (sheet.file) subSheetDocs.set(sheet.file, d); return d; } catch (e) { return null; }
+  const parent = appState.docId, point = historyPoint();
+  try {
+    const d = await readDoc(entry.docId, "kicad_sch");
+    if (parent !== appState.docId || point !== historyPoint() || sheetDocEntry(sheet)?.docId !== entry.docId) return null;
+    if (sheet.file) subSheetDocs.set(sheet.file, d);
+    return d;
+  } catch (e) { return null; }
 }
 
 /**
@@ -49,14 +54,11 @@ export function dropIntoSheet(sheet: KItem, label: string, build: (sub: KDoc) =>
 
 /**
  * The project schematic a Sheetfile names, relative to the project path `from` (sheet-instances.ts SheetReader): the
- * file of that path, else the one of that name anywhere in the project, read as it is now.
+ * file at that path, read as it is now.
  */
 export async function readSheetFile(file: string, from: string): Promise<{ docId: string; path: string; doc: KDoc } | null> {
   const st = appState as unknown as { docs: DocEntry[] | null };
-  const dir = from.split("/").slice(0, -1).join("/"), f = String(file || "").replace(/\\/g, "/").replace(/^\/+/, ""); if (!f) return null;
-  const parts: string[] = []; for (const seg of (dir ? dir + "/" + f : f).split("/")) { if (seg === "..") parts.pop(); else if (seg && seg !== ".") parts.push(seg); }
-  const path = parts.join("/"), all = ((st.docs || []) as DocEntry[]).filter((d) => d.docType === "kicad_sch");
-  const entry = all.find((d) => d.path === path) || all.find((d) => d.path.split("/").pop() === f.split("/").pop()) || null;
+  const entry = sheetAtPath(st.docs || [], from, file);
   if (!entry) return null;
   return { docId: entry.docId, path: entry.path, doc: await readDoc(entry.docId, "kicad_sch") };
 }

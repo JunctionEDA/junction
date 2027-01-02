@@ -18,6 +18,14 @@ This needs a browser that can read and write folders: Chrome or Edge on a comput
 
 The folder is listed under **Local folders** on the Projects page. The browser asks for permission again when you reopen it in a new session. Opening it again first takes in any file you changed in the folder outside Junction. **Forget** removes it from the list and leaves the folder untouched.
 
+## Offline datasheets
+
+When you open or edit a local design, Junction's server fetches public HTTPS links ending in `.pdf` from the parts' **Datasheet** fields. It skips links with a login, query string, port or project variable. The browser saves one copy per link in `datasheets/` in your folder. These PDFs stay out of Junction's project sync. Like other local files, you can include them in a git commit.
+
+Downloads need read and write access to the folder. They pause in read-only and historical views. Junction leaves existing files alone and counts them toward the folder limit of 512 files or 256 MiB, whichever comes first. Each PDF can be up to 40 MiB.
+
+**Show Datasheet** opens the local copy when available. To stop downloads, clear **Download part PDFs to the project's datasheets folder for offline use** in **Preferences → Common → Local folders**. This keeps the PDFs you already have.
+
 ## Version control
 In the project, open the **Version Control** panel (View → Panels → Version Control). The folder is shown at the top, above the project's history.
 

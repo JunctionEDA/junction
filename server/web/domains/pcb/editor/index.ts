@@ -46,6 +46,7 @@ import { applyTheme, syncSchModes } from "./panes";
 import { cursorClick, placeCrosshair, noteMotion } from "./crosshair";
 import { installPcbRouting, pcbLayerKey } from "./pcbrouting";
 import { installProjectWatch } from "./projectwatch";
+import { installLocalDatasheets } from "./local-datasheet-watch";
 import { breakFollow, sendPresence } from "./peers";
 import { collapseSelectionTo, drawDrag, drawZoomRect, finishGroupDrag, finishZoomRect, measureCopy, measureDown, measureMove, measureUp, moveGroupDrag, openSelectionProperties, startGroupDrag } from "./pointer";
 import { fieldDragFrame } from "./field-guides";
@@ -1362,6 +1363,7 @@ installFpEditHandlers(HANDLERS);   // the Footprint Editor's File / Edit / Place
 store.slice("tool", { handled: Object.keys(HANDLERS) });
 installPcbRouting();
 installProjectWatch();
+installLocalDatasheets();
 installLibrary();   // window.KiCadLibrary + the placeFootprint / library browser actions (editor/library.ts)
 
 

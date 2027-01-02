@@ -82,7 +82,12 @@ const add = (id, ref) => ({ id, typeName: 'PCB_FOOTPRINT', kind: 'ADDED', sexpr:
 const del = (id) => ({ id, typeName: 'PCB_FOOTPRINT', kind: 'REMOVED' });
 function build(file, ops) {
   const items = new Map();
-  for (const m of file.matchAll(/\(uuid "([0-9a-f-]+)"\)/g)) items.set(m[1], { x: 0 });
+  // A branch may start with the moves already folded into its file. This fixture
+  // has one uuid and one placement per footprint, in mm. Ops use integer nm.
+  for (const fp of file.split("(footprint ").slice(1)) {
+    const id = fp.match(/\(uuid "([0-9a-f-]+)"\)/)[1];
+    items.set(id, { x: Math.round(Number(fp.match(/\(at ([-.\d]+)/)[1]) * 1e6) });
+  }
   for (const op of ops) for (const c of op.changes) {
     if (c.kind === 'ADDED') items.set(c.id, { x: 0 });
     else if (c.kind === 'REMOVED') items.delete(c.id);
@@ -149,6 +154,12 @@ check('the document as uploaded', same(await at(board.docId, 0), { 1: 0, 2: 0 })
 check('a point past the head does not exist', (await at(board.docId, 99)).status === 404);
 const eveAt = await call(eve, 'GET', `/api/docs/${board.docId}/at/head`);
 check('history of a private project is private', eveAt.status === 403, `got ${eveAt.status}`);
+const projectAt = `/api/projects/${pid}/at?docId=${board.docId}&seq=2`;
+check('the project point is private too', (await call(eve, 'GET', projectAt)).status === 403);
+const pinned = await call(bob, 'GET', projectAt);
+check('browsing from edit 2 resolves the untouched project file at its initial snapshot',
+  pinned.status === 200 && pinned.json.docs.find(d => d.docId === board.docId)?.seq === 2 &&
+  pinned.json.docs.find(d => d.docId === pro.docId)?.seq === 0, JSON.stringify(pinned.json));
 
 const hist = (await call(alice, 'GET', `/api/docs/${board.docId}/history`)).json;
 check('the edit index lists every edit with its author', hist.seqs.join() === '1,2,3,4,5' && hist.floor === 0 && hist.people.length === 2 && hist.who[1] !== hist.who[0], JSON.stringify(hist).slice(0, 200));

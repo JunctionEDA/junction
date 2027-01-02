@@ -155,13 +155,17 @@ try {
   // ---- a project from before: KiCad's files at the root
   const oldName = `Shell MCP old ${Date.now().toString(36)}`;
   const old = await api('POST', '/api/projects/blank', { name: oldName, template: 'pcb' });
+  // Reproduce a legacy project in this test database. New projects always get a PCB folder.
+  sql(`UPDATE documents SET path = split_part(path, '/', 2) WHERE project_id = '${old.projectId}' AND path LIKE '%/%'`);
   const o = await call('get_design_overview', { project: oldName });
   check('a project with KiCad\'s files at its root answers as it always did: no PCB to name, nothing added to the result', !o.isError && o.data && o.data.pcb === undefined && o.data.pcbs === undefined, o.text.slice(0, 200));
   const oEdit = await call('apply_changes', { project: oldName, document: 'schematic', title: 'old', edits: [{ op: 'add_text', text: 'old project', x: 50, y: 50 }] });
   await new Promise((r) => setTimeout(r, 1200));
   check('and its schematic is edited by "schematic"', !oEdit.isError && /old project/.test((await now(old.docs.find((d) => d.docType === 'kicad_sch').docId)).text), oEdit.text);
-  const made = await call('create_project', { name: `Shell MCP made ${Date.now().toString(36)}` });
-  check('create_project still makes a project with a schematic and a board', !made.isError && made.data && made.data.documents.some((p) => p.endsWith('.kicad_sch')) && made.data.documents.some((p) => p.endsWith('.kicad_pcb')), made.text);
+  const madeName = `Shell MCP made ${Date.now().toString(36)}`, stem = madeName.replaceAll(' ', '_');
+  const made = await call('create_project', { name: madeName });
+  check('create_project puts the first PCB in its own folder', !made.isError && made.data?.documents.length === 3
+    && ['kicad_pro', 'kicad_sch', 'kicad_pcb'].every((ext) => made.data.documents.includes(`${stem}/${stem}.${ext}`)), made.text);
   for (const p of [pid, old.projectId, made.data && made.data.project_id]) if (p) await fetch(`${BASE}/api/projects/${p}?permanent=true`, { method: 'DELETE', headers: { authorization: `Bearer ${ada}` } });
 } catch (e) {
   check('the script ran to its end', false, String(e && e.stack || e));

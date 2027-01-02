@@ -14,6 +14,7 @@ import type { DiffPairDim, LayerPairPreset, PcbSizes, SizeUnits, ViaDim } from "
 import type { RoutingState } from "../../../shared/store";
 import { setToggles, state, store } from "./appstore";
 import { E } from "./state";
+import { historyPoint } from "./history-point";
 import { scopeKey } from "./pcbscope";
 import { runModuleAction, toolCtx } from "./tools";
 import { openBoardSetup } from "./pcbdialogs/board-setup";
@@ -115,7 +116,9 @@ function ensureProject(): void {
   const pid = projectId(); if (pid === seenProject) return;
   seenProject = pid; const pro = proDoc(); const st = R();
   if (!pid || !pro) { st.layerPairPresets = []; st.load(undefined); return; }
-  api(`/api/docs/${pro.docId}/content?v=${Date.now()}`).then((t: unknown) => {
+  const point = historyPoint();
+  const content = point ? point.background(pro.docId).then(d => d.file) : api(`/api/docs/${pro.docId}/content?v=${Date.now()}`);
+  content.then((t: unknown) => {
     if (projectId() !== pid) return;
     const text = typeof t === "string" ? t : JSON.stringify(t);
     E.proSettings = text; st.layerPairPresets = presetsFromProject(text);

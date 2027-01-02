@@ -6,6 +6,7 @@
 // (library/sources.ts): the project's own, then the official ones.  The symbol is drawn as the Symbol Editor draws one
 // (KiCadCanvas.parseLibSymbol) without its hidden pins and fields.
 import { h } from "../dialogs/dom";
+import { openDatasheet } from "../dialogs/browse-cells";
 import { E, isSch, toast } from "../dialogs/editor";
 import { messageBox } from "../dialogs/sch-items";
 import { ensureStyle, icon, meta, showMenu, closeMenus, type MenuEntry } from "../symedit/ui";
@@ -227,7 +228,7 @@ function unitDisplayName(u: number): string {
 function showDatasheet(): void {
   const info = S.node ? symbolInfo(S.node) : null; const url = info ? info.datasheet.trim() : "";
   if (!url || url === "~") { toast("No datasheet defined.", 8000, undefined, "error"); return; }
-  if (/^https?:/i.test(url)) window.open(url, "_blank", "noopener"); else toast("Datasheet: " + url);
+  if (/^https?:/i.test(url)) openDatasheet(url); else toast("Datasheet: " + url);
 }
 function addToSchematic(): void {
   if (!canAdd() || !S.node) return;

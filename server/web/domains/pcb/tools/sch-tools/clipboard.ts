@@ -10,7 +10,7 @@ import { strNumCmp } from "./erc";
 import { IMAGE_PPI, bytesToBase64, imageNode, imageSize, junctionNode } from "./nodes";
 import { cloneNode, shiftNode } from "./orient";
 import { deleteChanges } from "./selection-edits";
-import { baseName, currentDoc, dirName, ensureSheetDoc, joinPath, normSheetFile, sheetInstance, sheetPathHere } from "./sheets";
+import { currentDoc, dirName, ensureSheetDoc, joinPath, normSheetFile, sheetInstance, sheetPathHere } from "./sheets";
 import { K, S, TEXT_KINDS, kid, kids, num, ptsOf, str, uuidOf } from "./state";
 import { startCarry } from "./carry";
 import { switchTool } from "./junction";
@@ -304,7 +304,7 @@ export function pastedSheetRecursion(ctx: SchCtx, file: string, destFile?: strin
   const src: string[] = [], seen = new Set<string>(), todo = [sheetFilePath(ctx, file)];
   const docOf = (f: string): KDoc | null => {
     const d = h ? h.docs.get(f) : null; if (d) return d;
-    const sd = ctx.sheetDocs, v = sd ? (sd instanceof Map ? sd.get(f) || sd.get(baseName(f)) : sd[f] || sd[baseName(f)]) : null;
+    const sd = ctx.sheetDocs, v = sd ? (sd instanceof Map ? sd.get(f) : sd[f]) : null;
     return v && typeof v !== "string" ? v : null;
   };
   while (todo.length && src.length < 500) {

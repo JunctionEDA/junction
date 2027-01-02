@@ -9886,6 +9886,19 @@
     return true;
   }
 
+  // web/domains/pcb/sheet-path.ts
+  function sheetPath(parent, file) {
+    file = file.replace(/\\/g, "/");
+    if (!file || file.startsWith("/") || file.includes(":") || file.includes("\0")) return "";
+    const path = parent.replace(/\\/g, "/").split("/").slice(0, -1);
+    for (const part of file.split("/")) {
+      if (!part || part === ".") continue;
+      if (part === ".." && path.length && path[path.length - 1] !== "..") path.pop();
+      else path.push(part);
+    }
+    return path.join("/");
+  }
+
   // web/domains/pcb/tools/sch-tools/sheets.ts
   var SHEET_EXT = ".kicad_sch";
   var baseName = (p) => str(p).split("/").pop();
@@ -9895,18 +9908,7 @@
     return s.join("/");
   };
   function joinPath(dir, file) {
-    const parts = [];
-    for (const p of (dir + "/" + file).split("/")) {
-      if (p === "..") parts.pop();
-      else if (p && p !== ".") parts.push(p);
-    }
-    return parts.join("/");
-  }
-  function existingSheet(ctx, target, file) {
-    const docs = schDocs(ctx), exact = docs.find((d) => d.path === target) || docs.find((d) => d.path === file);
-    if (exact || file.includes("/")) return exact;
-    const matches2 = docs.filter((d) => baseName(d.path) === file);
-    return matches2.length === 1 ? matches2[0] : void 0;
+    return sheetPath(dir ? dir + "/" : "", file);
   }
   function relPath(dir, path) {
     const a = dir ? dir.split("/") : [], b = path.split("/");
@@ -9924,12 +9926,12 @@
       if (d) return d;
     }
     if (ctx.docPath) return { path: ctx.docPath };
-    const pro = (ctx.docs || []).find((d) => d && d.docType === "kicad_pro"), stem = pro ? baseName(pro.path).replace(/\.kicad_pro$/, "") : null;
-    return stem && docs.find((d) => baseName(d.path) === stem + SHEET_EXT) || docs.slice().sort((x, y) => x.path.split("/").length - y.path.split("/").length || x.path.length - y.path.length)[0] || null;
+    const pro = (ctx.docs || []).find((d) => d && d.docType === "kicad_pro"), stem = pro ? pro.path.replace(/\.kicad_pro$/, "") : null;
+    return stem && docs.find((d) => d.path === stem + SHEET_EXT) || docs.slice().sort((x, y) => x.path.split("/").length - y.path.split("/").length || x.path.length - y.path.length)[0] || null;
   }
   function normSheetFile(file) {
-    file = str(file).trim().replace(/\\/g, "/").replace(/^\/+/, "");
-    if (!file) return "";
+    file = str(file).trim().replace(/\\/g, "/");
+    if (!file || file.startsWith("/")) return "";
     if (!/\.kicad_sch$/i.test(file)) file += SHEET_EXT;
     return file;
   }
@@ -9944,11 +9946,14 @@
     file = normSheetFile(file);
     if (!file) throw new Error("no sheet file name");
     const cur = currentDoc(ctx), dir = cur ? dirName(cur.path) : "", target = joinPath(dir, file);
-    const found = existingSheet(ctx, target, file);
+    if (!target) throw new Error("Invalid sheet path");
+    const found = schDocs(ctx).find((d) => d.path === target);
     if (found) return { file: relPath(dir, found.path), docId: found.docId, created: false };
+    if (target.startsWith("../")) throw new Error("The new sheet is outside this PCB");
     if (typeof ctx.api !== "function" || !ctx.project || !ctx.project.projectId) throw new Error("this session cannot create sheet files");
     const res = await ctx.api(`/api/projects/${ctx.project.projectId}/docs`, { method: "POST", body: JSON.stringify({ path: target, docType: "kicad_sch" }) });
     if (!res || !res.docId) throw new Error("no document id returned");
+    if (res.path !== target) throw new Error("The server returned a different sheet path");
     if (!res.existing) await ctx.api(`/api/docs/${res.docId}/snapshots?seq=0`, { method: "POST", headers: { "content-type": "text/plain" }, body: seed !== void 0 ? seed : emptySheetDoc(Number(ctx.doc?.version) || 0) });
     const entry = { docId: res.docId, path: res.path || target, docType: "kicad_sch" };
     if (Array.isArray(ctx.docs) && !ctx.docs.some((d) => d && d.docId === entry.docId)) ctx.docs.push(entry);
@@ -10053,10 +10058,11 @@
       try {
         file = normSheetFile(file);
         const cur = currentDoc(ctx), dir = cur ? dirName(cur.path) : "", target = joinPath(dir, file);
-        const exists = existingSheet(ctx, target, file);
+        const exists = schDocs(ctx).find((d) => d.path === target);
         if (exists && root.KDialogs && root.KDialogs.confirm && !await root.KDialogs.confirm("Confirmation", `'${baseName(file)}' already exists.
 
 Link '${target}' to this file?`)) return null;
+        if (S.sheetJob !== job || ctx.doc !== doc) return null;
         const ref = await ensureSheetDoc(ctx, file, opts && opts.seed);
         if (S.sheetJob !== job || ctx.doc !== doc) return null;
         const fp = kids(node, "property").find((q) => /^Sheet ?file$/i.test(str(q[1])));
@@ -10495,7 +10501,7 @@ Link '${target}' to this file?`)) return null;
   }
   async function pastedSheetInstanceChanges(read, o) {
     const t = new Touched(read);
-    const update = async (file, from, sheetPath, clip, chain, depth) => {
+    const update = async (file, from, sheetPath2, clip, chain, depth) => {
       if (depth > 64) return;
       const f = await t.get(file, from);
       if (!f) return;
@@ -10513,12 +10519,12 @@ Link '${target}' to this file?`)) return null;
             if (!hit) project = src.project;
             const r = kid(pa, "reference");
             if (r) r[1] = stripSourceSuffix(str(r[1]), sourceRefSuffix(str(src.pa[1]), chain, o.imported.inProject));
-          } else pa = ["path", sheetPath, ["reference", fieldRef(node)], ["unit", unitOf2(node)]];
+          } else pa = ["path", sheetPath2, ["reference", fieldRef(node)], ["unit", unitOf2(node)]];
         } else {
           const hit = instanceEntries(node).find((e) => str(e.pa[1]).endsWith(clipTail));
-          pa = hit ? deep(hit.pa) : ["path", sheetPath, ["reference", fieldRef(node)], ["unit", unitOf2(node)]];
+          pa = hit ? deep(hit.pa) : ["path", sheetPath2, ["reference", fieldRef(node)], ["unit", unitOf2(node)]];
         }
-        pa[1] = sheetPath;
+        pa[1] = sheetPath2;
         if (!o.keep) {
           const r = kid(pa, "reference");
           if (r) r[1] = str(r[1]).replace(/\?$/, "").replace(/\d+$/, "") + "?";
@@ -10526,12 +10532,12 @@ Link '${target}' to this file?`)) return null;
         putInstance(node, project, pa);
         t.touch(f, it);
         it.node.splice(0, it.node.length, ...node);
-        list.push({ node: it.node, path: sheetPath, doc: f.doc });
+        list.push({ node: it.node, path: sheetPath2, doc: f.doc });
       }
-      if (list.length) o.annotate(list, sheetPath);
+      if (list.length) o.annotate(list, sheetPath2);
       for (const it of Array.from(f.doc.items.values())) if (it.kind === "sheet") {
         const sub = sheetFileOf2(it.node);
-        if (sub) await update(sub, f.path, sheetPath + "/" + it.id, clip.concat(it.id), chain.concat([it.node]), depth + 1);
+        if (sub) await update(sub, f.path, sheetPath2 + "/" + it.id, clip.concat(it.id), chain.concat([it.node]), depth + 1);
       }
     };
     for (const p of o.herePaths) for (const s of o.sheets) if (s.file) await update(s.file, o.hereFile, p + "/" + s.id, [s.clipId], [s.src || null], 0);
@@ -10866,7 +10872,7 @@ ${body}
     const docOf = (f) => {
       const d = h ? h.docs.get(f) : null;
       if (d) return d;
-      const sd = ctx.sheetDocs, v = sd ? sd instanceof Map ? sd.get(f) || sd.get(baseName(f)) : sd[f] || sd[baseName(f)] : null;
+      const sd = ctx.sheetDocs, v = sd ? sd instanceof Map ? sd.get(f) : sd[f] : null;
       return v && typeof v !== "string" ? v : null;
     };
     while (todo.length && src.length < 500) {
@@ -16849,7 +16855,7 @@ was dropped because the destination already has the sheet or one of its subsheet
     const asMap = sheetDocs, asObj = sheetDocs;
     const get = (k) => typeof asMap.get === "function" ? asMap.get(k) : asObj[k];
     const file = sheet.file || str((kids(sheet.node, "property").find((p) => str(p[1]) === "Sheetfile") || [])[2]);
-    let d = get(file) || get(baseName(file)) || get(sheet.id);
+    let d = get(file) || get(sheet.id);
     if (!d) return null;
     if (typeof d === "string") {
       try {

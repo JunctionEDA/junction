@@ -173,7 +173,7 @@ export async function offerWrlMigrationOnLoad(ctx: ToolCtx): Promise<void> {
   if (!doc || doc.type !== "pcb") return;
   await L.offerWrlMigration({
     items: () => doc.items.values(),
-    current: () => E.kdoc === doc,
+    current: () => E.kdoc === doc && !E.history && !E.viewOnly,
     env: () => ({ projectFiles: projectFiles(), boardEmbedded: boardEmbedded(doc) }),
     kicadModels,
     copy: (nd) => KiCadCanvas.parse(KiCadCanvas.serialize(nd)) as SNode,

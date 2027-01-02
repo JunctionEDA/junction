@@ -68,6 +68,8 @@ export function ProjectHome() {
   const shell = useProjectShell();
   const { projectId, name, docs, elements, room, canEdit, canCopy, ctx, tick } = shell;
   const me = useApp((s) => s.me);
+  const history = useApp(s => s.versions.view);
+  const saved = useApp(s => s.versions.list.find(v => v.id === s.versions.view?.versionId));
   const cad = useApp(cadEnabled);
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<Sort>("name");
@@ -212,8 +214,8 @@ export function ProjectHome() {
     );
     const subject = !canCopy ? null : r.kind === "folder" ? folderSubject(r.path, docs) : r.element ? elementSubject(r.element) : fileSubject(r.doc!);
     if (subject) items.push({ id: "transfer", label: canEdit ? "Copy or move to another project…" : "Copy to another project…", icon: "projects", run: () => setTransfer(subject) });
-    if (r.doc) items.push({ id: "download", label: "Download", icon: "download", run: () => download(r.doc!) });
-    if (r.element && r.element.pcb) items.push({ id: "zip", label: "Download the project (.zip)", icon: "download", run: () => { location.href = `/api/projects/${ctx.projectId}/archive`; } });
+    if (!history && r.doc) items.push({ id: "download", label: "Download", icon: "download", run: () => download(r.doc!) });
+    if (!history && r.element && r.element.pcb) items.push({ id: "zip", label: "Download the project (.zip)", icon: "download", run: () => { location.href = `/api/projects/${ctx.projectId}/archive`; } });
     if (r.kind !== "folder") items.push({ id: "link", label: "Copy link", icon: "link", disabled: !canOpen(r), run: () => { const id = r.element ? (r.element.pcb ? (r.element.pcb.schematic || r.element.pcb.boards[0] || { docId: r.element.key }).docId : r.element.key) : r.doc!.docId; void navigator.clipboard?.writeText(`${location.origin}/p/${ctx.projectId}/edit?doc=${id}`).then(() => toast("Link copied")); } });
     if (canEdit) items.push("-", { id: "delete", label: "Delete…", icon: "trash", danger: true, disabled: !can, run: () => void remove(r) });
     setMenu({ at, items, title: r.name });
@@ -350,7 +352,7 @@ export function ProjectHome() {
     return { by, login: f && f.updatedBy ? f.updatedBy.login : "", when: f ? ago(f.updatedAt || undefined) : "", exact: f && f.updatedAt ? new Date(f.updatedAt).toLocaleString() : "" };
   };
   const thumbOf = (e: El | undefined, d: DocEntry | undefined): DocEntry | undefined =>
-    e ? (e.pcb ? e.pcb.boards.find((b) => b.hasPreview) || (e.pcb.schematic && e.pcb.schematic.hasPreview ? e.pcb.schematic : undefined) : e.doc && e.doc.hasPreview ? e.doc : undefined) : d && d.hasPreview ? d : undefined;
+    history ? undefined : e ? (e.pcb ? e.pcb.boards.find((b) => b.hasPreview) || (e.pcb.schematic && e.pcb.schematic.hasPreview ? e.pcb.schematic : undefined) : e.doc && e.doc.hasPreview ? e.doc : undefined) : d && d.hasPreview ? d : undefined;
   const peopleOn = (e: El | undefined, d: DocEntry | undefined): RoomMember[] =>
     e ? room.members.filter((m) => m.tab && elementOfTab([e], m.tab) === e) : d ? room.members.filter((m) => m.tab === d.docId) : [];
 
@@ -360,11 +362,12 @@ export function ProjectHome() {
     const where = e.pcb ? e.pcb.dir : e.doc ? e.doc.path : "";
     return (
       <li key={e.key} className="hp-item grid" style={{ animation: "none" }} data-card={e.key} data-card-name={e.name} data-card-type={e.type}>
-        <a className="hp-item-link" href={`/p/${ctx.projectId}/edit?doc=${linkDoc(e)}`} draggable={false} aria-label={`Open ${e.name}`} title={where}
-          onClick={(ev) => { if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0) return; ev.preventDefault(); openRow(r); }}
+        <a className="hp-item-link" href={history ? undefined : `/p/${ctx.projectId}/edit?doc=${linkDoc(e)}`} role={history ? "button" : undefined} tabIndex={history ? 0 : undefined} draggable={false} aria-label={`Open ${e.name}`} title={where}
+          onClick={(ev) => { if (!history && (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey || ev.button !== 0)) return; ev.preventDefault(); openRow(r); }}
           onContextMenu={(ev) => { ev.preventDefault(); rowMenu(r, { x: ev.clientX, y: ev.clientY }); }}
           onKeyDown={(ev) => {
-            if (ev.key === "F2" && manageable(r)) { ev.preventDefault(); startRename(r); }
+            if (history && (ev.key === "Enter" || ev.key === " ")) { ev.preventDefault(); openRow(r); }
+            else if (ev.key === "F2" && manageable(r)) { ev.preventDefault(); startRename(r); }
             else if (ev.key === "Delete" && manageable(r)) { ev.preventDefault(); void remove(r); }
             else if (ev.key === "ContextMenu" || (ev.shiftKey && ev.key === "F10")) { ev.preventDefault(); const b = ev.currentTarget.getBoundingClientRect(); rowMenu(r, { x: b.left + 24, y: b.top + 24 }); }
           }}>
@@ -462,7 +465,11 @@ export function ProjectHome() {
         ev.preventDefault(); const onto = dropRow(ev); setDropOn(null);
         void filesFromDrop(ev.dataTransfer).then((list) => bringIn(list.map((f) => ({ path: f.path, file: f.file })), onto));
       }}>
-      {toolbar}
+      {history ? <div id="historyBar" className="flex flex-none items-center gap-2 px-3 py-1.5 border-b border-line bg-bench text-sm">
+        <span className="pill info">History</span>
+        <span id="historyWhere" className="truncate">{saved?.name || (history.at ? new Date(history.at).toLocaleString() : `Edit ${history.anchor.seq}`)} · Read-only</span>
+        <button className="btn sm primary ml-auto" type="button" data-history-btn="done" onClick={() => dispatch({ type: "versions", cmd: "exit" })}>Back to current</button>
+      </div> : toolbar}
       {trash ? <TrashDialog projectId={ctx.projectId} onChanged={() => void ctx.refresh()} onClose={() => setTrash(false)} /> : null}
       {transfer ? <TransferDialog projectId={ctx.projectId} subject={transfer} canMove={canEdit} onMoved={() => void ctx.refresh()} onClose={() => setTransfer(null)} /> : null}
       {note ? <div className="flex-none px-3 py-1.5 border-b border-line bg-bench text-ink-2" role="status" data-home-upload>{note}</div> : null}

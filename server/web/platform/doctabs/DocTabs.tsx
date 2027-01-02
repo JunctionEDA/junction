@@ -105,6 +105,7 @@ export function DocTabs() {
   const myId = useApp((s) => (s.me ? s.me.id : 0));
   const openDocType = useApp((s) => s.document.doc?.docType || null);
   const hasDoc = useApp((s) => s.document.hasDoc);
+  const history = useApp(s => !!s.versions.view);
   const shell = useProjectShell();
   const { projectId, docs, elements: allElements, current, canEdit, canCopy, room, ctx } = shell;
   // The bar is there only for somebody who has Mechanical CAD on (web/shared/cad.ts), and so is a part studio's
@@ -364,7 +365,7 @@ export function DocTabs() {
   const marker = (key: string | null): boolean => !!drag && drag.before === key && drag.key !== key;
 
   const hover = (docId: string | undefined, ev: React.PointerEvent) => {
-    if (!docId || drag) return;
+    if (history || !docId || drag) return;
     const r = ev.currentTarget.getBoundingClientRect();
     window.clearTimeout(thumbTimer.current);
     thumbTimer.current = window.setTimeout(() => setThumb({ docId, x: r.left, y: r.top, v: Math.floor(Date.now() / 30000) }), 350);
@@ -558,7 +559,7 @@ export function DocTabs() {
       {arrow(1, overflow.right)}
       {note ? <span className="flex flex-none items-center px-3 text-ink-2 truncate max-w-[40%]" role="status" data-doc-upload>{note}</span> : null}
       {notice ? <span className="flex flex-none items-center px-3 text-ink-2 truncate max-w-[40%]" role="status" data-docs-notice>{notice}</span> : null}
-      {thumb && !menu && !renaming && !adding && !manager && !drag ? (
+      {!history && thumb && !menu && !renaming && !adding && !manager && !drag ? (
         <div className="fixed z-[55] p-1 rounded-md border border-line bg-panel shadow-panel pointer-events-none" data-doc-thumb={thumb.docId} style={{ left: Math.min(thumb.x, window.innerWidth - 260), bottom: window.innerHeight - thumb.y + 4 }}>
           <img className="block w-60 h-auto rounded-sm bg-canvas" alt="" src={`/api/docs/${thumb.docId}/preview.svg?v=${thumb.v}`} onError={() => setThumb(null)} />
           {(() => { const c = elements.find((x) => x.key === thumb.docId); const st = c ? staleOf(c) : []; return st.length ? <p className="flex items-center gap-1.5 w-60 m-0 px-1 pt-1.5 pb-0.5 font-sans text-sm text-ink-2" data-thumb-stale><Attention />The board changed after {c!.name} last rebuilt it. Open it to bring it up to date.</p> : null; })()}

@@ -338,8 +338,16 @@ await fetch(`${BASE}/api/projects/${project.projectId}/star`, { method: 'DELETE'
 await fetch(`${BASE}/api/me/cad`, { method: 'PUT', headers: jsonA, body: JSON.stringify({ enabled: false }) });
 const blankRes = await fetch(`${BASE}/api/projects/blank`, { method: 'POST', headers: jsonA, body: JSON.stringify({ name: 'E2E blank: one/two' }) });
 const blank = await blankRes.json();
-check('blank project: a project file, a schematic and a board with a safe file name', blankRes.status === 200 && blank.docs?.length === 3
-  && blank.docs.every(d => !/[\/:]/.test(d.path.replace(/\.kicad_\w+$/, ''))), JSON.stringify(blank.docs?.map(d => d.path)));
+const blankStem = 'E2E_blank__one_two';
+check('blank project creates all three KiCad files in one safe PCB folder', blankRes.status === 200 && blank.docs?.length === 3
+  && ['kicad_pro', 'kicad_sch', 'kicad_pcb'].every(t => blank.docs.some(d => d.docType === t && d.path === `${blankStem}/${blankStem}.${t}`)), JSON.stringify(blank.docs?.map(d => d.path)));
+for (const name of ['Power.collab', 'Power-backups', 'Rev..B']) {
+  const p = await (await fetch(`${BASE}/api/projects/blank`, { method: 'POST', headers: jsonA, body: JSON.stringify({ name, template: 'pcb' }) })).json();
+  const dir = p.docs?.find(d => d.docType === 'kicad_pro')?.path.split('/')[0];
+  const path = `${dir}/power.kicad_sch`;
+  const child = await fetch(`${BASE}/api/projects/${p.projectId}/docs`, { method: 'POST', headers: jsonA, body: JSON.stringify({ path, docType: 'kicad_sch' }) });
+  check(`the PCB for "${name}" accepts a new sheet beside its project file`, p.name === name && dir && dir !== name && p.docs.every(d => d.path.startsWith(dir + '/')) && child.ok && (await child.json()).path === path, `${child.status} ${path}`);
+}
 const emptyRes = await fetch(`${BASE}/api/projects/blank`, { method: 'POST', headers: jsonA, body: JSON.stringify({ name: 'E2E blank: one/two', template: 'empty' }) });
 const empty = await emptyRes.json();
 check('blank project with template "empty": only the project\'s own document (no schematic, no board)', emptyRes.status === 200 && empty.docs?.length === 1

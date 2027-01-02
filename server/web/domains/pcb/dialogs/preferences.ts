@@ -471,6 +471,10 @@ export function openPreferences(page?: string, staged?: Staged): void {
               { id: "kd-pref-warpmove", title: "The crosshair moves to the moved object's anchor (a browser cannot move the mouse pointer)" })),
             h("div", { style: "margin-top:6px" }, checkbox("First hotkey selects tool", p.common.immediateActions === false, (on) => { p.common.immediateActions = !on; },
               { id: "kd-pref-nonimmediate", title: "If not checked, hotkeys will immediately perform an action even if the relevant tool was not previously selected." })));
+            const folders = KD().staticBox(pg, "Local folders");
+            folders.append(checkbox("Download part PDFs to the project's datasheets folder for offline use", p.common.downloadDatasheets,
+              on => { p.common.downloadDatasheets = on; }, { id: "kd-pref-download-datasheets",
+                title: "When you open or edit a local design, Junction's server fetches missing PDFs from public HTTPS links in Datasheet fields. Turning this off keeps existing copies." }));
           } },
           { label: "Mouse and Touchpad", build(pg) { mousePage(pg, p); } },
           { label: "Hotkeys", build(pg) { hk = hotkeysPanel(pg, staged && staged.hotkeys); } },

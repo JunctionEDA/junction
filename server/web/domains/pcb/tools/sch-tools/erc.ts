@@ -7,7 +7,6 @@ import { lineEndsAt, lineMidsAt, pinsAt } from "./connect";
 import { LABEL_KINDS, busEntriesAt, isNetLine, labelsAt, noConnectsAt, sheetPinsAt } from "./drag";
 import { conducts, joins, terminalsOf } from "./highlight";
 import { sheetPinNode } from "./nodes";
-import { baseName } from "./sheets";
 import { K, S, atOf, kid, kids, num, ptsOf, str } from "./state";
 import { deep, modChange, onSegMid, r4, same, segs } from "./util";
 import { busTests, hierarchyTests, sheetTests } from "./erc-tests";
@@ -532,7 +531,7 @@ export function subsheetDoc(sheetDocs: SheetDocs, sheet: KItem): KDoc | null {
   const asMap = sheetDocs as Partial<Map<string, KDoc | string>>, asObj = sheetDocs as Record<string, KDoc | string>;
   const get = (k: string) => (typeof asMap.get === "function" ? asMap.get(k) : asObj[k]);
   const file = sheet.file || str((kids(sheet.node, "property").find((p) => str(p[1]) === "Sheetfile") || [])[2]);
-  let d = get(file) || get(baseName(file)) || get(sheet.id); if (!d) return null;
+  let d = get(file) || get(sheet.id); if (!d) return null;
   if (typeof d === "string") { try { d = K.parseDoc(d); } catch (e) { return null; } if (typeof asMap.set === "function") asMap.set(file, d); }
   return d && d.items ? d : null;
 }

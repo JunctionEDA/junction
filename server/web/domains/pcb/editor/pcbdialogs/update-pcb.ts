@@ -6,6 +6,7 @@
 // New footprints come from the footprint library service (GET /api/libs/footprints/{lib}/{name}) when the
 // server has one; without it the report says the footprint cannot be added.
 import { E } from "../state";
+import { sheetPath } from "../../sheet-path";
 import { SEXPR_BOARD_FILE_VERSION } from "../../canvas/format-version";
 import { state } from "../appstore";
 import { projectFootprintByLibId, projectLibraries } from "../../library/sources";
@@ -61,10 +62,7 @@ export async function projectNetlist(): Promise<{ netlist: Netlist; root: string
   const rootFile = tops.length > 1 ? tops[0].sheet : files.get(root.path);
   if (!rootFile) return { error: "The root schematic could not be read." };
   const resolve = (file: string, parent: SheetFile): SheetFile | null => {
-    const dir = parent.file.split("/").slice(0, -1);
-    const parts = [...dir, ...file.split("/")].filter((p) => p && p !== ".");
-    const out: string[] = []; for (const p of parts) { if (p === "..") out.pop(); else out.push(p); }
-    return files.get(out.join("/")) || files.get(file) || null;
+    return files.get(sheetPath(parent.file, file)) || null;
   };
   const build = (): Netlist => NL().buildNetlist(tops.length > 1 ? tops : rootFile, resolve, { symbolPins: helpers.symbolPins, isPower: (d, it) => helpers.isPowerSymbol(d, String(((KiCadCanvas.kid(it.node, "lib_id") as SNode | null) || [])[1])) }, root.path.split("/").pop()!.replace(/\.kicad_sch$/, ""), { ...NL().netlistOptions(pro), footprintPads: footprintPadsOf });
   let netlist = build();
@@ -76,31 +74,33 @@ export async function projectNetlist(): Promise<{ netlist: Netlist; root: string
 }
 
 // ---------------------------------------------------------------- the footprint library (optional service)
-export const libCache = new Map<string, SNode | "missing" | null>();
+export let libCache = new Map<string, SNode | "missing" | null>();
 // a PCB's own libraries (its fp-lib-table, its .pretty folders) answer first, so another PCB starts afresh
-if (typeof window !== "undefined") window.addEventListener(PCB_BOUND_EVENT, () => libCache.clear());
+if (typeof window !== "undefined") window.addEventListener(PCB_BOUND_EVENT, () => { libCache = new Map(); });
 let libAvailable: boolean | null = null;
 /** Fetch the library footprints a plan may need; null entries mean "no library service". */
 export async function fetchFootprints(fpids: string[]): Promise<void> {
-  await Promise.all(fpids.filter((id) => !libCache.has(id)).map(async (fpid) => {
-    const i = fpid.indexOf(":"); if (i <= 0) { libCache.set(fpid, "missing"); return; }
+  // Keep async replies in the cache for the PCB which requested them, even if
+  // another PCB with the same library nickname has been opened in the meantime.
+  const cache = libCache, docs = state.project?.docs || [];
+  await Promise.all(fpids.filter((id) => !cache.has(id)).map(async (fpid) => {
+    const i = fpid.indexOf(":"); if (i <= 0) { cache.set(fpid, "missing"); return; }
     // FP_LIB_TABLE: a library of the project (its fp-lib-table row, or its own .pretty folder) before a global one
-    const docs = state.project ? (state.project.allDocs || state.project.docs || []) : [];
     const lib = fpid.slice(0, i), name = fpid.slice(i + 1);
-    try { const own = await projectFootprintByLibId(lib, name, docs); if (own) { libCache.set(fpid, KiCadCanvas.parse(own) || "missing"); return; } } catch (e) { /* not the project's */ }
-    if (projectLibraries("footprint", docs).some((l) => l.name === lib)) { libCache.set(fpid, "missing"); return; }   // the project's library, without it
-    if (libAvailable === false) { libCache.set(fpid, null); return; }
+    try { const own = await projectFootprintByLibId(lib, name, docs); if (own) { cache.set(fpid, KiCadCanvas.parse(own) || "missing"); return; } } catch (e) { /* not the project's */ }
+    if (projectLibraries("footprint", docs).some((l) => l.name === lib)) { cache.set(fpid, "missing"); return; }   // the project's library, without it
+    if (libAvailable === false) { cache.set(fpid, null); return; }
     try {
       const r = await fetch(`/api/libs/footprints/${encodeURIComponent(fpid.slice(0, i))}/${encodeURIComponent(fpid.slice(i + 1))}`, { headers: { accept: "application/json" } });
       const json = r.ok && /json/.test(r.headers.get("content-type") || "") ? (await r.json()) as { footprint?: string } : null;
-      if (json && typeof json.footprint === "string") { libAvailable = true; const node = KiCadCanvas.parse(json.footprint); libCache.set(fpid, node || "missing"); }
-      else if (r.status === 404 && libAvailable) libCache.set(fpid, "missing");
+      if (json && typeof json.footprint === "string") { libAvailable = true; const node = KiCadCanvas.parse(json.footprint); cache.set(fpid, node || "missing"); }
+      else if (r.status === 404 && libAvailable) cache.set(fpid, "missing");
       else if (r.status === 404) {
         // a 404 is either "no such footprint" or "no such route": the library index tells the two apart
         if (libAvailable === null) { try { const p = await fetch("/api/libs/footprints", { headers: { accept: "application/json" } }); libAvailable = p.ok && /json/.test(p.headers.get("content-type") || ""); } catch (e) { libAvailable = false; } }
-        libCache.set(fpid, libAvailable ? "missing" : null);
-      } else libCache.set(fpid, null);
-    } catch (e) { libCache.set(fpid, null); }
+        cache.set(fpid, libAvailable ? "missing" : null);
+      } else cache.set(fpid, null);
+    } catch (e) { cache.set(fpid, null); }
   }));
 }
 

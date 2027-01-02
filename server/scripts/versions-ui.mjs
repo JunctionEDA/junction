@@ -47,8 +47,12 @@ const form = new FormData();
 let pcbText = '';
 for (const f of fs.readdirSync(BOARD)) {
   if (!/\.kicad_(pcb|sch|pro)$/.test(f) || /placed/.test(f)) continue;
-  const text = fs.readFileSync(path.join(BOARD, f), 'utf8');
-  if (f.endsWith('.kicad_pcb')) pcbText = text;
+  let text = fs.readFileSync(path.join(BOARD, f), 'utf8');
+  if (f.endsWith('.kicad_pcb')) {
+    // Keep the demo's background WRL migration from adding an unrelated edit
+    // to the sequence under test. Only change the in-memory upload.
+    pcbText = text = text.replace(/(\(model\s+"[^"]*)\.wrl"/gi, '$1.step"');
+  }
   form.append('file', new Blob([text]), f);
 }
 form.append('name', 'rp2040-devboard');
@@ -96,7 +100,7 @@ const open = async (token, w = 1440, h = 900) => {
 };
 const shot = async (p, name) => { if (SHOTS) await p.screenshot({ path: path.join(SHOTS, name + '.png') }); };
 const st = (p) => p.evaluate(() => { const s = window.CollabApp.getState(); return { versions: s.versions, viewOnly: s.viewOnly, role: s.role, project: s.project && s.project.projectId }; });
-const posOf = (p, id) => p.evaluate((id) => { const it = window.CollabApp.getState().document.items.find((i) => i.id === id); return it ? Math.round(it.x / 1e4) / 100 : null; }, id);
+const posOf = (p, id) => p.evaluate((id) => { const it = window.CollabApp.getState().document.items.find((i) => i.id === id); return it ? it.x / 1e6 : null; }, id);
 const until = (p, fn, arg, ms = 10000) => p.waitForFunction(fn, arg, { timeout: ms }).then(() => true, () => false);
 
 const A = await open(maya), B = await open(jonas);
@@ -108,7 +112,7 @@ for (let i = 1; i <= 5; i++) await J.op(board.docId, [moveTo(f0, f0.x + i, f0.y)
 check('edits arrive in both windows', await until(A, ([id, x]) => { const it = window.CollabApp.getState().document.items.find((i) => i.id === id); return it && Math.abs(it.x / 1e6 - x) < 0.01; }, [f0.id, f0.x + 5]));
 
 // ---------------------------------------------------------------- save a version: a themed dialog, and it shows up for everyone
-await A.click('#dockL [data-uiact="save"], [data-pane="history"] [data-uiact="save"]');
+await A.click('[data-uiact="save"]');
 check('Save version opens a dialog of the app, not the browser\'s prompt', await A.isVisible('[data-version-dialog] #versionName') && A.nativeDialogs === 0);
 check('the dialog will not save without a name', await A.isDisabled('[data-version-dialog] button[type=submit]'));
 await A.fill('#versionName', 'Placement done');
@@ -147,6 +151,24 @@ check('and the board follows', Math.abs(y11 - (f1.y + 6)) < 0.01, `${y11}`);
 await shot(A, '04-scrubbing');
 await A.evaluate(() => { const el = document.querySelector('#historyScrub'); const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set; set.call(el, '2'); el.dispatchEvent(new Event('input', { bubbles: true })); });
 check('scrubbing backwards works too', await until(A, () => { const v = window.CollabApp.getState().versions.view; return v.seq === 2 && !v.loading; }) && await posOf(A, f0.id) === f0.x + 2);
+
+// The board and schematic have independent sequence numbers. A tab switch must
+// keep the selected board edit even if the schematic has never been edited.
+const sheet = project.docs.find(d => d.docType === 'kicad_sch');
+if (sheet) {
+  const visit = async (docId) => {
+    await A.evaluate(docId => window.CollabApp.dispatch({ type: 'openDoc', docId }), docId);
+    return until(A, ([id, anchor]) => {
+      const { document: doc, versions: { view }, viewOnly } = window.CollabApp.getState();
+      return doc.hasDoc && doc.docId === id && viewOnly && view?.docId === id && !view.loading &&
+        !view.error && view.anchor.docId === anchor && view.anchor.seq === 2;
+    }, [docId, board.docId]);
+  };
+  check('the schematic stays at the selected project time', await visit(sheet.docId));
+  await shot(A, '04a-schematic');
+  check('returning to the board restores edit 2', await visit(board.docId) && await posOf(A, f0.id) === f0.x + 2);
+  await shot(A, '04b-back-to-board');
+}
 
 // the live document moves on underneath, the past on screen does not
 await J.op(board.docId, [moveTo(f3, f3.x + 3, f3.y)]);
@@ -248,6 +270,7 @@ await A.click('[data-history-btn="done"]');
 await A.click('#branchChip');
 await A.click('[data-branch="main"] [data-branch-act="open"]');
 check('Open on main switches back', await until(A, (pid) => { const s = window.CollabApp.getState(); return s.project && s.project.projectId === pid && !s.versions.branchName && s.document.hasDoc; }, pid, 20000) && !(await A.$('#branchChip')));
+await A.evaluate(() => window.CollabApp.dispatch({ type: 'showPane', pane: 'history', show: true }));
 await A.click('[data-uiact="branches"]');
 await A.click('[data-branch="tighter-layout"] [data-branch-act="delete"]');
 check('deleting a branch asks first, in a dialog of the app', await A.isVisible('#versionConfirm') && A.nativeDialogs === 0);

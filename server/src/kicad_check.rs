@@ -111,7 +111,7 @@ async fn erc(State(state): State<AppState>, viewer: Viewer, Path(id): Path<Uuid>
     }
     // ERC is a check of the whole hierarchy, from the root sheet
     let docs = persist::project_documents(&state.pool, doc.project_id).await?;
-    let root = crate::http::root_schematic(&docs).cloned().unwrap_or(doc);
+    let root = crate::sheets::root_for(&state.pool, &docs, &doc).await?;
     let mut args: Vec<String> = vec!["sch".into(), "erc".into()];
     if let Some(cli) = cli() {
         if opts.show_all_errors {
@@ -182,13 +182,14 @@ async fn run(state: &AppState, viewer: &Viewer, doc: &persist::Document, mut arg
             entries.push((d.path.clone(), content));
         }
     }
-    entries.extend(crate::projectlibs::rebuild_symbol_libraries(&entries));
-    let target = path_in(&entries, &doc.path);
+    let doc = docs.iter().find(|d| d.id == doc.id).ok_or(AppError::NotFound)?;
+    let project = CheckFiles::new(&docs, doc, entries);
+    let target = path_in(&project.entries, &doc.path);
     let work = WorkDir(std::env::temp_dir().join(format!("junction-check-{}", Uuid::new_v4())));
     args.extend(["--format", "json", "--units", units, "--severity-all"].map(String::from));
     if !progress {
         // a dropped request drops this future, and kill_on_drop stops kicad-cli
-        let result = check(&cli, &work.0, &entries, &target, &mut args, None).await;
+        let result = check(&cli, &work.0, &project, &target, &mut args, None).await;
         drop(permit);
         return result.map(|v| Json(v).into_response());
     }
@@ -198,7 +199,7 @@ async fn run(state: &AppState, viewer: &Viewer, doc: &persist::Document, mut arg
         let work = work;
         let phases = tx.clone();
         let result = tokio::select! {
-            r = check(&cli, &work.0, &entries, &target, &mut args, Some(phases)) => r,
+            r = check(&cli, &work.0, &project, &target, &mut args, Some(phases)) => r,
             // the dialog's Cancel closed the request: dropping the check kills kicad-cli
             _ = tx.closed() => return,
         };
@@ -232,9 +233,10 @@ fn is_phase(line: &str) -> bool {
     line.starts_with("Checking ") && line.ends_with("...")
 }
 
-async fn check(cli: &str, work: &FsPath, entries: &[(String, Vec<u8>)], target: &str, args: &mut Vec<String>,
+async fn check(cli: &str, work: &FsPath, project: &CheckFiles, target: &str, args: &mut Vec<String>,
                phases: Option<tokio::sync::mpsc::Sender<Result<Bytes, std::io::Error>>>) -> AppResult<Value> {
     let files = work.join("files");
+    let entries = &project.entries;
     for (path, content) in entries {
         let Some(to) = safe_join(&files, path_in(entries, path)) else { continue };
         if let Some(parent) = to.parent() {
@@ -252,7 +254,7 @@ async fn check(cli: &str, work: &FsPath, entries: &[(String, Vec<u8>)], target: 
 
     // the global library tables: the official libraries the project names, and the project's own libraries the web
     // reads without a table row (library/sources.ts), so the library checks compare against the same configuration
-    let libraries_ok = library_tables(cli, work, &files, entries, &home.join(".config")).await;
+    let libraries_ok = library_tables(cli, work, &files, project, &home.join(".config")).await;
 
     let mut cmd = tokio::process::Command::new(cli);
     cmd.args(args.iter())
@@ -337,6 +339,49 @@ fn nickname(id: &str) -> Option<String> {
     (!lib.is_empty()).then(|| lib.to_string())
 }
 
+/// Keep the whole archive available for explicit relative paths, but only use the selected PCB's
+/// sheets to rebuild missing libraries or decide which nicknames the check needs.
+struct CheckFiles {
+    entries: Vec<(String, Vec<u8>)>,
+    /// The selected PCB's entries come first. The remaining files can include shared libraries.
+    local_len: usize,
+    prefix: String,
+}
+
+impl CheckFiles {
+    fn new(docs: &[persist::Document], target: &persist::Document, entries: Vec<(String, Vec<u8>)>) -> Self {
+        let pcb = crate::transfer::pcb_documents(docs, target);
+        let prefix = pcb.iter().find(|d| d.doc_type == "kicad_pro")
+            .and_then(|d| d.path.rsplit_once('/')).map(|(dir, _)| format!("{dir}/")).unwrap_or_default();
+        let paths: std::collections::HashSet<_> = pcb.iter().map(|d| d.path.as_str()).collect();
+        let (mut local, rest): (Vec<_>, Vec<_>) = entries.into_iter().partition(|(p, _)| paths.contains(p.as_str()));
+        local.extend(crate::projectlibs::rebuild_symbol_libraries(&local));
+        let local_len = local.len();
+        local.extend(rest);
+        Self { entries: local, local_len, prefix }
+    }
+
+    /// A library file or .pretty directory without a table row. Prefer this PCB's copy.
+    /// Older projects also share libraries elsewhere: use those only when the name is unique.
+    fn library(&self, name: &str) -> Option<&str> {
+        let mut shared = None;
+        for (i, (file, _)) in self.entries.iter().enumerate() {
+            let path = if name.ends_with(".pretty") {
+                let Some((dir, item)) = file.rsplit_once('/') else { continue };
+                if !item.ends_with(".kicad_mod") { continue; }
+                dir
+            } else {
+                file.as_str()
+            };
+            if path.rsplit('/').next() != Some(name) { continue; }
+            if i < self.local_len { return Some(path); }
+            if shared.is_some_and(|other| other != path) { return None; }
+            shared = Some(path);
+        }
+        shared
+    }
+}
+
 /// The symbol and footprint library nicknames the project's schematics and boards name: each symbol's lib_id and
 /// Footprint field, each board footprint's FPID.
 fn used_libraries(entries: &[(String, Vec<u8>)]) -> (std::collections::BTreeSet<String>, std::collections::BTreeSet<String>) {
@@ -405,23 +450,25 @@ fn major_minor(version: &str) -> Option<String> {
 /// project holds (`<name>.kicad_sym`, `<name>.pretty/`) or at this server's official library written under
 /// `work/libs`.  A nickname neither knows gets no row: KiCad reports it as not in the configuration.  False when the
 /// official libraries cannot be read just now.
-async fn library_tables(cli: &str, work: &FsPath, files: &FsPath, entries: &[(String, Vec<u8>)], config: &FsPath) -> bool {
-    let (syms, fps) = used_libraries(entries);
-    let (sym_project, fp_project) = (table_nicknames(entries, "sym-lib-table"), table_nicknames(entries, "fp-lib-table"));
+async fn library_tables(cli: &str, work: &FsPath, files: &FsPath, project: &CheckFiles, config: &FsPath) -> bool {
+    let entries = &project.entries;
+    let local = &entries[..project.local_len];
+    let (syms, fps) = used_libraries(local);
+    let sym_project = table_nicknames(local, &format!("{}sym-lib-table", project.prefix));
+    let fp_project = table_nicknames(local, &format!("{}fp-lib-table", project.prefix));
     let mut sym_rows: Vec<(String, String)> = Vec::new();
     let mut fp_rows: Vec<(String, String)> = Vec::new();
     let (mut want_syms, mut want_fps) = (Vec::new(), Vec::new());
     for lib in syms.iter().filter(|l| !sym_project.contains(*l)) {
-        let held = entries.iter().map(|(p, _)| p).find(|p| p.rsplit('/').next() == Some(&format!("{lib}.kicad_sym")));
+        let held = project.library(&format!("{lib}.kicad_sym"));
         match held.and_then(|p| safe_join(files, path_in(entries, p))) {
             Some(at) => sym_rows.push((lib.clone(), at.to_string_lossy().into_owned())),
             None => want_syms.push(lib.clone()),
         }
     }
     for lib in fps.iter().filter(|l| !fp_project.contains(*l)) {
-        let dir = format!("{lib}.pretty");
-        let held = entries.iter().map(|(p, _)| p).find(|p| { let mut s = p.rsplit('/'); s.next(); s.next() == Some(dir.as_str()) });
-        match held.and_then(|p| safe_join(files, path_in(entries, p))).and_then(|f| f.parent().map(FsPath::to_path_buf)) {
+        let held = project.library(&format!("{lib}.pretty"));
+        match held.and_then(|p| safe_join(files, path_in(entries, p))) {
             Some(at) => fp_rows.push((lib.clone(), at.to_string_lossy().into_owned())),
             None => want_fps.push(lib.clone()),
         }
@@ -485,6 +532,14 @@ fn strip_library_rules(report: &mut Value) {
 mod tests {
     use super::*;
 
+    fn project(entries: Vec<(String, Vec<u8>)>, target: &str) -> CheckFiles {
+        let docs: Vec<_> = entries.iter().map(|(path, _)| persist::Document {
+            id: Uuid::new_v4(), project_id: Uuid::nil(), path: path.clone(),
+            doc_type: crate::http::doc_type_for(path).into(),
+        }).collect();
+        CheckFiles::new(&docs, docs.iter().find(|d| d.path == target).unwrap(), entries)
+    }
+
     #[test]
     fn paths_stay_in_the_work_folder() {
         let base = FsPath::new("/w");
@@ -533,7 +588,7 @@ mod tests {
         let (tx, mut rx) = tokio::sync::mpsc::channel(8);
         let entries = vec![("a.kicad_sch".to_string(), b"(kicad_sch)".to_vec())];
         let mut args: Vec<String> = vec!["sch".into(), "erc".into(), "--progress".into()];
-        let report = check(fake.to_str().unwrap(), &work.0, &entries, "project/a.kicad_sch", &mut args, Some(tx)).await.unwrap();
+        let report = check(fake.to_str().unwrap(), &work.0, &project(entries, "a.kicad_sch"), "a.kicad_sch", &mut args, Some(tx)).await.unwrap();
         let mut got = Vec::new();
         while let Ok(Ok(b)) = rx.try_recv() { got.push(String::from_utf8(b.to_vec()).unwrap()); }
         assert_eq!(got, ["{\"phase\":\"Checking sheet names...\"}\n", "{\"phase\":\"Checking conflicts...\"}\n"]);
@@ -576,7 +631,7 @@ mod tests {
             ("b.kicad_pcb".to_string(), br#"(kicad_pcb (footprint "fps:F"))"#.to_vec()),
             ("fps.pretty/F.kicad_mod".to_string(), b"(footprint \"F\")".to_vec()),
         ];
-        let ok = library_tables("/nonexistent-kicad-cli", &dir, &files, &entries, &dir.join("cfg")).await;
+        let ok = library_tables("/nonexistent-kicad-cli", &dir, &files, &project(entries, "a.kicad_sch"), &dir.join("cfg")).await;
         assert!(ok);
         let ver = std::fs::read_dir(dir.join("cfg/kicad")).unwrap().next().unwrap().unwrap().path();
         let sym = std::fs::read_to_string(ver.join("sym-lib-table")).unwrap();
@@ -584,6 +639,56 @@ mod tests {
         let fp = std::fs::read_to_string(ver.join("fp-lib-table")).unwrap();
         assert!(fp.contains("(name \"fps\")") && fp.contains("files/fps.pretty\")"), "{fp}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn nested_pcb_uses_its_own_tables_and_libraries() {
+        let work = WorkDir(std::env::temp_dir().join(format!("junction-check-test-{}", Uuid::new_v4())));
+        let project = project(vec![
+            ("main.kicad_pro".into(), vec![]),
+            ("main.kicad_sch".into(), br#"(kicad_sch (symbol (lib_id "Other:X")))"#.to_vec()),
+            ("sym-lib-table".into(), br#"(sym_lib_table (lib (name "Local")))"#.to_vec()),
+            ("Other.kicad_sym".into(), vec![]),
+            ("Local.kicad_sym".into(), vec![]),
+            ("Pads.pretty/P.kicad_mod".into(), vec![]),
+            ("Boards/A/main.kicad_pro".into(), vec![]),
+            ("Boards/A/main.kicad_sch".into(), br#"(kicad_sch (symbol (lib_id "Local:X")) (symbol (lib_id "Listed:Y")))"#.to_vec()),
+            ("Boards/A/main.kicad_pcb".into(), br#"(kicad_pcb (footprint "Pads:P") (footprint "Pinned:P"))"#.to_vec()),
+            ("Boards/A/sym-lib-table".into(), br#"(sym_lib_table (lib (name "Listed")))"#.to_vec()),
+            ("Boards/A/fp-lib-table".into(), br#"(fp_lib_table (lib (name "Pinned")))"#.to_vec()),
+            ("Boards/A/lib/Local.kicad_sym".into(), vec![]),
+            ("Boards/A/lib/Pads.pretty/P.kicad_mod".into(), vec![]),
+            ("Boards/A/Listed.kicad_sym".into(), vec![]),
+            ("Boards/A/Pinned.pretty/P.kicad_mod".into(), vec![]),
+        ], "Boards/A/main.kicad_pcb");
+        let cfg = work.0.join("cfg");
+        assert!(library_tables("/nonexistent-kicad-cli", &work.0, &work.0.join("files"), &project, &cfg).await);
+        let ver = std::fs::read_dir(cfg.join("kicad")).unwrap().next().unwrap().unwrap().path();
+        let sym = std::fs::read_to_string(ver.join("sym-lib-table")).unwrap();
+        let fp = std::fs::read_to_string(ver.join("fp-lib-table")).unwrap();
+        assert!(sym.contains("files/Boards/A/lib/Local.kicad_sym") && !sym.contains("Other") && !sym.contains("Listed"), "{sym}");
+        assert!(fp.contains("files/Boards/A/lib/Pads.pretty") && !fp.contains("Pinned"), "{fp}");
+    }
+
+    #[test]
+    fn library_sharing_requires_a_unique_fallback_path() {
+        let files = project(vec![
+            ("First/First.kicad_pro".into(), vec![]),
+            ("First/First.kicad_sch".into(), vec![]),
+            ("../lib/Shared.kicad_sym".into(), vec![]),
+            ("shared/Parts.pretty/A.kicad_mod".into(), vec![]),
+            ("shared/Parts.pretty/B.kicad_mod".into(), vec![]),
+            ("B/B.kicad_pro".into(), vec![]),
+            ("B/Dup.kicad_sym".into(), vec![]),
+            ("B/Other.pretty/P.kicad_mod".into(), vec![]),
+            ("C/C.kicad_pro".into(), vec![]),
+            ("C/Dup.kicad_sym".into(), vec![]),
+            ("C/Other.pretty/P.kicad_mod".into(), vec![]),
+        ], "First/First.kicad_sch");
+        assert_eq!(files.library("Shared.kicad_sym"), Some("../lib/Shared.kicad_sym"));
+        assert_eq!(files.library("Parts.pretty"), Some("shared/Parts.pretty"));
+        assert_eq!(files.library("Dup.kicad_sym"), None);
+        assert_eq!(files.library("Other.pretty"), None);
     }
 
     #[test]

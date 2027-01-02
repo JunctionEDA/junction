@@ -9,12 +9,11 @@
 // and psql on the PATH (it makes the two test users):
 //
 //   DATABASE_URL=postgres://… JWT_SECRET=testsecret PUBLIC_URL=http://127.0.0.1:8099 PORT=8099 KC_DEV_LOGIN=1 \
-//     KC_LIBS_FOOTPRINTS_URL=$PWD/scripts/fixtures/shell-ui/footprints cargo run
+//     cargo run
 //   E2E_PG_URL=postgres://… E2E_JWT_SECRET=testsecret [E2E_BASE=http://127.0.0.1:8099] [SHOTS=/some/dir] node scripts/shell-ui.mjs
 //
-// SHOTS also gets the same screens in the dark theme and at 1100 px.  Nothing here needs the network:
-// KC_LIBS_FOOTPRINTS_URL points the server's footprint libraries at a folder beside this script that holds the one
-// footprint the imported PCB uses (Update PCB from Schematic takes footprints from the libraries the server serves).
+// SHOTS also gets the same screens in the dark theme and at 1100 px. The imported PCB's own
+// fp-lib-table maps its footprint nickname to a local .pretty folder beside the board.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -97,7 +96,7 @@ fs.writeFileSync(path.join(ampDir, 'Amp.kicad_sch'), `(kicad_sch (version 202501
   (sheet_instances (path "/" (page "1")))
   (embedded_fonts no))
 `);
-fs.writeFileSync(path.join(ampDir, 'fp-lib-table'), '(fp_lib_table\n  (version 7)\n  (lib (name "mylib")(type "KiCad")(uri "${KIPRJMOD}/mylib.pretty")(options "")(descr ""))\n)\n');
+fs.writeFileSync(path.join(ampDir, 'fp-lib-table'), '(fp_lib_table\n  (version 7)\n  (lib (name "Shell_Test")(type "KiCad")(uri "${KIPRJMOD}/mylib.pretty")(options "")(descr ""))\n)\n');
 fs.writeFileSync(path.join(ampDir, 'mylib.pretty', 'R_test.kicad_mod'), `(footprint "R_test" (version 20241229) (generator "pcbnew") (generator_version "9.0") (layer "F.Cu")
   (property "Reference" "REF**" (at 0 -1.43 0) (layer "F.SilkS") (uuid "${uuid()}") (effects (font (size 1 1) (thickness 0.15))))
   (property "Value" "R_test" (at 0 1.43 0) (layer "F.Fab") (uuid "${uuid()}") (effects (font (size 1 1) (thickness 0.15))))
@@ -427,11 +426,16 @@ try {
   });
   check('a STEP file dropped on Home becomes a part studio (and the file is kept in models/)', await until(alice, () => { const d = window.appState().project.allDocs; return d.some((x) => x.path === 'bracket.jpart') && d.some((x) => x.path === 'models/bracket.step'); }, null, 30000) && await until(alice, () => !!document.querySelector('#doctabs [data-el-tab][data-tab-name="bracket"]')));
 
-  // ---------------------------------------------------------------- 10. a project from before still opens as it did
+  // ---------------------------------------------------------------- 10. a project from before keeps its flat PCB
   const old = await alice.evaluate(async () => (await fetch('/api/projects/blank', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'Old amp', template: 'pcb' }) })).json());
+  check('a new PCB starts in its own folder', old.docs.length === 3 && old.docs.every(d => d.path === `Old_amp/Old_amp.${d.docType}`));
+  // Keep this fixture representative of projects created before PCB folders.
+  sql(`UPDATE documents SET path = split_part(path, '/', 2) WHERE project_id = '${old.projectId}' AND path LIKE 'Old_amp/%'`);
   const legacy = await open(aliceId, 'shell-alice');
   await legacy.goto(`${BASE}/p/${old.projectId}/edit`);
-  check('a project with KiCad\'s files at its root opens on its schematic, as it always did', await drawn(legacy, 'kicad_sch') && (await tabs(legacy)).join() === 'Home,>Old_amp' && (await views(legacy, 'Old_amp')).join() === '>Schematic,Board,BOM', `${await tabs(legacy)} ${await views(legacy, 'Old_amp')}`);
+  await legacy.waitForSelector('[data-project-home]');
+  await legacy.click(tab('Old_amp'));
+  check('a PCB with KiCad files at the project root still opens on its schematic', await drawn(legacy, 'kicad_sch') && (await tabs(legacy)).join() === 'Home,>Old_amp' && (await views(legacy, 'Old_amp')).join() === '>Schematic,Board,BOM', `${await tabs(legacy)} ${await views(legacy, 'Old_amp')}`);
   s = await app(legacy);
   check('its editor sees the project\'s files where they are, and nothing was added to it', s.docs.join() === s.all.map((d) => d.path).join() && s.all.length === 3 && s.pcb.dir === '', JSON.stringify(s.all.map((d) => d.path)));
   await view(legacy, 'Old_amp', 'board');

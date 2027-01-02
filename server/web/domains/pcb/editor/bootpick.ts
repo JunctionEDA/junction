@@ -1,6 +1,8 @@
 // bootpick.ts — which document a project opens on.  Pure, so the page's early loader (boot.ts) can ask for that
 // document while the editor's scripts are still downloading, and the editor (doc.ts) decides the same way.
 
+import { sheetAtPath } from "../sheet-path";
+
 export interface BootDoc { docId: string; path: string; docType: string }
 
 /** The documents the editor shows: boards first, then schematics by path. */
@@ -16,8 +18,8 @@ export function editorDocs<T extends BootDoc>(docs: T[]): T[] {
 export function rootSchematicOf<T extends BootDoc>(shown: T[], all: BootDoc[]): T | undefined {
   const sch = shown.filter((d) => d.docType === "kicad_sch");
   const pro = all.find((d) => d.docType === "kicad_pro");
-  const stem = pro && pro.path.split("/").pop()!.replace(/\.kicad_pro$/, "");
-  return sch.find((d) => d.path.split("/").pop() === stem + ".kicad_sch")
+  const root = pro?.path.replace(/\.kicad_pro$/, ".kicad_sch");
+  return sch.find((d) => d.path === root)
     || sch.sort((a, b) => a.path.split("/").length - b.path.split("/").length || a.path.length - b.path.length)[0];
 }
 
@@ -49,14 +51,10 @@ export function topLevelSheetsOf<T extends BootDoc>(pro: unknown, shown: T[], al
   const sch = pro && typeof pro === "object" ? (pro as { schematic?: { top_level_sheets?: unknown } }).schematic : undefined;
   const list = sch && Array.isArray(sch.top_level_sheets) ? sch.top_level_sheets as { filename?: unknown; name?: unknown; uuid?: unknown }[] : [];
   const proDoc = all.find((d) => d.docType === "kicad_pro");
-  const dir = proDoc ? proDoc.path.split("/").slice(0, -1).join("/") : "";
   const out: TopLevelSheet<T>[] = [];
   for (const e of list) {
     if (!e || typeof e.filename !== "string" || !e.filename) continue;
-    const parts = [...(dir ? dir.split("/") : []), ...e.filename.replace(/\\/g, "/").split("/")].filter((p) => p && p !== ".");
-    const norm: string[] = []; for (const p of parts) { if (p === "..") norm.pop(); else norm.push(p); }
-    const path = norm.join("/");
-    const doc = shown.find((d) => d.docType === "kicad_sch" && d.path === path);
+    const doc = sheetAtPath(shown, proDoc?.path || "", e.filename);
     if (!doc || out.some((o) => o.doc === doc)) continue;
     out.push({ doc, name: typeof e.name === "string" ? e.name : "", uuid: typeof e.uuid === "string" && e.uuid !== NIL_UUID ? e.uuid : "" });
   }

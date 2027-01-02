@@ -29,7 +29,11 @@ export function projectJson(): JsonObj {
 /** Fetch the .kicad_pro now (the editor loads it lazily); resolves to the parsed object. */
 export async function loadProject(): Promise<JsonObj> {
   const pro = proDoc(); if (!pro) return {};
-  try { const t = await api(`/api/docs/${pro.docId}/content`); E.proSettings = typeof t === "string" ? t : JSON.stringify(t); } catch (e) { /* keep what we have */ }
+  const point = historyPoint();
+  try {
+    const t = point ? (await point.read(pro.docId)).file : await api(`/api/docs/${pro.docId}/content`);
+    if (point === historyPoint() && pro.docId === proDoc()?.docId) E.proSettings = typeof t === "string" ? t : JSON.stringify(t);
+  } catch (e) { /* keep what we have */ }
   return projectJson();
 }
 export function obj(v: Json | undefined): JsonObj { return v && typeof v === "object" && !Array.isArray(v) ? v : {}; }
@@ -37,6 +41,7 @@ export function obj(v: Json | undefined): JsonObj { return v && typeof v === "ob
 export function sub(root: JsonObj, ...path: string[]): JsonObj { let o = root; for (const k of path) { const n = o[k]; if (!n || typeof n !== "object" || Array.isArray(n)) o[k] = {}; o = o[k] as JsonObj; } return o; }
 
 import { sideSession } from "../editor/side-session";
+import { historyPoint } from "../editor/history-point";
 /** One op on a document this page has not joined; resolves to the op's sequence number. */
 export function submitDocOp(docId: string, changes: unknown[]): Promise<number> { return sideSession(docId, changes).then((r) => r.seq); }
 /**
@@ -45,8 +50,14 @@ export function submitDocOp(docId: string, changes: unknown[]): Promise<number> 
  */
 export async function readDoc(docId: string, docType = "kicad_sch"): Promise<KDoc> {
   let file: string | null = null, ops: { changes: unknown[] }[] = [];
-  try { const r = await sideSession(docId); file = r.file; ops = r.thenOps; } catch (e) { file = null; }
-  if (file === null) { const r = await fetch(`/api/docs/${docId}/content`); if (!r.ok) throw new Error(`${r.status}`); file = await r.text(); }
+  const point = historyPoint();
+  if (point) {
+    const past = await point.background(docId);
+    file = past.file; ops = past.ops;
+  } else {
+    try { const r = await sideSession(docId); file = r.file; ops = r.thenOps; } catch (e) { file = null; }
+    if (file === null) { const r = await fetch(`/api/docs/${docId}/content`); if (!r.ok) throw new Error(`${r.status}`); file = await r.text(); }
+  }
   const doc = KiCadCanvas.parseDoc(file, docType); const IU = docType === "kicad_sch" ? 1e4 : 1e6;
   const applyProps = KiCadCanvas.applyDocProps as (d: KDoc, p: unknown) => boolean;
   for (const op of ops) for (const c of (Array.isArray(op.changes) ? op.changes : []) as (KChange & { docProps?: unknown })[]) {
@@ -86,4 +97,7 @@ export function currentDocEntry(): DocEntry | null { return (appState.docs || []
 export function projectDocs(): DocEntry[] { return appState.docs || []; }
 export function projectName(): string { const p = proDoc(); return p ? p.path.split("/").pop()!.replace(/\.kicad_pro$/, "") : (appState.project ? appState.project.name : ""); }
 /** A document's base as the server holds it: the snapshot text and every op after it (for a copy of the file). */
-export function docBase(docId: string): Promise<{ file: string | null; ops: { changes: unknown[] }[] }> { return sideSession(docId).then((r) => ({ file: r.file, ops: r.thenOps })); }
+export function docBase(docId: string): Promise<{ file: string | null; ops: { changes: unknown[] }[] }> {
+  const point = historyPoint();
+  return point ? point.read(docId) : sideSession(docId).then((r) => ({ file: r.file, ops: r.thenOps }));
+}

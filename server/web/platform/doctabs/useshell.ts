@@ -61,7 +61,7 @@ export function useProjectShell(): ProjectShellView {
   const project = useApp((s) => s.project);
   const current = useApp((s) => s.document.docId);
   const canEdit = useApp((s) => !!s.me && !s.viewOnly);
-  const canCopy = useApp((s) => !!s.me && (!s.viewOnly || !!s.can?.copy));
+  const canCopy = useApp((s) => !!s.me && !s.versions.view && (!s.viewOnly || !!s.can?.copy));
   const h = useSyncExternalStore(subscribe, getHandles);
   const shellState = useSyncExternalStore(h.shell ? h.shell.subscribe : never, () => (h.shell ? h.shell.getState() : NO_SHELL));
   const room = useSyncExternalStore(h.room ? h.room.subscribe : never, () => (h.room ? h.room.getState() : NO_ROOM));

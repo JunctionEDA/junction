@@ -19,6 +19,7 @@ import { datasheetLink } from "../library/fpchoice";
 import { messageBox } from "./sch-items";
 import { E } from "./editor";
 import { zstdDecompress } from "./zstd";
+import { openLocalDatasheet } from "../editor/local-datasheet-watch";
 
 interface LibApi { openChooser(kind: "footprint", opts?: { title?: string; preselect?: string; fpFilters?: FpChooserFilters | null; noSources?: boolean; history?: boolean }): Promise<{ fpid?: string; item?: { id: string } } | null> }
 const libApi = (): LibApi | null => (window as unknown as { KiCadLibrary?: LibApi }).KiCadLibrary || null;
@@ -70,7 +71,7 @@ function embeddedBytes(b64: string): Uint8Array | null {
  *  message); anything else is reported. */
 export function openDatasheet(value: string, ctx: DocContext = {}): void {
   const d = datasheetLink(value, ctx.vars === undefined ? projectVars() : ctx.vars);
-  if (d.kind === "url") { window.open(d.url, "_blank", "noopener,noreferrer"); return; }
+  if (d.kind === "url") { if (!openLocalDatasheet(d.url)) window.open(d.url, "_blank", "noopener,noreferrer"); return; }
   if (d.kind === "embed") {
     const b64 = embeddedData(ctx.files || [], d.url), bytes = b64 ? embeddedBytes(b64) : null; if (!bytes) return;
     const ext = (d.url.split(".").pop() || "").toLowerCase();

@@ -1,3 +1,4 @@
+import { sheetPath } from "../../sheet-path";
 import type { SchCtx, Pt, SAtom, SheetJob, SheetPinPlace } from "./types";
 import { GENERATOR_VERSION, SEXPR_SCHEMATIC_FILE_VERSION } from "../../canvas/format-version";
 import { root } from "../root";
@@ -15,18 +16,7 @@ export const SHEET_EXT = ".kicad_sch";
 export const baseName = (p: SAtom | undefined) => str(p).split("/").pop()!;   // split always yields one part
 export const dirName = (p: SAtom | undefined) => { const s = str(p).split("/"); s.pop(); return s.join("/"); };
 export function joinPath(dir: string, file: string): string {
-  const parts: string[] = [];
-  for (const p of (dir + "/" + file).split("/")) {
-    if (p === "..") parts.pop();
-    else if (p && p !== ".") parts.push(p);
-  }
-  return parts.join("/");
-}
-function existingSheet(ctx: SchCtx, target: string, file: string) {
-  const docs = schDocs(ctx), exact = docs.find(d => d.path === target) || docs.find(d => d.path === file);
-  if (exact || file.includes("/")) return exact;
-  const matches = docs.filter(d => baseName(d.path) === file);
-  return matches.length === 1 ? matches[0] : undefined;
+  return sheetPath(dir ? dir + "/" : "", file);
 }
 // Relative path from directory `dir` to `path` (both project-relative, "/" separated) — what Sheetfile holds.
 export function relPath(dir: string, path: string) {
@@ -40,10 +30,10 @@ export function currentDoc(ctx: SchCtx) {
   const docs = schDocs(ctx);
   if (ctx.docId) { const d = docs.find((x) => x.docId === ctx.docId); if (d) return d; }
   if (ctx.docPath) return { path: ctx.docPath };
-  const pro = (ctx.docs || []).find((d) => d && d.docType === "kicad_pro"), stem = pro ? baseName(pro.path).replace(/\.kicad_pro$/, "") : null;
-  return (stem && docs.find((d) => baseName(d.path) === stem + SHEET_EXT)) || docs.slice().sort((x, y) => x.path.split("/").length - y.path.split("/").length || x.path.length - y.path.length)[0] || null;
+  const pro = (ctx.docs || []).find((d) => d && d.docType === "kicad_pro"), stem = pro ? pro.path.replace(/\.kicad_pro$/, "") : null;
+  return (stem && docs.find((d) => d.path === stem + SHEET_EXT)) || docs.slice().sort((x, y) => x.path.split("/").length - y.path.split("/").length || x.path.length - y.path.length)[0] || null;
 }
-export function normSheetFile(file: string) { file = str(file).trim().replace(/\\/g, "/").replace(/^\/+/, ""); if (!file) return ""; if (!/\.kicad_sch$/i.test(file)) file += SHEET_EXT; return file; }
+export function normSheetFile(file: string) { file = str(file).trim().replace(/\\/g, "/"); if (!file || file.startsWith("/")) return ""; if (!/\.kicad_sch$/i.test(file)) file += SHEET_EXT; return file; }
 export function sheetFileFor(name: string) { return normSheetFile(str(name).trim().replace(/[\\/:*?"<>|]+/g, "_")); }
 /** A new sheet file: written at the root sheet's version, as SCH_IO_KICAD_SEXPR does for a sheet never loaded (0: current). */
 export function emptySheetDoc(version = 0) { return `(kicad_sch (version ${version || SEXPR_SCHEMATIC_FILE_VERSION}) (generator "eeschema") (generator_version "${GENERATOR_VERSION}") (uuid "${K.newUuid()}") (paper "A4") (lib_symbols) (sheet_instances (path "/" (page "1"))))\n`; }
@@ -51,12 +41,15 @@ export function emptySheetDoc(version = 0) { return `(kicad_sch (version ${versi
 export async function ensureSheetDoc(ctx: SchCtx, file: string, seed?: string) {
   file = normSheetFile(file); if (!file) throw new Error("no sheet file name");
   const cur = currentDoc(ctx), dir = cur ? dirName(cur.path) : "", target = joinPath(dir, file);
-  const found = existingSheet(ctx, target, file);
+  if (!target) throw new Error("Invalid sheet path");
+  const found = schDocs(ctx).find(d => d.path === target);
   if (found) return { file: relPath(dir, found.path), docId: found.docId, created: false };
+  if (target.startsWith("../")) throw new Error("The new sheet is outside this PCB");
   if (typeof ctx.api !== "function" || !ctx.project || !ctx.project.projectId) throw new Error("this session cannot create sheet files");
   // the server's reply: the new (or existing) document's id and path
   const res = (await ctx.api(`/api/projects/${ctx.project.projectId}/docs`, { method: "POST", body: JSON.stringify({ path: target, docType: "kicad_sch" }) })) as { docId?: string; path?: string; existing?: boolean } | null;
   if (!res || !res.docId) throw new Error("no document id returned");
+  if (res.path !== target) throw new Error("The server returned a different sheet path");
   if (!res.existing) await ctx.api(`/api/docs/${res.docId}/snapshots?seq=0`, { method: "POST", headers: { "content-type": "text/plain" }, body: seed !== undefined ? seed : emptySheetDoc(Number((ctx.doc as { version?: number } | null)?.version) || 0) });   // the open sheet's version: the project's (a design block's sheet: the block's schematic)
   const entry = { docId: res.docId as string, path: res.path || target, docType: "kicad_sch" };
   if (Array.isArray(ctx.docs) && !ctx.docs.some((d) => d && d.docId === entry.docId)) ctx.docs.push(entry);
@@ -128,8 +121,9 @@ export function placeSheetNode(ctx: SchCtx, node: SNode, file: string, label = "
     try {
       file = normSheetFile(file);
       const cur = currentDoc(ctx), dir = cur ? dirName(cur.path) : "", target = joinPath(dir, file);
-      const exists = existingSheet(ctx, target, file);
+      const exists = schDocs(ctx).find(d => d.path === target);
       if (exists && root.KDialogs && root.KDialogs.confirm && !(await root.KDialogs.confirm("Confirmation", `'${baseName(file)}' already exists.\n\nLink '${target}' to this file?`))) return null;
+      if (S.sheetJob !== job || ctx.doc !== doc) return null;
       const ref = await ensureSheetDoc(ctx, file, opts && opts.seed);
       if (S.sheetJob !== job || ctx.doc !== doc) return null;
       const fp = kids(node, "property").find((q) => /^Sheet ?file$/i.test(str(q[1]))); if (fp) fp[2] = ref.file;
