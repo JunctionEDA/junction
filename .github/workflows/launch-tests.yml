@@ -89,8 +89,14 @@ jobs:
           Xvfb :99 -screen 0 1600x1000x24 & sleep 3
           export DISPLAY=:99
           fail=0
-          for tool in kicad pcbnew eeschema; do
-            if [ $tool = kicad ]; then "$J" > shots/$tool.log 2>&1 & else "$J" $tool > shots/$tool.log 2>&1 & fi
+          # Keep the first-run check. Also capture the manager and editors without
+          # the setup wizard in front, as the macOS helper checks do.
+          for tool in setup kicad pcbnew eeschema; do
+            case "$tool" in
+              setup) "$J" > shots/$tool.log 2>&1 & ;;
+              kicad) JX_SMOKE_TEST="" "$J" > shots/$tool.log 2>&1 & ;;
+              *) JX_SMOKE_TEST="" "$J" "$tool" > shots/$tool.log 2>&1 & ;;
+            esac
             pid=$!
             sleep 45
             import -window root shots/$tool.png
@@ -212,8 +218,14 @@ jobs:
             $g.Dispose(); $bmp.Dispose()
           }
           $fail = $false
-          foreach ($tool in "kicad", "pcbnew", "eeschema") {
-            $exe = if ($tool -eq "kicad") { "junction" } else { $tool }   # the project manager is junction.exe
+          foreach ($tool in "setup", "kicad", "pcbnew", "eeschema") {
+            $exe = if ($tool -in "setup", "kicad") { "junction" } else { $tool }
+            if ($tool -ne "setup") {
+              $env:JX_SMOKE_TEST = "1"
+              # Hosted Windows has no OpenGL 2.1. Use the supported software
+              # canvas for these screenshots instead of capturing a driver dialog.
+              $env:KICAD_SOFTWARE_RENDERING = "1"
+            }
             $p = Start-Process "$bin\$exe.exe" -PassThru
             Start-Sleep -Seconds 45
             Shot "shots\$tool.png"
@@ -344,12 +356,19 @@ jobs:
           ditto /Volumes/Junction/Junction.app "$HOME/Applications/Junction.app"
           hdiutil detach /Volumes/Junction
           app="$HOME/Applications/Junction.app"
-          "$app/Contents/MacOS/Junction" > shots/kicad.log 2>&1 &
-          pid=$!
-          sleep 60
-          screencapture -x shots/kicad.png || true
-          if kill -0 $pid 2>/dev/null; then echo "Junction is running"; else echo "Junction EXITED"; cat shots/kicad.log; exit 1; fi
-          kill $pid
+          for mode in setup kicad; do
+            if [ "$mode" = setup ]; then
+              "$app/Contents/MacOS/Junction" > shots/$mode.log 2>&1 &
+            else
+              JX_SMOKE_TEST="" "$app/Contents/MacOS/Junction" > shots/$mode.log 2>&1 &
+            fi
+            pid=$!
+            sleep 60
+            screencapture -x shots/$mode.png
+            if kill -0 $pid 2>/dev/null; then echo "Junction is running"; else echo "Junction EXITED"; cat shots/$mode.log; exit 1; fi
+            kill $pid
+            sleep 3
+          done
           "$app/Contents/MacOS/kicad-cli" version | tee shots/kicad-cli-version.txt
           # the programs Junction starts by itself (FindKicadFile in common/gestfich.cpp)
           fail=0
